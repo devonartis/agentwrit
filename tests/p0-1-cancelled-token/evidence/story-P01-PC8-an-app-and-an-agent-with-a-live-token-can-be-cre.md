@@ -101,3 +101,75 @@ pc8: valid=true
 ## Verdict (bare-binary mode)
 
 PASS — app registered (secret removed from what is shown), app sign-in 200, launch token 201, agent registered 200 with a 900-second token, `pc8: valid=true`.
+### Container mode, re-check after the review fix, step 1: operator registers the app (saved to a file)
+```
+$ -e ./bin/awrit --json app register --name p01-app --scopes "read:data:*" > "$CT_WORK/app.json"
+Error: HTTP 500: {"type":"urn:agentwrit:error:internal_error","title":"Internal Server Error","status":500,"detail":"failed to register app","instance":"/v1/admin/apps","error_code":"internal_error","request_id":"d26ee090deffc56f"}
+
+Usage:
+  awrit app register [flags]
+
+Flags:
+  -h, --help            help for register
+      --name string     app name (required)
+      --scopes string   comma-separated scope ceiling (required)
+      --token-ttl int   app JWT TTL in seconds (default: global AA_APP_TOKEN_TTL)
+
+Global Flags:
+      --json   output raw JSON
+
+HTTP 500: {"type":"urn:agentwrit:error:internal_error","title":"Internal Server Error","status":500,"detail":"failed to register app","instance":"/v1/admin/apps","error_code":"internal_error","request_id":"d26ee090deffc56f"}
+[command exit status: 1]
+```
+
+### Container mode, re-check after the review fix, step 1: the registration answer, secret removed
+```
+$ -e jq "del(.client_secret)" "$CT_WORK/app.json"
+
+[command exit status: 0]
+```
+
+### Container mode, re-check after the review fix, step 2: the app creates an agent
+```
+$ ct_register_agent pc8 ["read:data:*"]
+POST /v1/app/auth -> HTTP 400
+POST /v1/app/launch-tokens -> HTTP 401
+jq: error (at <stdin>:1): null (null) cannot be matched, as it is not a string
+POST /v1/register -> HTTP 400 (agent pc8, token lasts null seconds)
+[command exit status: 0]
+```
+
+### Container mode, re-check after the review fix, step 3: is the agent's token valid?
+```
+$ ct_valid pc8
+pc8: valid=null
+[command exit status: 0]
+```
+
+## Verdict (container mode, re-check attempt after the review fix)
+
+NOT VALID AS A RUN — setup only, not about the fix. The container's database still held the app `p01-app` from the earlier run, and registering the same name again was answered with HTTP 500 "failed to register app" (a duplicate app name gets a 500 instead of a clear refusal; logged as a separate issue). With no app credentials, the agent could not be created (`valid=null`). The re-check continues below with a new app name.
+
+### Container mode re-check: operator registers a new app name (saved to a file)
+```
+$ -e ./bin/awrit --json app register --name p01-recheck-c --scopes "read:data:*" > "$CT_WORK/app.json"
+
+[command exit status: 0]
+```
+
+### Container mode re-check: the registration answer, secret removed
+```
+$ -e jq "del(.client_secret)" "$CT_WORK/app.json"
+{
+  "app_id": "app-p01-recheck-c-312fe0",
+  "name": "",
+  "client_id": "prc-2ce416ae5f47",
+  "scopes": [
+    "read:data:*"
+  ],
+  "token_ttl": 1800,
+  "status": ""
+}
+[command exit status: 0]
+```
+

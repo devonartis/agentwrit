@@ -31,6 +31,14 @@
 | Core-contract smoke test, the one CI runs (`regression-core-contract.md`) | PASS, 10 of 10 |
 | Full unit suite, `go test ./...` | PASS, all packages |
 
+## Reviews
+
+- **Code review (independent, devflow step 7):** no blockers. One should-fix shared with the security review (below), one should-fix for a heartbeat test, three nits left as they are.
+- **Security review (independent, devflow step 9):** no critical findings. Two important:
+  1. A refused renewal's audit entry carried the store's error text (database name, file path). **Fixed** (commit "fix(renew): keep the store's error text out of the audit entry"), test written first and seen failing, then re-checked live in both modes: the S4 file has the full story again plus a check of the entry, read while the database was locked.
+  2. A cancel that blocks the token in memory but cannot be saved leaves no audit entry. This is what the spec and the approved stories define (S1 checks there is none), so it is put to the owner as a decision, not changed here.
+- Re-checked after the fix: full unit suite green; gates pass except `govulncheck` (the pinned Go version, agentwrit-dev#37).
+
 ## Open issues
 
 - **PC3 step not run.** `docker compose down -v` (fresh start) was refused by the permission check as destructive and was not worked around. The state was fresh anyway (new data volume, no apps, audit count 0). For the owner to accept or not.
