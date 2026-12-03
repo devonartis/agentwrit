@@ -136,6 +136,8 @@ paths:
                 $ref: "#/components/schemas/RenewResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/NotSaved"
 
   /v1/token/release:
     post:
@@ -153,6 +155,8 @@ paths:
           description: Token released successfully
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "503":
+          $ref: "#/components/responses/NotSaved"
 
   /v1/delegate:
     post:
@@ -218,6 +222,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "503":
+          $ref: "#/components/responses/NotSaved"
 
   /v1/audit/events:
     get:
@@ -637,6 +643,15 @@ components:
 
     NotFound:
       description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+
+    NotSaved:
+      description: >
+        The cancellation could not be saved to the database
+        (detail "cancellation was not saved; retry"). Retry the same request.
       content:
         application/problem+json:
           schema:

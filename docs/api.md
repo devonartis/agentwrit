@@ -375,7 +375,7 @@ curl -X POST http://localhost:8080/v1/register \
 
 #### POST /v1/token/renew
 
-Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL. The MaxTTL ceiling still applies. The predecessor token is revoked before the replacement is issued. Renewal is atomic: the old JTI is invalidated even if issuance subsequently fails. The caller can safely retry.
+Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL. The MaxTTL ceiling still applies. The predecessor token is revoked, and that revocation saved, before the replacement is issued. If the revocation cannot be saved, nothing changes: the broker answers 503, the presented token stays valid, and the caller can retry. If the revocation is saved but issuing the replacement then fails, the old token is no longer valid and the agent must register again.
 
 **Auth:** Bearer token (validated by `ValMw`)
 
@@ -393,6 +393,7 @@ Renew an existing token with fresh timestamps and a new JTI. The original token'
 | Status | Type | Condition |
 |---|---|---|
 | 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token. Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
 
 ```bash
 curl -X POST http://localhost:8080/v1/token/renew \
@@ -626,6 +627,7 @@ Revoke tokens at one of four levels.
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:revoke:*` scope |
 | 500 | `internal_error` | Revocation failed |
+| 503 | `service_unavailable` | The cancellation could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is blocked until the broker restarts but the cancel is not permanent: retry until you get 200. |
 
 ```bash
 curl -X POST http://localhost:8080/v1/revoke \
@@ -961,6 +963,7 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token already revoked |
+| 503 | `service_unavailable` | The release could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is still valid; release it again until you get 204. |
 
 **Idempotency:** Releasing an already-released token returns 403 (token already revoked via the ValMw middleware). The `awrit` CLI treats this as idempotent success.
 
