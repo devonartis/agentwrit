@@ -19,6 +19,7 @@ package revoke
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/devonartis/agentwrit/internal/obs"
@@ -30,10 +31,17 @@ type RevocationStore interface {
 	SaveRevocation(level, target string) error
 }
 
-// Sentinel errors returned by [RevSvc.Revoke].
+// Sentinel errors returned by [RevSvc.Revoke] and [RevSvc.RevokeByJTI].
+//
+// ErrNotSaved means the database write failed. Handlers turn it into a 503
+// so the caller knows the cancel is not permanent and must be retried; it is
+// never allowed to read as success, because after a restart the cancel list
+// is rebuilt from the database only (P0-1). The store's own message, which can
+// hold file paths, stays in the broker log and never reaches a caller.
 var (
 	ErrInvalidLevel  = errors.New("invalid revocation level")
 	ErrMissingTarget = errors.New("missing revocation target")
+	ErrNotSaved      = errors.New("revocation not saved")
 )
 
 // RevSvc maintains in-memory revocation lists at four levels (token, agent,
@@ -103,6 +111,15 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 // target is the JTI, SPIFFE ID, task_id, or root delegator agent ID respectively.
 // It returns the count of entries affected (always 1 on success) and an
 // error if the level is invalid or the target is empty.
+//
+// Called by: the operator's cancel route (POST /v1/revoke, scope
+// admin:revoke:*) and the heartbeat monitor. The operator is reaching for
+// this in an emergency, so the entry is marked in memory FIRST and stays
+// marked even when the save fails: blocked until the next restart is better
+// than not blocked. In that case it returns 0 and [ErrNotSaved] so the
+// caller can say "not permanent, retry". A retry is safe, because the store
+// ignores a duplicate entry. Compare [RevSvc.RevokeByJTI], which orders
+// these steps the other way round on purpose.
 func (s *RevSvc) Revoke(level, target string) (int, error) {
 	if target == "" {
 		return 0, ErrMissingTarget
@@ -127,6 +144,7 @@ func (s *RevSvc) Revoke(level, target string) (int, error) {
 	if s.store != nil {
 		if err := s.store.SaveRevocation(level, target); err != nil {
 			obs.Warn("REVOKE", "svc", "persistence failed", "level="+level, "target="+target, "err="+err.Error())
+			return 0, fmt.Errorf("%w: %w", ErrNotSaved, err)
 		}
 	}
 	return 1, nil
@@ -135,9 +153,27 @@ func (s *RevSvc) Revoke(level, target string) (int, error) {
 // RevokeByJTI revokes a single token by its JTI. This implements
 // [token.Revoker] so RevSvc can be wired into TknSvc for revocation
 // checks inside Verify() and Renew().
+//
+// Called by: token release (POST /v1/token/release) and renewal. Unlike
+// [RevSvc.Revoke] it SAVES FIRST and marks memory only if the save worked.
+// The holder asked for this cancel itself, so nobody is in danger if it
+// fails; leaving the token valid lets the caller retry. Marking memory first
+// would make the retry fail with 401 and cut a healthy agent off because of a
+// busy disk. Returns [ErrNotSaved] when the save fails.
 func (s *RevSvc) RevokeByJTI(jti string) error {
-	_, err := s.Revoke("token", jti)
-	return err
+	if jti == "" {
+		return ErrMissingTarget
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := s.store.SaveRevocation("token", jti); err != nil {
+		obs.Warn("REVOKE", "svc", "persistence failed", "level=token", "target="+jti, "err="+err.Error())
+		return fmt.Errorf("%w: %w", ErrNotSaved, err)
+	}
+	s.tokens[jti] = true
+	return nil
 }
 
 // LoadFromEntries populates the in-memory revocation maps from a slice

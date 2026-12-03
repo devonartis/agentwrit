@@ -4,6 +4,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/problemdetails"
+	"github.com/devonartis/agentwrit/internal/revoke"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -54,6 +56,13 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal failed", "err="+err.Error())
+		// The cancel of the old token could not be saved, so nothing was
+		// changed and the caller's token is still valid: tell it to retry
+		// rather than "failed", which reads as a dead token (P0-1).
+		if errors.Is(err, revoke.ErrNotSaved) {
+			writeNotSaved(w, r)
+			return
+		}
 		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "token renewal failed", r.URL.Path)
 		return
 	}

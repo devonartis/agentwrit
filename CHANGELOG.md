@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a cancellation that cannot be saved is no longer reported as done (2026-12-03)
+
+- `POST /v1/revoke`, `POST /v1/token/release` and `POST /v1/token/renew` now answer `503` (`service_unavailable`, "cancellation was not saved; retry") when the broker cannot write the cancellation to its database. Before, cancel answered 200 and release answered 204 while the cancellation existed only in memory, so a broker restart brought the token back; renew carried on and issued a new token.
+- Cancel still blocks the token in memory until the next restart, and a retry makes it permanent. Release and renew save first: if the save fails the presented token stays valid so the caller can retry. When the save works, the answers are unchanged (200, 204, 200).
+- **Breaking for callers that assumed these routes never fail:** handle 503 by retrying.
+- Not changed here: a lost audit entry when the database is locked, two simultaneous renewals, and a renewal whose new token fails to issue after the cancel was saved.
+
 ### Fixed — pre-push refusal message gives steps that work (2026-11-04)
 
 - When `.githooks/pre-push` refused a push, it advised `git reset HEAD <path>` to "remove from commit". That only unstages a file and leaves it in the commit, so following it got the push refused again. The message now says: untrack the file with `git rm --cached <path>`, then amend the latest commit, or `git reset --soft HEAD~1` if that commit held only private files. For an older commit, it says to rewrite that commit before pushing (#95). Live story S11 in `tests/pre-push-guard/` proves the steps work as printed.

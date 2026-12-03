@@ -67,6 +67,9 @@ func (h *RevokeHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "invalid revocation level: "+req.Level, r.URL.Path)
 		case errors.Is(err, revoke.ErrMissingTarget):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "missing target", r.URL.Path)
+		case errors.Is(err, revoke.ErrNotSaved):
+			// Blocked in memory but not saved: say so, record no success entry.
+			writeNotSaved(w, r)
 		default:
 			problemdetails.WriteProblem(r.Context(), w, http.StatusInternalServerError, "internal_error", "revocation failed", r.URL.Path)
 		}
@@ -91,4 +94,14 @@ func (h *RevokeHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		obs.Warn("REVOKE", "hdl", "failed to encode response", "err="+err.Error())
 	}
+}
+
+// writeNotSaved is the one answer for a cancellation that could not be saved,
+// shared by the cancel, release and renew routes so all three say the same
+// thing. 503 tells software to retry; the wording is deliberately free of
+// anything from the store's own error (file paths, database names), which
+// stays in the broker log (P0-1).
+func writeNotSaved(w http.ResponseWriter, r *http.Request) {
+	problemdetails.WriteProblem(r.Context(), w, http.StatusServiceUnavailable,
+		"service_unavailable", "cancellation was not saved; retry", r.URL.Path)
 }
