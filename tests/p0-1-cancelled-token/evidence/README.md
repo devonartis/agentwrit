@@ -24,6 +24,13 @@
 | P01-S4 | A renewal that is not saved says so (503), gives no new token and leaves the current one working; a bad token still gets 401 | Developer | PASS | PASS |
 | P01-S5 | A separate Python service using the published package refuses the cancelled token, before and after a restart | Outside consumer | PASS | PASS |
 
+## Regression
+
+| Check | Result |
+|---|---|
+| Core-contract smoke test, the one CI runs (`regression-core-contract.md`) | PASS, 10 of 10 |
+| Full unit suite, `go test ./...` | PASS, all packages |
+
 ## Open issues
 
 - **PC3 step not run.** `docker compose down -v` (fresh start) was refused by the permission check as destructive and was not worked around. The state was fresh anyway (new data volume, no apps, audit count 0). For the owner to accept or not.
