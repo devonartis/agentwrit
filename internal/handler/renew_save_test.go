@@ -103,6 +103,14 @@ func TestRenew_SaveFails_503(t *testing.T) {
 		if e.EventType == audit.EventTokenRenewed {
 			t.Error("a token_renewed entry was written for a renewal that was refused")
 		}
+		// Operators read the audit log through /v1/audit/events: the store's
+		// own message (database name, file path) must not reach it either.
+		d := strings.ToLower(e.Detail)
+		for _, bad := range []string{"locked", "sqlite", "/data", "busy"} {
+			if strings.Contains(d, bad) {
+				t.Errorf("audit entry %s leaks %q: %s", e.EventType, bad, e.Detail)
+			}
+		}
 	}
 }
 
