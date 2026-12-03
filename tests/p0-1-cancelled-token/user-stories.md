@@ -121,18 +121,18 @@ One shell command per call: no `&&`, `;` or pipes in anything a story tells you 
 **Persona:** Developer (creates the failure), Operator (checks the tool) · **Tool:** `ct_lock_db` helpers, `awrit` · **Mode:** both · **Draft scenario:** PC-01
 
 - **Who:** The developer, who needs a safe, repeatable way to make the broker's database unwritable, and the operator, who must still be able to give commands during such an incident.
-- **What:** Hold the broker's database locked from a second program. Ask the broker to do something that must be written (every operator command signs in, and each sign-in is written to the audit record). Then release the lock and do the same again.
+- **What:** Hold the broker's database locked from a second program. The operator runs a command that needs only a sign-in and a read of the audit record, which the broker keeps in memory (every operator command signs in, and each sign-in is written to the audit record, so the save fails). Then the lock is released and the same command is run again. Commands that read the database itself, such as `awrit app list`, are deliberately not used while locked: they fail with HTTP 500 at once, which is expected and says nothing about the operator's ability to act.
 - **Why:** The whole fix is about what the broker says when it cannot save. If we cannot create that situation on demand, none of the later results mean anything. If the operator tool cannot even sign in while the database is locked, the operator could not cancel a token during a real incident, and the stories below would need to be replanned.
 - **Steps:**
   1. `ct_log_count "database is locked"` (record the number, expected 0).
   2. `ct_lock_db`.
-  3. `ct_exit ./bin/awrit app list` (record the exit code and how long it took).
+  3. `ct_exit ./bin/awrit audit events --limit 3` (record the exit code and how long it took; it must print a table of events).
   4. `ct_log_show "database is locked"` (the broker log must now say it could not save).
   5. `ct_unlock_db`.
   6. `ct_log_count "database is locked"` (record, call it N).
-  7. `ct_exit ./bin/awrit app list`.
+  7. `ct_exit ./bin/awrit audit events --limit 3`.
   8. `ct_log_count "database is locked"` (must equal N: no new failures once unlocked).
-- **Expected:** Step 3 completes within about 30 seconds with exit code 0, and step 4 shows at least one line saying a save failed because the database is locked. Step 7 exit code 0 and step 8 shows no new failures. **If step 3 hangs, fails to sign in, or the log never shows the lock, live testing stops and the owner is told** (see "Not confirmed" 1 and 2).
+- **Expected:** Step 3 completes within about 30 seconds with exit code 0 and prints a table of events (the operator signed in and read the trail while the database was locked), and step 4 shows at least one line saying a save failed because the database is locked. Step 7 exit code 0 and step 8 shows no new failures. **If step 3 hangs, fails to sign in or prints no table, or the log never shows the lock, live testing stops and the owner is told** (see "Not confirmed" 1 and 2).
 
 ### P01-PC8: An app and an agent with a live token can be created [PRECONDITION]
 
@@ -326,9 +326,9 @@ Draft scenarios merged or dropped: AC-01 to AC-05 became one operator story (one
 
 These cannot be known without a running broker. Each is covered by a precondition step; if the answer is bad, live testing stops and the owner is told.
 
-1. **Can `awrit` sign in while the database is locked?** Every `awrit` command signs in first and the sign-in writes an audit entry; whether sign-in survives a failed write is not known. P01-PC7 step 3 answers it. If it fails, no operator story can run as written.
-2. **How does the broker behave when its database is locked: fail at once, or wait?** The 11 Nov check c06 saw the broker answer while locked, but not how long it took. If it waits (a busy-wait setting), calls could take many seconds; `ct_call` stops after 30 seconds, and `awrit` has no time limit, so a hung `awrit` command must be stopped by hand and reported. P01-PC7 steps 3 and 4 record the time and the log.
-3. **Does `awrit audit events` work while the database is locked?** The code suggests the trail is read from memory, but the broker also keeps a saved copy. P01-S1 step 6, S3 step 6 and S4 step 7 rely on it. If the trail cannot be read while locked, those steps move to after `ct_unlock_db`, and the test-author records that a success entry that failed to save could then be missing from what is read (the P1-3 gap), so the check is weaker. Report it.
+1. **Can `awrit` sign in while the database is locked?** CONFIRMED by the first live run (container mode, P01-PC7): `awrit app list` got past sign-in to the list request, and the broker log showed the failed audit save of the sign-in followed by the list failure. A re-check with `awrit audit events` while locked printed the event table with exit code 0. Sign-in survives a failed audit write. P01-PC7 step 3 now uses that command. Bare-binary mode still has to confirm it.
+2. **How does the broker behave when its database is locked: fail at once, or wait?** CONFIRMED by the first live run (container mode): it fails at once. The whole `awrit app list` command ended in 0.24 seconds with HTTP 500 and the log showed `database is locked (5) (SQLITE_BUSY)`. No hang, so `awrit` needs no time limit here. Commands that read the database (`awrit app list`) fail with 500 while it is locked, so no operator step in these stories uses one between `ct_lock_db` and `ct_unlock_db`. Bare-binary mode still has to confirm the timing.
+3. **Does `awrit audit events` work while the database is locked?** CONFIRMED in container mode by a check with the database locked: `awrit audit events --limit 3` and `awrit audit events --event-type token_revoked --agent-id <id>` both answered with a table and exit code 0, because `internal/handler/audit_hdl.go` reads the trail from memory. P01-S1 step 6, S3 step 6 and S4 step 7 rely on it. The trail read while locked can still lack a success entry whose save failed (the P1-3 gap); these stories only use it to show that no success entry was written. Bare-binary mode still has to confirm it.
 4. **How long does an agent token last?** The helper asks for a 900 second maximum and prints `expires_in` at registration. If it is shorter than the time a story needs, the story must be shortened by the test-author, not skipped.
 5. **The published Python package.** Whether `validate(broker_url, token)` exists with that shape and returns an object with a `valid` field is taken from an earlier story file (`tests/remove-admin-launch-tokens`), not from the package. P01-PC5 and P01-S5 step 12 record the real version and calls.
 6. **The metric used in P01-S3.** The docs list `agentwrit_tokens_revoked_total` with a `level` label; that a release uses `level="release"` is taken from the spec's code excerpt. If the line is absent before the first release, `ct_metric_release` prints an empty count; treat that as zero.
