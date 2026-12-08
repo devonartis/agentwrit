@@ -1,11 +1,11 @@
 # Stage 1: Build broker binary
-# Pinned by digest (Dependabot docker ecosystem rotates weekly). Tag: golang:1.26.10-alpine
+# Pinned by digest (Dependabot docker ecosystem rotates weekly). Tag: golang:1.26.11-alpine
 # NOTE: official golang images set GOTOOLCHAIN=local, so the go.mod `toolchain`
-# directive is ignored in this build — the image's own Go version (1.26.10 at this
+# directive is ignored in this build — the image's own Go version (1.26.11 at this
 # digest) is what the binary's stdlib comes from. Keep this tag in lockstep with
 # go.mod's toolchain directive or container scans will flag stdlib CVEs that the
 # toolchain directive appears (wrongly) to have already fixed.
-FROM golang:1.26.10-alpine@sha256:a2012b4a1d1f9f7e9f44e0d39b805a901e856b1dd80b4e6ee4338db547050308 AS builder
+FROM golang:1.26.11-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS builder
 
 WORKDIR /app
 

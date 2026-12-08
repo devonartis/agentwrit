@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — Go toolchain 1.26.10 → 1.26.11 clears GO-2026-6859 (2026-12-06)
+
+- Bumped the `go.mod` toolchain `go1.26.10` → `go1.26.11` and the Dockerfile builder image `golang:1.26.10-alpine` → `golang:1.26.11-alpine` (digest-pinned). Clears GO-2026-6859 (an HTTP/1 server crash from a header race in `net/http`'s `MaxBytesReader`), which `govulncheck` reports as reachable from the broker; fixed in go1.26.11. The `go` language directive stays `1.25.0`.
+
 ### Fixed — pre-push refusal message gives steps that work (2026-11-04)
 
 - When `.githooks/pre-push` refused a push, it advised `git reset HEAD <path>` to "remove from commit". That only unstages a file and leaves it in the commit, so following it got the push refused again. The message now says: untrack the file with `git rm --cached <path>`, then amend the latest commit, or `git reset --soft HEAD~1` if that commit held only private files. For an older commit, it says to rewrite that commit before pushing (#95). Live story S11 in `tests/pre-push-guard/` proves the steps work as printed.
