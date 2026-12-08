@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — Go toolchain 1.26.10 → 1.26.11 clears GO-2026-6859 (2026-12-06)
+
+- Bumped the `go.mod` toolchain `go1.26.10` → `go1.26.11` and the Dockerfile builder image `golang:1.26.10-alpine` → `golang:1.26.11-alpine` (digest-pinned). Clears GO-2026-6859 (an HTTP/1 server crash from a header race in `net/http`'s `MaxBytesReader`), which `govulncheck` reports as reachable from the broker; fixed in go1.26.11. The `go` language directive stays `1.25.0`.
+
 ### Security — a cancellation that cannot be saved is no longer reported as done (2026-12-03)
 
 - `POST /v1/revoke`, `POST /v1/token/release` and `POST /v1/token/renew` now answer `503` (`service_unavailable`, "cancellation was not saved; retry") when the broker cannot write the cancellation to its database. Before, cancel answered 200 and release answered 204 while the cancellation existed only in memory, so a broker restart brought the token back; renew carried on and issued a new token.
