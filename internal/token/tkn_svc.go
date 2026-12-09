@@ -255,8 +255,9 @@ func (s *TknSvc) Verify(tokenStr string) (*TknClaims, error) {
 // TTL=120 could renew and get TTL=300 — a privilege escalation. MaxTTL
 // clamp still applies via Issue().
 //
-// Predecessor revocation is mandatory and happens BEFORE issuance.
-// If revocation fails, renewal fails — no orphaned valid predecessors.
+// Predecessor revocation is mandatory and happens BEFORE issuance. It is
+// saved first (see revoke.RevSvc.RevokeByJTI): if the save fails, nothing has
+// changed, the presented token is still valid and the caller may retry.
 func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 	claims, err := s.Verify(tokenStr)
 	if err != nil {
@@ -266,7 +267,11 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 	// Mandatory predecessor revocation — renewal fails if revocation fails (M5).
 	// Predecessor is revoked BEFORE issuing the new token so the old JTI is
 	// invalidated even if issuance subsequently fails. This ensures revoked
-	// tokens cannot be reused. The caller can safely retry on issuance failure.
+	// tokens cannot be reused. If the cancel cannot be saved, the error wraps
+	// revoke.ErrNotSaved, the handler answers 503 and the old token stays valid.
+	// Known gap, not fixed here: if the cancel IS saved and issuing the new
+	// token then fails, the old token is dead and the caller has no token, so
+	// "safely retry" is not true for that case; the agent must register again.
 	if s.revoker != nil {
 		if err := s.revoker.RevokeByJTI(claims.Jti); err != nil {
 			return nil, fmt.Errorf("revoke predecessor: %w", err)
