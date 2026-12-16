@@ -477,3 +477,76 @@ func TestDelegate_ScopeViolation_AuditsEvent(t *testing.T) {
 		t.Errorf("expected agent_id=%s, got %s", delegator, events[0].AgentID)
 	}
 }
+
+// TestDelegate_OnlyAgents pins P0-6 D1 (AC-01, AC-02, AC-08, AC-09): only an
+// agent may delegate, a reserved permission is never delegated, and normal
+// agent-to-agent delegation is unchanged. A refused non-agent delegator is
+// audited as scope_violation, outcome denied, naming the caller.
+func TestDelegate_OnlyAgents(t *testing.T) {
+	const delegator = "spiffe://test/agent/o/t/delegator"
+	const delegate = "spiffe://test/agent/o/t/delegate"
+
+	cases := []struct {
+		name      string
+		sub       string
+		held      []string
+		requested []string
+		wantErr   error
+		wantAudit bool
+	}{
+		{"operator token", "admin", []string{"admin:audit:*", "admin:revoke:*"}, []string{"admin:audit:*"}, ErrDelegatorNotAgent, true},
+		{"app token, the 11 Nov escape", "app:app-1", []string{"app:launch-tokens:*", "app:agents:*"}, []string{"app:launch-tokens:*"}, ErrDelegatorNotAgent, true},
+		{"agent-looking but not a full agent id", "spiffe://test/agent/x", []string{"read:data:*"}, []string{"read:data:*"}, ErrDelegatorNotAgent, true},
+		{"agent holding a reserved permission (pre-upgrade token)", delegator, []string{"read:data:*", "admin:audit:*"}, []string{"admin:audit:*"}, ErrScopeViolation, false},
+		{"agent delegates narrower", delegator, []string{"read:data:*"}, []string{"read:data:report-7"}, nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pub, priv, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatalf("generate key: %v", err)
+			}
+			tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local"})
+			st := store.NewSqlStore()
+			al := audit.NewAuditLog(nil)
+			delegSvc := NewDelegSvc(tknSvc, st, al, priv)
+			registerAgent(t, st, delegator)
+			registerAgent(t, st, delegate)
+
+			resp, err := delegSvc.Delegate(&token.TknClaims{Sub: tc.sub, Scope: tc.held, TaskId: "task-1", OrchId: "orch-1"},
+				DelegReq{DelegateTo: delegate, Scope: tc.requested, TTL: 60})
+
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("delegate: %v", err)
+				}
+				claims, err := tknSvc.Verify(resp.AccessToken)
+				if err != nil {
+					t.Fatalf("verify delegated token: %v", err)
+				}
+				if claims.Sub != delegate || len(claims.Scope) != 1 || claims.Scope[0] != "read:data:report-7" {
+					t.Errorf("delegated token sub=%q scope=%v, want %q [read:data:report-7]", claims.Sub, claims.Scope, delegate)
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tc.wantErr)
+			}
+			if resp != nil {
+				t.Errorf("a token was issued despite the refusal")
+			}
+			if !tc.wantAudit {
+				return
+			}
+			found := 0
+			for _, e := range al.Events() {
+				if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == tc.sub {
+					found++
+				}
+			}
+			if found != 1 {
+				t.Errorf("want one scope_violation/denied entry for %s, got %d; events %+v", tc.sub, found, al.Events())
+			}
+		})
+	}
+}
