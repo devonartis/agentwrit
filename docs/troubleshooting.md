@@ -302,7 +302,7 @@ The response has `error_code` `invalid_key_proof` and the header `WWW-Authentica
 **Cause:** Your agent token names the key you registered with (`cnf.jkt`), and these three calls need a fresh proof signed with that key in a `DPoP` header ([API: Key proof](api.md#key-proof-dpop-header)). The proof was missing or did not pass. Common reasons:
 - **No `DPoP` header**, for example a client or SDK that predates key binding (the published Python SDK 0.3.0 does not send it yet).
 - **Wrong key**: signed with a key other than the one the agent registered with, or a delegated token signed with the giver's key instead of the receiver's. A delegated token names the key of the agent it was given to.
-- **Reused proof**: each proof works once. Build a new one for every call, including retries.
+- **Reused proof**: each proof works once (the broker remembers used proofs per process, until restart). Build a new one for every call, including retries.
 - **Wrong route**: `htm` must be `POST` and the path of `htu` must be the path you call (`/v1/token/renew`, `/v1/token/release` or `/v1/delegate`). Host and port are not compared.
 - **Wrong token**: `ath` must be the base64url SHA-256 of the exact Bearer token sent with it. After a renewal, prove the new token.
 - **Clock**: `iat` must be at most 30 seconds old and at most 5 seconds ahead of the broker's clock. Keep clocks in sync (NTP).

@@ -127,7 +127,7 @@ except requests.exceptions.HTTPError as e:
 
 ### Build a Key Proof
 
-Renewing, releasing and delegating need, beside the Bearer token, a fresh proof signed with the private key the agent registered with, in a `DPoP` header. The token names that key (`cnf.jkt`), so a copied token cannot be renewed, released or handed on. Build a new proof for every call: it works once, for one token, on one route, for 30 seconds. Full rules: [API: Key proof](api.md#key-proof-dpop-header).
+Renewing, releasing and delegating need, beside the Bearer token, a fresh proof signed with the private key the agent registered with, in a `DPoP` header. The token names that key (`cnf.jkt`), so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Build a new proof for every call: it works once (per broker process), for one token, on one route, for 30 seconds. Full rules: [API: Key proof](api.md#key-proof-dpop-header).
 
 **Python helper (used by the examples below):**
 

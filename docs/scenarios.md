@@ -6,7 +6,7 @@ These scenarios show how the Ephemeral Agent Credentialing components work toget
 - [MedAssist AI](demos.md) — healthcare multi-agent pipeline with scope isolation, delegation, and LLM tool-calling
 - [Support Ticket Zero-Trust](demos.md) — three LLM-driven agents with streaming execution and natural token expiry
 
-**Key proof in these examples:** every agent token names the key the agent registered with. Renew, release and delegate send, beside the Bearer token, a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (Python helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof); Go helper in [Getting Started: Developer](getting-started-developer.md#key-proof-keep-your-key)). Each agent keeps its private key for as long as it runs. A copied token cannot be renewed, released or handed on.
+**Key proof in these examples:** every agent token names the key the agent registered with. Renew, release and delegate send, beside the Bearer token, a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (Python helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof); Go helper in [Getting Started: Developer](getting-started-developer.md#key-proof-keep-your-key)). Each agent keeps its private key for as long as it runs. A copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)).
 
 ---
 

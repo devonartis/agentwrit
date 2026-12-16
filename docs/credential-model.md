@@ -249,7 +249,7 @@ sequenceDiagram
     Broker-->>Agent: agent_id + access_token + expires_in
 ```
 
-**The challenge-response step matters:** The agent proves it holds an Ed25519 private key by signing a nonce. This cryptographically binds the agent's identity to a key pair — the agent can't impersonate another agent, and the broker can verify the agent's identity in future mutual-auth handshakes. The agent token names that key (`cnf.jkt`), and the agent keeps the private key: renewing, releasing or handing on the token needs a fresh proof signed with it, so a copied token cannot be renewed, released or handed on.
+**The challenge-response step matters:** The agent proves it holds an Ed25519 private key by signing a nonce. This cryptographically binds the agent's identity to a key pair — the agent can't impersonate another agent, and the broker can verify the agent's identity in future mutual-auth handshakes. The agent token names that key (`cnf.jkt`), and the agent keeps the private key: renewing, releasing or handing on the token needs a fresh proof signed with it, so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)).
 
 **How it dies:** Consumed on first successful registration, or expired after its TTL (at most 30 seconds). If the agent never registers, the token simply expires.
 

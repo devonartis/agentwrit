@@ -188,7 +188,7 @@ response = httpx.get(url, headers=agent.bearer_header)
 agent.release()
 ```
 
-> **Key proof:** renew, release and delegate now need a proof signed with the agent's own key (`DPoP` header), so a copied token cannot be renewed, released or handed on. The published Python SDK 0.3.0 does not send this proof yet: its `renew()`, `release()` and `delegate()` calls are refused (401 `invalid_key_proof`) until the SDK is updated. See [API: Key proof](docs/api.md#key-proof-dpop-header).
+> **Key proof:** renew, release and delegate now need a proof signed with the agent's own key (`DPoP` header), so a copied token cannot be renewed, released or handed on ([limits](docs/api.md#key-proof-limits)). The published Python SDK 0.3.0 does not send this proof yet: its `renew()`, `release()` and `delegate()` calls are refused (401 `invalid_key_proof`) until the SDK is updated. See [API: Key proof](docs/api.md#key-proof-dpop-header).
 
 **Full SDK docs:** [Python SDK →](docs/python-sdk.md)
 

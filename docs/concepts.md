@@ -173,7 +173,7 @@ stateDiagram-v2
 
 **What AgentWrit implements:**
 - JWTs signed with EdDSA (Ed25519), containing claims: `iss`, `sub` (SPIFFE ID), `aud`, `scope`, `task_id`, `orch_id`, `delegation_chain`, `chain_hash`, `jti`, `sid`, `session_exp`, `cnf`, `exp`, `nbf`, `iat`
-- Agent tokens are bound to the agent's registered key (`cnf.jkt`, RFC 7638 thumbprint); renew, release and delegate need a fresh proof signed with that key in a `DPoP` header (RFC 9449 format, Ed25519), so a copied token cannot be renewed, released or handed on
+- Agent tokens are bound to the agent's registered key (`cnf.jkt`, RFC 7638 thumbprint); renew, release and delegate need a fresh proof signed with that key in a `DPoP` header (RFC 9449 format, Ed25519), so a copied token cannot be renewed, released or handed on. Exceptions: agent tokens issued before this change (no key named) can still be released or delegated until they expire, and a proof obtained together with its token can be used once within its 30 seconds. Used proofs are remembered per broker process only, and the proof does not cover the request body ([limits](api.md#key-proof-limits))
 - Scope format: `action:resource:identifier` with wildcard `*` support in the identifier position
 - Default TTL of 300 seconds (5 minutes), configurable via `AA_DEFAULT_TTL`
 - Scope attenuation enforced at registration, delegation, and app-authenticated launch token creation

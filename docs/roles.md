@@ -94,7 +94,7 @@ write:logs:agent-run-42
 | `POST /v1/token/release` | Self-revoke when the task is done. With key proof |
 | `POST /v1/delegate` | Create a scope-attenuated token (equal or narrower) for another registered agent, bound to that agent's key. With key proof |
 
-The agent keeps the Ed25519 private key it registered with. Its token names that key (`cnf.jkt`), so a copied token cannot be renewed, released or handed on without it. See [API: Key proof](api.md#key-proof-dpop-header).
+The agent keeps the Ed25519 private key it registered with. Its token names that key (`cnf.jkt`), so a copied token cannot be renewed, released or handed on without it. See [API: Key proof](api.md#key-proof-dpop-header) and its [limits](api.md#key-proof-limits).
 
 **What the agent cannot do:** call any admin or app endpoint. It has no `admin:*` or `app:*` scopes. The broker enforces this.
 

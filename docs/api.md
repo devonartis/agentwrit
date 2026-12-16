@@ -354,7 +354,7 @@ curl -X POST http://localhost:8080/v1/register \
 
 #### Key proof (DPoP header)
 
-An agent token names the agent's own key (`cnf.jkt`, see [POST /v1/token/validate](#post-v1tokenvalidate)). Renewing it, releasing it or handing it on (`POST /v1/token/renew`, `POST /v1/token/release`, `POST /v1/delegate`) needs, beside the unchanged `Authorization: Bearer` header, a fresh proof signed with that key in a `DPoP` header. A copied token cannot be renewed, released or handed on without the key. The proof is an RFC 9449 DPoP proof using Ed25519 only.
+An agent token names the agent's own key (`cnf.jkt`, see [POST /v1/token/validate](#post-v1tokenvalidate)). Renewing it, releasing it or handing it on (`POST /v1/token/renew`, `POST /v1/token/release`, `POST /v1/delegate`) needs, beside the unchanged `Authorization: Bearer` header, a fresh proof signed with that key in a `DPoP` header. A copied token cannot be renewed, released or handed on without the key, within the [limits](#key-proof-limits) below. The proof is an RFC 9449 DPoP proof using Ed25519 only.
 
 The agent keeps the Ed25519 private key it registered with. For each call it builds a compact JWS `header.payload.signature`, each part base64url without padding:
 
@@ -364,7 +364,7 @@ The agent keeps the Ed25519 private key it registered with. For each call it bui
 | Payload | `{"jti":"<random, 16-128 characters>","htm":"POST","htu":"<full URL of the call>","iat":<now, Unix seconds>,"ath":"<base64url SHA-256 of the access token>"}` |
 | Signature | Ed25519 signature of the ASCII bytes `header.payload` |
 
-The broker accepts a proof only if: there is exactly one `DPoP` header of at most 8192 bytes; `typ` is `dpop+jwt` and `alg` is `EdDSA`; the `jwk` is an Ed25519 public key (no `d`) whose RFC 7638 thumbprint equals the token's `cnf.jkt`; the signature is valid; `htm` is the request method and the path of `htu` is the request path (host, port, query and fragment are not compared, so a broker behind a proxy works); `iat` is at most 30 seconds old and at most 5 seconds ahead of the broker's clock; `ath` matches the Bearer token; and the proof has not been used before. A proof works once, for one token, on one route, for 30 seconds.
+The broker accepts a proof only if: there is exactly one `DPoP` header of at most 8192 bytes; `typ` is `dpop+jwt` and `alg` is `EdDSA`; the `jwk` is an Ed25519 public key (no `d`, and not one of a few degenerate keys the broker refuses) whose RFC 7638 thumbprint equals the token's `cnf.jkt`; the signature is valid; `htm` is the request method and the path of `htu` is the request path (host, port, query and fragment are not compared, so a broker behind a proxy works); `iat` is at most 30 seconds old and at most 5 seconds ahead of the broker's clock; `ath` matches the Bearer token; and the proof has not been used before. A proof works once (per broker process; forgotten at restart), for one token, on one route, for 30 seconds.
 
 Every failure answers `401` with the header `WWW-Authenticate: DPoP error="invalid_dpop_proof"` and this body; the token is not cancelled or changed:
 
@@ -381,6 +381,15 @@ Every failure answers `401` with the header `WWW-Authenticate: DPoP error="inval
 ```
 
 The reason is recorded in the audit trail as `key_proof_failed`. Tokens without `cnf` (operator and app tokens, and agent tokens issued before key binding) need no proof on release and delegate; such an agent token cannot be renewed.
+
+##### Key proof limits
+
+Key binding stops a copied token from being renewed, released or handed on. It has these limits:
+
+- **Tokens from before the upgrade.** An agent token issued before key binding names no key. Until it expires it can still be released or delegated without a proof; it cannot be renewed.
+- **One broker process.** The list of used proofs is kept in memory. It is cleared when the broker restarts and is not shared between several broker processes, so "works once" holds within one running broker.
+- **The body is not signed.** The proof covers the method, the path and the token, not the request body. On `POST /v1/delegate`, the receiving agent and scope in the body are not part of the proof.
+- **Proof and token together.** The proof protects against someone who has only the token. Anyone who obtains an unused proof together with its token can use that proof once within its 30 seconds. Do not log the `DPoP` header, and send it only over TLS.
 
 Building a proof in Python (`cryptography` package):
 

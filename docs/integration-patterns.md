@@ -2,7 +2,7 @@
 
 Six proven patterns for integrating ephemeral credentialing into AI agent systems.
 
-**Key proof:** every agent keeps the Ed25519 private key it registered with, because its token names that key (`cnf.jkt`). Renew, release and delegate send a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof)). A delegated token names the receiving agent's key, so the receiver uses its own key to hand it on. A copied token cannot be renewed, released or handed on.
+**Key proof:** every agent keeps the Ed25519 private key it registered with, because its token names that key (`cnf.jkt`). Renew, release and delegate send a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof)). A delegated token names the receiving agent's key, so the receiver uses its own key to hand it on. A copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)).
 
 ---
 

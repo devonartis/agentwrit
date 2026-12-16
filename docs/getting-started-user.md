@@ -307,7 +307,7 @@ PUBLIC_KEY="<base64-encoded-public-key>"
 SIGNATURE="<base64-encoded-signature>"
 ```
 
-The private key is now in `agent-key.pem`. The token you get in step 5 names this key: renewing, releasing or delegating that token needs a proof signed with it (see [API: Key proof](api.md#key-proof-dpop-header) and [Common Tasks](common-tasks.md#build-a-key-proof)), so a copied token cannot be renewed, released or handed on. Delete the file when you are done with the agent.
+The private key is now in `agent-key.pem`. The token you get in step 5 names this key: renewing, releasing or delegating that token needs a proof signed with it (see [API: Key proof](api.md#key-proof-dpop-header) and [Common Tasks](common-tasks.md#build-a-key-proof)), so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Delete the file when you are done with the agent.
 
 ### Step 5: Agent Registration
 

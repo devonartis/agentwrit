@@ -369,7 +369,7 @@ Tokens are short-lived (default 5 minutes). Renew before expiry to avoid interru
 
 ### Key Proof (keep your key)
 
-Your token names the key you registered with (`cnf.jkt`). Release, renewal and delegation need, beside the Bearer token, a fresh proof signed with that key in a `DPoP` header, so a copied token cannot be renewed, released or handed on. Keep `private_key` from registration for as long as the agent runs, and build a new proof for every call (one use, one token, one route, 30 seconds). Full rules: [API: Key proof](api.md#key-proof-dpop-header).
+Your token names the key you registered with (`cnf.jkt`). Release, renewal and delegation need, beside the Bearer token, a fresh proof signed with that key in a `DPoP` header, so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Keep `private_key` from registration for as long as the agent runs, and build a new proof for every call (one use, one token, one route, 30 seconds). Full rules: [API: Key proof](api.md#key-proof-dpop-header).
 
 ```python
 import base64, hashlib, json, secrets, time

@@ -139,7 +139,7 @@ A **launch token** is a one-time entry pass. It's:
 
 The flow: app creates launch token → delivers to agent (env var, orchestrator) → agent fetches a challenge nonce → agent signs nonce with its Ed25519 key → agent registers with launch token + signed nonce → broker verifies everything, consumes the launch token, issues a JWT.
 
-The challenge-response step (nonce signing) is critical — it cryptographically binds the agent to an Ed25519 key pair. The agent proves it holds a private key without transmitting it. This key binding is what makes mutual authentication possible later. The issued token names the key (`cnf.jkt`), and renew, release and delegate need a fresh proof signed with it (RFC 9449 DPoP format, Ed25519), so a copied token cannot be renewed, released or handed on.
+The challenge-response step (nonce signing) is critical — it cryptographically binds the agent to an Ed25519 key pair. The agent proves it holds a private key without transmitting it. This key binding is what makes mutual authentication possible later. The issued token names the key (`cnf.jkt`), and renew, release and delegate need a fresh proof signed with it (RFC 9449 DPoP format, Ed25519), so a copied token cannot be renewed, released or handed on. Two exceptions: agent tokens issued before this change name no key and can still be released or delegated without a proof until they expire, and a proof obtained together with its token can be used once within its 30 seconds. Used proofs are remembered per broker process only (cleared at restart), and the proof does not cover the request body. Details: [API: Key proof limits](api.md#key-proof-limits).
 
 ---
 
