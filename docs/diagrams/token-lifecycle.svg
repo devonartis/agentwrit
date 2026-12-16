@@ -104,9 +104,8 @@
   </g>
   <text x="725" y="82" text-anchor="middle" class="step-title" fill="#0d7377">4. Create Launch Token</text>
   <rect x="615" y="100" width="220" height="55" fill="#F5F5F5" stroke="#DDD" stroke-width="1" rx="2"/>
-  <text x="620" y="115" class="api-call">POST /v1/admin/launch-tokens</text>
-  <text x="620" y="130" class="api-call">  or /v1/app/launch-tokens</text>
-  <text x="620" y="145" class="api-call">Bearer: admin-jwt or app-jwt</text>
+  <text x="620" y="125" class="api-call">POST /v1/app/launch-tokens</text>
+  <text x="620" y="140" class="api-call">Bearer: app-jwt</text>
 
   <path d="M 725 165 L 725 185" stroke="#0d7377" stroke-width="2" fill="none" marker-end="url(#arrowhead)"/>
 

@@ -211,7 +211,7 @@ All broker configuration is via environment variables prefixed `AA_`. Configurat
 | `AA_SIGNING_KEY_PATH` | string | `"./signing.key"` | No | Path to Ed25519 private key for token signing. If the file does not exist, a fresh key is generated and saved to this path on startup. |
 | `AA_AUDIENCE` | string | *(empty)* | No | Expected `aud` claim in JWTs. Unset or empty skips audience validation. Set to a non-empty value to enforce it. |
 | `AA_APP_TOKEN_TTL` | int | `1800` | No | TTL for app JWTs in seconds (30 minutes). Controls how long app-authenticated tokens last. |
-| `AA_SEED_TOKENS` | bool | `false` | No | Print seed launch and admin tokens to stdout on startup. **Development only** -- never enable in production. |
+| `AA_SEED_TOKENS` | bool | `false` | No | Print the seed admin token to stdout on startup. **Development only** -- never enable in production. |
 | `AA_DB_PATH` | string | `"./data.db"` | No | Path to the SQLite database file for audit event persistence. The broker creates the file and table on first startup. Leaving this unset uses the default `./data.db`. See [Audit Persistence](#audit-persistence-aa_db_path) below. |
 | `AA_TLS_MODE` | string | `"none"` | No | Transport security mode: `none` (plain HTTP), `tls` (one-way TLS), `mtls` (mutual TLS). See [TLS/mTLS Configuration](#tlsmtls-configuration) below. |
 | `AA_TLS_CERT` | string | *(none)* | If TLS | Path to the broker's TLS certificate PEM file. Required when `AA_TLS_MODE` is `tls` or `mtls`. |
@@ -220,8 +220,8 @@ All broker configuration is via environment variables prefixed `AA_`. Configurat
 
 ### Security notes
 
-- **`AA_ADMIN_SECRET`** is the root of trust for the entire system. Anyone who knows this value can create launch tokens, revoke credentials, and read the audit trail. Treat it like a root password.
-- **`AA_SEED_TOKENS`** bypasses the normal bootstrap flow by printing tokens to stdout. This is for local development and testing only.
+- **`AA_ADMIN_SECRET`** is the root of trust for the entire system. Anyone who knows this value can register apps, revoke credentials, and read the audit trail. Treat it like a root password.
+- **`AA_SEED_TOKENS`** bypasses the normal bootstrap flow by printing the admin token to stdout (no launch token: launch tokens come only from apps). This is for local development and testing only.
 - The broker **persists its Ed25519 signing key** to disk at `AA_SIGNING_KEY_PATH` (default `./signing.key`). A new key is generated only on first startup. Tokens remain valid across restarts. To rotate the key, delete the file and restart — all previously issued tokens become invalid. Protect the key file as you would any private key.
 - **Security headers** are set on ALL responses automatically: `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `X-Frame-Options: DENY`. When `AA_TLS_MODE` is `tls` or `mtls`, `Strict-Transport-Security` (HSTS) is also included. No configuration is needed -- these are always active.
 - **Request body limit** of 1 MB is enforced globally on all endpoints (not just POST). Requests exceeding this limit are rejected before reaching any handler.
@@ -380,11 +380,12 @@ On startup, the broker loads all existing audit events from SQLite to rebuild th
 
 ## The Bootstrap Flow
 
-Before any agent can get a token, the operator must complete the bootstrap chain: authenticate as admin, create a launch token, and hand it to the agent.
+Before any agent can get a token, the operator must complete the bootstrap chain: authenticate as admin and register an app. The app then signs in, creates a launch token inside its scope ceiling, and hands it to the agent. The operator does not create launch tokens.
 
 ```mermaid
 sequenceDiagram
     participant Op as Operator
+    participant App as App
     participant B as Broker
     participant A as Agent
 
@@ -392,12 +393,17 @@ sequenceDiagram
     Op->>B: POST /v1/admin/auth<br/>{secret}
     B-->>Op: {access_token} (TTL 300s)
 
-    Note over Op,B: Step 2: Create Launch Token
-    Op->>B: POST /v1/admin/launch-tokens<br/>Bearer: admin_token
-    B-->>Op: {launch_token, policy}
+    Note over Op,B: Step 2: Register an App
+    Op->>B: POST /v1/admin/apps<br/>Bearer: admin_token<br/>{name, scopes}
+    B-->>Op: {app_id, client_id, client_secret}
 
-    Note over Op,A: Step 3: Distribute
-    Op->>A: Hand launch_token to agent
+    Note over Op,B: Step 3: The App Creates a Launch Token
+    Op->>App: Give client_id and client_secret to the app
+    App->>B: POST /v1/app/auth<br/>{client_id, client_secret}
+    B-->>App: {access_token}
+    App->>B: POST /v1/app/launch-tokens<br/>Bearer: app_token
+    B-->>App: {launch_token, policy}
+    App->>A: Hand launch_token to agent
 
     Note over A,B: Step 4: Agent Registers
     A->>B: GET /v1/challenge
@@ -419,12 +425,40 @@ The admin token has a 300-second TTL and includes three scopes: `admin:launch-to
 
 The admin auth endpoint is rate-limited to 5 requests/second with a burst of 10 per IP address.
 
-### Step 2: Create a Launch Token
+### Step 2: Register an App
+
+The app's scope ceiling is the most any launch token it creates can allow. With the CLI:
 
 ```bash
-curl -s -X POST http://localhost:8080/v1/admin/launch-tokens \
+awrit app register --name data-app --scopes "read:data:*,write:data:*"
+```
+
+Or with HTTP:
+
+```bash
+curl -s -X POST http://localhost:8080/v1/admin/apps \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -d '{"name": "data-app", "scopes": ["read:data:*", "write:data:*"]}'
+```
+
+The response holds `client_id` and `client_secret`. The secret is shown only once. Give both to the app.
+
+### Step 3: The App Creates a Launch Token
+
+The app signs in with its credentials, then creates the launch token. The scopes must fit inside the app's ceiling.
+
+```bash
+APP_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/auth \
+  -H "Content-Type: application/json" \
+  -d "{\"client_id\": \"$CLIENT_ID\", \"client_secret\": \"$CLIENT_SECRET\"}" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+```
+
+```bash
+curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $APP_TOKEN" \
   -d '{
     "agent_name": "data-processor",
     "allowed_scope": ["read:data:*", "write:data:*"],

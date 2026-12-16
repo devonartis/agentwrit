@@ -52,38 +52,11 @@ When a rate limit is exceeded, the broker returns `429 Too Many Requests` in RFC
 
 ## End-to-End Authentication Flows
 
-Two paths exist for creating launch tokens. Both lead to the same agent registration flow.
+Launch tokens come only from a registered app. The operator registers the app once, the app signs in, and the app creates launch tokens for its agents within its scope ceiling. The operator route `POST /v1/admin/launch-tokens` was removed in December 2026 and now answers 404.
 
-### Path A: Operator Bootstrap (platform management)
+### The flow
 
-Used for initial setup, dev/testing, and break-glass scenarios. The operator creates launch tokens directly.
-
-```mermaid
-sequenceDiagram
-    participant Op as Operator
-    participant BR as Broker
-    participant Agent as Agent
-
-    Note over Op,BR: 1. Operator authenticates
-    Op->>BR: POST /v1/admin/auth<br/>{"secret": "admin-secret"}
-    BR-->>Op: {"access_token": "admin-jwt"}
-
-    Note over Op,BR: 2. Operator creates launch token (admin route)
-    Op->>BR: POST /v1/admin/launch-tokens<br/>Bearer: admin-jwt<br/>{"agent_name", "allowed_scope", ...}
-    BR-->>Op: {"launch_token": "64-hex-chars"}
-
-    Note over Op,Agent: 3. Operator delivers launch token to agent
-
-    Note over Agent,BR: 4. Agent registers
-    Agent->>BR: GET /v1/challenge
-    BR-->>Agent: {"nonce": "64-hex-chars"}
-    Agent->>BR: POST /v1/register<br/>{"launch_token", "nonce", "public_key",<br/>"signature", "orch_id", "task_id", "requested_scope"}
-    BR-->>Agent: {"access_token": "agent-jwt", "agent_id"}
-```
-
-### Path B: App-Driven (production runtime)
-
-Used for normal operations. The app manages its own agents within its scope ceiling.
+The app manages its own agents within its scope ceiling.
 
 ```mermaid
 sequenceDiagram
@@ -113,7 +86,7 @@ sequenceDiagram
     BR-->>Agent: {"access_token": "agent-jwt", "agent_id"}
 ```
 
-**Key difference:** The admin route (`/v1/admin/launch-tokens`) has no scope ceiling enforcement — the operator has unrestricted access. The app route (`/v1/app/launch-tokens`) enforces the app's registered scope ceiling — the app can only create launch tokens within the scopes it was registered with. Cross-calling is blocked: app tokens cannot use the admin route and admin tokens cannot use the app route.
+**Scope ceiling:** The app route (`/v1/app/launch-tokens`) enforces the app's registered scope ceiling — the app can only create launch tokens within the scopes it was registered with. Admin tokens cannot call it (403). There is no operator route for launch tokens.
 
 ---
 
@@ -324,7 +297,7 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `launch_token` | string | Yes | 64-char hex launch token from admin |
+| `launch_token` | string | Yes | 64-char hex launch token from an app |
 | `nonce` | string | Yes | Nonce from GET /v1/challenge |
 | `public_key` | string | Yes | Base64-encoded Ed25519 public key (32 bytes) |
 | `signature` | string | Yes | Base64-encoded Ed25519 signature of nonce bytes |
@@ -507,11 +480,11 @@ curl -X POST http://localhost:8080/v1/delegate \
 
 ---
 
-#### POST /v1/admin/launch-tokens
+#### POST /v1/app/launch-tokens
 
-Create a launch token for agent registration.
+Create a launch token for an agent. This is the **app/runtime path** — used during normal application operations. The app can only create launch tokens within its registered scope ceiling.
 
-**Auth:** Bearer token with `admin:launch-tokens:*` scope
+**Auth:** Bearer token with `app:launch-tokens:*` scope (from `POST /v1/app/auth`)
 
 **Request body:**
 
@@ -532,53 +505,7 @@ Create a launch token for agent registration.
 | `policy.allowed_scope` | string[] | Scope ceiling bound to this token |
 | `policy.max_ttl` | int | TTL ceiling for issued agent tokens |
 
-**Error responses:**
-
-| Status | Type | Condition |
-|---|---|---|
-| 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
-| 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
-| 403 | `forbidden` | `allowed_scope` includes an `admin:` or `app:` scope. Detail: `"admin and app permissions cannot be given to agents"` |
-| 500 | `internal_error` | Token creation failed |
-
-```bash
-curl -X POST http://localhost:8080/v1/admin/launch-tokens \
-  -H "Authorization: Bearer <admin-token>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "agent_name": "my-agent",
-    "allowed_scope": ["read:data:*"],
-    "max_ttl": 600,
-    "single_use": true,
-    "ttl": 60
-  }'
-```
-
-```json
-{
-  "launch_token": "a1b2c3d4e5f6...64chars",
-  "expires_at": "2026-02-15T12:01:00Z",
-  "policy": {
-    "allowed_scope": ["read:data:*"],
-    "max_ttl": 600
-  }
-}
-```
-
----
-
-#### POST /v1/app/launch-tokens
-
-Create a launch token for an agent. This is the **app/runtime path** — used during normal application operations. The app can only create launch tokens within its registered scope ceiling.
-
-**Auth:** Bearer token with `app:launch-tokens:*` scope (from `POST /v1/app/auth`)
-
-**Request body:** Same as `POST /v1/admin/launch-tokens`.
-
 **Scope ceiling enforcement:** The broker checks that `allowed_scope` is a subset of the app's registered scope ceiling. If any requested scope exceeds the ceiling, the request is rejected with 403.
-
-**Response 201:** Same as `POST /v1/admin/launch-tokens`.
 
 **Error responses:**
 
@@ -603,7 +530,7 @@ curl -X POST http://localhost:8080/v1/app/launch-tokens \
   }'
 ```
 
-> **Note:** Admin tokens cannot call this endpoint (403). Use `POST /v1/admin/launch-tokens` for operator/platform issuance.
+> **Note:** Admin tokens cannot call this endpoint (403). The operator registers an app (`POST /v1/admin/apps`) and the app creates launch tokens. `POST /v1/admin/launch-tokens` was removed and answers 404.
 
 ---
 
@@ -1056,7 +983,7 @@ Examples:
 - `read:data:*` -- Read any data resource
 - `write:data:customer-123` -- Write to a specific data resource
 - `admin:revoke:*` -- Admin revocation on any target
-- `admin:launch-tokens:*` -- Admin launch token management
+- `admin:launch-tokens:*` -- App registration and management (the name is historical; the operator no longer creates launch tokens)
 - `admin:audit:*` -- Admin audit access
 - `app:launch-tokens:*` -- App-issued launch token management
 

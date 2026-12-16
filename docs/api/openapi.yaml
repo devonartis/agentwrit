@@ -30,7 +30,7 @@ tags:
   - name: Audit
     description: Tamper-evident audit trail
   - name: Admin
-    description: Admin authentication, launch token management, and app registration
+    description: Admin authentication and app registration
   - name: App
     description: App registration and authentication
   - name: Observability
@@ -341,40 +341,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ProblemDetail"
 
-  /v1/admin/launch-tokens:
-    post:
-      tags: [Admin]
-      summary: Create a launch token (admin path)
-      description: >
-        Issues a single-use launch token that agents can present during registration.
-        Scopes in the token are capped by the MaxTTL ceiling. Requires Bearer token
-        with admin:launch-tokens:* scope. Admin callers bypass the app scope ceiling
-        and can create tokens with any scopes except admin: and app: scopes, which
-        are refused with 403 forbidden — intended for bootstrapping and
-        break-glass scenarios. Only the operator may call it.
-      operationId: createLaunchTokenAdmin
-      security:
-        - bearerAuth: ["admin:launch-tokens:*"]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CreateLaunchTokenRequest"
-      responses:
-        "201":
-          description: Launch token created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/CreateLaunchTokenResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-
   /v1/app/launch-tokens:
     post:
       tags: [App]
@@ -384,9 +350,9 @@ paths:
         registration. Requires Bearer token with app:launch-tokens:* scope (obtained
         via POST /v1/app/auth). The requested scopes must be a subset of the app's
         scope ceiling — attempts to exceed the ceiling are rejected with 403.
-        Same handler as the admin path; the scope requirement determines trust level.
-        Only app tokens may call it, and admin: or app: scopes can never be put in a
-        launch token on either path (403 forbidden), even if a stored ceiling holds one.
+        Only app tokens may call it (the operator's own route, POST /v1/admin/launch-tokens,
+        was removed in December 2026 and answers 404), and admin: or app: scopes can never
+        be put in a launch token (403 forbidden), even if a stored ceiling holds one.
       operationId: createLaunchTokenApp
       security:
         - bearerAuth: ["app:launch-tokens:*"]
@@ -706,7 +672,7 @@ components:
       properties:
         launch_token:
           type: string
-          description: Launch token issued by admin
+          description: Launch token issued by an app
         nonce:
           type: string
           description: Hex-encoded nonce from GET /v1/challenge

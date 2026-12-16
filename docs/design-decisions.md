@@ -250,27 +250,25 @@ We're not anti-OAuth. A planned OIDC bridge would let an AgentWrit identity toke
 
 ---
 
-## Decision 10: The Admin Launch Token Question (TD-013)
+## Decision 10: The Admin Launch Token Question (TD-013) — Closed
 
-### The Current State
+### What It Was
 
-Admin can create launch tokens via `POST /v1/admin/launch-tokens`. When admin creates a launch token, there's no scope ceiling check — admin can put any scopes in the launch token. The agent registered with this token has no `app_id`, no app traceability, and no ceiling enforcement at the first enforcement point.
+Admin could create launch tokens via `POST /v1/admin/launch-tokens`. When admin created a launch token, there was no scope ceiling check — admin could put any scopes in the launch token. The agent registered with this token had no `app_id`, no app traceability, and no ceiling enforcement at the first enforcement point.
 
-### Why This Exists
+### Why It Existed
 
-**Bootstrapping.** Before any apps are registered, the operator needs to test the system. The flow is: authenticate → create launch token → register test agent → verify the flow works. This is the `awrit init → awrit token create-launch → test` development workflow.
+**Bootstrapping.** Before any apps are registered, the operator needs to test the system. The flow was: authenticate → create launch token → register test agent → verify the flow works.
 
-### Why It's a Problem in Production
+### Why It Was a Problem
 
-In production, every agent should trace back to an app, every launch token should be ceiling-constrained, and the audit trail should show the full chain. The admin path breaks all three.
+Every agent should trace back to an app, every launch token should be ceiling-constrained, and the audit trail should show the full chain. The admin path broke all three.
 
-The question isn't "should admin be able to manage launch tokens" — yes, admin needs `admin:launch-tokens:*` for oversight (list, inspect, revoke). The question is: **should admin be able to CREATE launch tokens that bypass the scope ceiling?**
+### Decision: Option A — Removed (December 2026)
 
-### Where We're Leaning
+The route `POST /v1/admin/launch-tokens` was removed and now answers 404. Launch tokens come only from `POST /v1/app/launch-tokens`, created by a registered app inside its scope ceiling. To test the system, the operator registers a dev app (`awrit app register --name NAME --scopes SCOPES`), the app signs in, and the app creates the launch token. The dev seed (`AA_SEED_TOKENS=true`) no longer prints a launch token.
 
-**Option B: Restrict to dev mode.** In development mode (`MODE=development`), admin can create launch tokens freely — that's the bootstrapping workflow. In production mode, admin can list, inspect, and revoke launch tokens, but creation goes through apps only. This gives a clean security model in production without breaking the development experience.
-
-This is still an open decision. See TD-013 in `TECH-DEBT.md` for the full analysis.
+The other options (B: dev mode only, C: require an `app_id`, D: split the scope) were not taken. The scope `admin:launch-tokens:*` keeps its name but now guards only app registration and management (TD-009).
 
 ---
 
@@ -315,7 +313,7 @@ Each decision builds on the previous:
 7. **System needs management layers** → three roles: admin (operator), app (autonomous within ceiling), agent (does work)
 8. **Deployment can't be coupled to Docker** → remove sidecar, direct broker architecture
 9. **OAuth doesn't fit machine-to-machine ephemeral agents** → own token system, with a planned OIDC bridge behind an interface seam
-10. **Admin launch token creation bypasses ceiling** → restrict to dev mode (TD-013)
+10. **Admin launch token creation bypasses ceiling** → removed; only apps create launch tokens (TD-013, closed Dec 2026)
 11. **Different failure scenarios need different blast radii** → four revocation levels
 
 ---
