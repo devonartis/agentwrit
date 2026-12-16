@@ -238,7 +238,12 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 	// code: the new token's end is capped by the renewed source.
 	const b = "spiffe://test.local/agent/orch-1/task-1/b"
 	st := store.NewSqlStore()
-	if err := st.SaveAgent(store.AgentRecord{AgentID: b, PublicKey: []byte("fake-key"), Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
+	// A real 32-byte key: the delegated token is bound to it (P0-2).
+	bPub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	if err := st.SaveAgent(store.AgentRecord{AgentID: b, PublicKey: bPub, Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
 		t.Fatalf("save agent: %v", err)
 	}
 	delegSvc := deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv)

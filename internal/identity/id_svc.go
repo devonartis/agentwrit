@@ -248,6 +248,8 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// the token gets a new sid and a signed session_exp, and is shortened if
 	// the launch token's max_ttl runs past the session end. Every renewal
 	// stays inside this session; more time needs a new launch token.
+	// The token is bound to the key whose signature was just verified (P0-2):
+	// renew, release and delegate will need a proof signed with it.
 	issResp, err := s.tknSvc.Issue(token.IssueReq{
 		Sub:          agentID,
 		Aud:          s.audienceSlice(),
@@ -256,6 +258,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		OrchId:       req.OrchID,
 		TTL:          ttl,
 		StartSession: true,
+		Cnf:          &token.Cnf{Jkt: token.Thumbprint(pubKey)},
 	})
 	if err != nil {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()

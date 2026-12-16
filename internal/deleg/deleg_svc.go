@@ -62,6 +62,13 @@ var (
 	// agent already in the caller's delegation chain (P0-7, D2). DelegHdl
 	// answers 403 with this text.
 	ErrDelegateInChain = errors.New("an agent cannot delegate to itself or back along its chain")
+
+	// ErrDelegateNoKey is returned when the receiving agent's stored key is
+	// not a 32-byte Ed25519 key, so the handed-on token could not be bound
+	// to it (P0-2, O5: fail closed rather than issue an unbound token).
+	// Registration only stores 32-byte keys, so this means a damaged record.
+	// DelegHdl answers 500 "delegation failed".
+	ErrDelegateNoKey = errors.New("receiving agent has no usable key")
 )
 
 // delegatesBack reports whether target is the delegating agent itself or
@@ -141,12 +148,17 @@ func NewDelegSvc(tknSvc *token.TknSvc, st *store.SqlStore, auditLog *audit.Audit
 //     chain (P0-7, D2).
 //  5. Requested scope is a subset of the delegator's scope.
 //  6. Requested scope holds no reserved (admin: or app:) permission (P0-6).
-//  7. Delegate agent exists in the store.
+//  7. Delegate agent exists in the store and its stored key is a 32-byte
+//     Ed25519 key (P0-2, O5; else [ErrDelegateNoKey]).
 //  8. The delegator's token has time left (P0-7, D1).
 //
 // On success it appends a new [token.DelegRecord] to the chain, issues
 // a JWT for the delegate that ends no later than the delegator's token
-// (P0-7, D1), and records an audit event.
+// (P0-7, D1) and is bound to the delegate's own key (cnf.jkt, P0-2, D5),
+// and records an audit event.
+//
+// The proof that the caller holds the delegator token's key is checked by
+// DelegHdl before this is called (P0-2); Delegate does not check it.
 func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*DelegResp, error) {
 	// Only agents delegate (P0-6, D1; docs/roles.md:242). An operator or app
 	// token that could delegate would mint an agent-owned token carrying
@@ -221,11 +233,17 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		return nil, ErrReservedScope
 	}
 
-	// Verify delegate agent exists
-	_, err := s.store.GetAgent(req.DelegateTo)
+	// Verify delegate agent exists. Its stored key binds the new token
+	// (P0-2, D5): only the receiver, never the giver, can renew, release or
+	// hand it on.
+	receiver, err := s.store.GetAgent(req.DelegateTo)
 	if err != nil {
 		return nil, ErrDelegateNotFound
 	}
+	if len(receiver.PublicKey) != ed25519.PublicKeySize {
+		return nil, ErrDelegateNoKey
+	}
+	receiverCnf := &token.Cnf{Jkt: token.Thumbprint(ed25519.PublicKey(receiver.PublicKey))}
 
 	// Build delegation chain
 	chain := make([]token.DelegRecord, len(delegatorClaims.DelegChain))
@@ -276,6 +294,7 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		DelegChain: chain,
 		ChainHash:  chainHash,
 		NotAfter:   delegatorClaims.Exp,
+		Cnf:        receiverCnf,
 	})
 	if errors.Is(err, token.ErrNotAfterPassed) {
 		// The giver's last second ran out between the check above and Issue.

@@ -31,11 +31,23 @@ func newTestDelegSvc(t *testing.T) (*DelegSvc, *token.TknSvc, *store.SqlStore) {
 	return delegSvc, tknSvc, st
 }
 
-func registerAgent(t *testing.T, st *store.SqlStore, agentID string) {
+// registerAgent stores an agent with a real 32-byte Ed25519 key, as
+// registration does; a delegated token is bound to it (P0-2).
+func registerAgent(t *testing.T, st *store.SqlStore, agentID string) ed25519.PublicKey {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate agent key: %v", err)
+	}
+	saveAgentKey(t, st, agentID, pub)
+	return pub
+}
+
+func saveAgentKey(t *testing.T, st *store.SqlStore, agentID string, key []byte) {
 	t.Helper()
 	err := st.SaveAgent(store.AgentRecord{
 		AgentID:      agentID,
-		PublicKey:    []byte("fake-key"),
+		PublicKey:    key,
 		Scope:        []string{"read:data:*"},
 		RegisteredAt: time.Now(),
 		LastSeen:     time.Now(),
@@ -775,4 +787,82 @@ func TestDelegate_CarriesNoSession(t *testing.T) {
 	if claims.Sid != "" || claims.SessionExp != 0 {
 		t.Errorf("sid %q session_exp %d, want none", claims.Sid, claims.SessionExp)
 	}
+}
+
+// TestDelegate_BindsReceiverKey pins P0-2, D5: a delegated token names the
+// receiving agent's stored key, never the giver's, at every hop; a giver
+// without cnf (token from before the upgrade) still gives a bound token; a
+// receiver whose stored key is not a 32-byte Ed25519 key gets nothing
+// (fail closed, O5).
+func TestDelegate_BindsReceiverKey(t *testing.T) {
+	const (
+		a = "spiffe://test/agent/o/t/a"
+		b = "spiffe://test/agent/o/t/b"
+		c = "spiffe://test/agent/o/t/c"
+	)
+	t.Run("A to B names B's key, B to C names C's", func(t *testing.T) {
+		delegSvc, tknSvc, st := newTestDelegSvc(t)
+		pubA := registerAgent(t, st, a)
+		pubB := registerAgent(t, st, b)
+		pubC := registerAgent(t, st, c)
+		giver, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 300, Cnf: &token.Cnf{Jkt: token.Thumbprint(pubA)}})
+		if err != nil {
+			t.Fatalf("issue A: %v", err)
+		}
+		toB, err := delegSvc.Delegate(giver.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 60})
+		if err != nil {
+			t.Fatalf("delegate A->B: %v", err)
+		}
+		clB, err := tknSvc.Verify(toB.AccessToken)
+		if err != nil {
+			t.Fatalf("verify B: %v", err)
+		}
+		if clB.Cnf == nil || clB.Cnf.Jkt != token.Thumbprint(pubB) {
+			t.Fatalf("B's token cnf = %+v, want B's key %q (A's is %q)", clB.Cnf, token.Thumbprint(pubB), token.Thumbprint(pubA))
+		}
+		toC, err := delegSvc.Delegate(clB, DelegReq{DelegateTo: c, Scope: []string{"read:data:*"}, TTL: 30})
+		if err != nil {
+			t.Fatalf("delegate B->C: %v", err)
+		}
+		clC, err := tknSvc.Verify(toC.AccessToken)
+		if err != nil {
+			t.Fatalf("verify C: %v", err)
+		}
+		if clC.Cnf == nil || clC.Cnf.Jkt != token.Thumbprint(pubC) {
+			t.Errorf("C's token cnf = %+v, want C's key %q", clC.Cnf, token.Thumbprint(pubC))
+		}
+	})
+	t.Run("giver without cnf still gives a token bound to B", func(t *testing.T) {
+		delegSvc, tknSvc, st := newTestDelegSvc(t)
+		registerAgent(t, st, a)
+		pubB := registerAgent(t, st, b)
+		giver, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 300})
+		if err != nil {
+			t.Fatalf("issue A: %v", err)
+		}
+		toB, err := delegSvc.Delegate(giver.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 60})
+		if err != nil {
+			t.Fatalf("delegate: %v", err)
+		}
+		clB, err := tknSvc.Verify(toB.AccessToken)
+		if err != nil {
+			t.Fatalf("verify B: %v", err)
+		}
+		if clB.Cnf == nil || clB.Cnf.Jkt != token.Thumbprint(pubB) {
+			t.Errorf("cnf = %+v, want B's key", clB.Cnf)
+		}
+	})
+	t.Run("receiver key of 31 bytes: refused, no token", func(t *testing.T) {
+		delegSvc, tknSvc, st := newTestDelegSvc(t)
+		registerAgent(t, st, a)
+		saveAgentKey(t, st, b, make([]byte, 31))
+		giver, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 300})
+		if err != nil {
+			t.Fatalf("issue A: %v", err)
+		}
+		resp, err := delegSvc.Delegate(giver.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 60})
+		if !errors.Is(err, ErrDelegateNoKey) || resp != nil {
+			t.Errorf("Delegate gave a token = %v, err = %v; want no token, ErrDelegateNoKey", resp != nil, err)
+		}
+	})
 }

@@ -208,12 +208,15 @@ Verify a token and return its claims. Also checks revocation status.
     "task_id": "task-001",
     "orch_id": "my-orchestrator",
     "sid": "9f2c4e7a1b3d5f6081a2b3c4d5e6f708",
-    "session_exp": 1707603300
+    "session_exp": 1707603300,
+    "cnf": {"jkt": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"}
   }
 }
 ```
 
 `sid` and `session_exp` appear on agent tokens only. `sid` names the agent's session (set at registration, the same on every renewal). `session_exp` is the session's hard end (Unix seconds, registration time + `AA_MAX_SESSION_TTL`): no token of the session is valid after it. Operator, app and delegated tokens carry neither.
+
+`cnf.jkt` names the agent's own key: the RFC 7638 thumbprint (base64url SHA-256) of the Ed25519 public key the agent registered with. It appears on agent tokens only, including delegated ones, where it names the receiving agent's key, not the giver's. Renew, release and delegate need a proof signed with this key (see [Key proof](#key-proof-dpop-header)). Operator and app tokens carry no `cnf`; agent tokens issued before this field existed carry none either.
 
 **Response 200 (invalid or revoked):**
 
@@ -1030,11 +1033,14 @@ All tokens issued by AgentWrit use EdDSA (Ed25519) signing with compact JWT seri
 | `Nbf` | `nbf` | int64 | Not-before timestamp (Unix seconds) |
 | `Iat` | `iat` | int64 | Issued-at timestamp (Unix seconds) |
 | `Jti` | `jti` | string | Unique token ID (32 hex chars from 16 random bytes) |
+| `Sid` | `sid` | string | Agent session ID, set at registration and kept on renewal (agent tokens only; optional) |
+| `SessionExp` | `session_exp` | int64 | Session hard end (Unix seconds); no token of the session is valid after it (agent tokens only; optional) |
 | `Scope` | `scope` | string[] | Granted scopes |
 | `TaskId` | `task_id` | string | Task identifier (optional) |
 | `OrchId` | `orch_id` | string | Orchestration identifier (optional) |
 | `DelegChain` | `delegation_chain` | DelegRecord[] | Delegation provenance chain (optional) |
 | `ChainHash` | `chain_hash` | string | SHA-256 hex hash of delegation chain (optional) |
+| `Cnf` | `cnf` | object | `{"jkt": "<thumbprint>"}`: RFC 7638 thumbprint of the key the token is bound to (agent tokens only, including delegated ones, where it names the receiver's key; optional) |
 
 ### Token Format
 

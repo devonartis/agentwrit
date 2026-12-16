@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking) — renewing, releasing or handing on an agent token needs the agent's own key (2026-12-16)
+
+- Agent tokens now name the key the agent registered with: `cnf.jkt`, the RFC 7638 thumbprint of the agent's Ed25519 public key. `POST /v1/token/validate` shows it in the claims. A delegated token names the receiving agent's key, not the giver's. Operator and app tokens carry no `cnf`.
+
 ### Security (breaking) — a launch token cannot ask for an agent token longer than its app's `token_ttl` (2026-12-16)
 
 - `POST /v1/app/launch-tokens` now refuses a `max_ttl` above the app's `token_ttl` with `400` (`invalid_request`, "max_ttl must be between 1 and T seconds (the app's token_ttl)"). Before, the two were never compared, so an app set to 60-second tokens could give its agents day-long ones. Nothing is shortened silently: the request is refused, nothing is created, and the refusal is recorded as `launch_token_denied`, outcome `denied`.

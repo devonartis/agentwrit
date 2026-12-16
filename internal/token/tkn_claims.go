@@ -46,6 +46,20 @@ type TknClaims struct {
 	OrchId     string        `json:"orch_id,omitempty"`
 	DelegChain []DelegRecord `json:"delegation_chain,omitempty"`
 	ChainHash  string        `json:"chain_hash,omitempty"`
+	// Cnf names the key the token is bound to (P0-2). Set only on agent
+	// tokens: IdSvc.Register puts the registered key here, DelegSvc the
+	// receiving agent's stored key, Renew copies it unchanged. Operator and
+	// app tokens have none (omitted from the JSON). Renew, release and
+	// delegate then need a proof signed with that key (authz.KeyProofChecker).
+	// Resource servers that only call validate see it but are not required
+	// to check it (P2-1).
+	Cnf *Cnf `json:"cnf,omitempty"`
+}
+
+// Cnf is the RFC 7800 confirmation claim. Jkt is the RFC 7638 thumbprint
+// of the agent's Ed25519 public key, as computed by [Thumbprint].
+type Cnf struct {
+	Jkt string `json:"jkt"`
 }
 
 // DelegRecord represents a single link in a delegation chain. Each entry

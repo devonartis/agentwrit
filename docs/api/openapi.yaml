@@ -783,6 +783,18 @@ components:
                 Hard end of the agent's session, Unix seconds (agent tokens
                 only): registration time + AA_MAX_SESSION_TTL. No token of the
                 session is valid after it; renewal cannot move it.
+            cnf:
+              type: object
+              description: >
+                Confirmation claim (agent tokens only, including delegated
+                ones, where it names the receiving agent's key). Renew, release
+                and delegate need a DPoP proof signed with this key.
+              properties:
+                jkt:
+                  type: string
+                  description: >
+                    RFC 7638 thumbprint (base64url SHA-256, no padding) of the
+                    agent's registered Ed25519 public key.
 
     ValidateResponseInvalid:
       type: object
