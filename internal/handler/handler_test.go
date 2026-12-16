@@ -67,10 +67,13 @@ func newTestBroker(t *testing.T) *testBroker {
 		t.Fatalf("generate key: %v", err)
 	}
 
+	// MaxSessionTTL: agent registration starts a session (P0-3), as
+	// cfg.Load's 3600 s default does in the real broker.
 	c := cfg.Cfg{
-		DefaultTTL:  300,
-		TrustDomain: "test.local",
-		AdminSecret: testAdminSecret,
+		DefaultTTL:    300,
+		TrustDomain:   "test.local",
+		AdminSecret:   testAdminSecret,
+		MaxSessionTTL: 3600,
 	}
 
 	sqlStore := store.NewSqlStore()
@@ -1403,14 +1406,17 @@ func TestRenew_DirectErrorMessageIsGeneric(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	c := cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"}
+	c := cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600}
 	tknSvc := token.NewTknSvc(priv, pub, c)
 
+	// StartSession so Renew reaches the failing revoker instead of stopping
+	// at the no-session check (P0-3), which would also answer 401.
 	issueResp, err := tknSvc.Issue(token.IssueReq{
-		Sub:    "spiffe://test.local/agent/orch-1/task-1/abc",
-		Scope:  []string{"read:data:*"},
-		TaskId: "task-1",
-		OrchId: "orch-1",
+		Sub:          "spiffe://test.local/agent/orch-1/task-1/abc",
+		Scope:        []string{"read:data:*"},
+		TaskId:       "task-1",
+		OrchId:       "orch-1",
+		StartSession: true,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)

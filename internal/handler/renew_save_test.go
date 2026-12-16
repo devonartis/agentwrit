@@ -39,7 +39,7 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	c := cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"}
+	c := cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600}
 	tknSvc := token.NewTknSvc(priv, pub, c)
 	store := &flakySaveStore{}
 	revSvc := revoke.NewRevSvc(store)
@@ -56,6 +56,8 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 		TaskId: "task-1",
 		OrchId: "orch-1",
 		TTL:    300,
+		// Only a token with a session can be renewed (P0-3).
+		StartSession: true,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)

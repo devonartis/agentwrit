@@ -44,7 +44,7 @@ You don't decide at the agent level — that's where it would get complex. Agent
 
 Scopes only go in one direction: down. Every boundary narrows. No one in the chain can escalate.
 
-**What about TTL?** AgentWrit ships with a default of 5 minutes. Each app can have its own TTL override. If a task runs longer, the agent can renew — the old token is immediately revoked, a new one issued. You don't have to get it perfect on day one.
+**What about TTL?** AgentWrit ships with a default of 5 minutes. Each app can have its own TTL override. If a task runs longer, the agent can renew — the old token is immediately revoked, a new one issued — up to its session end, 1 hour after registration by default (`AA_MAX_SESSION_TTL`). Past that, the app issues a new launch token and the agent registers again. You don't have to get it perfect on day one.
 
 **Related docs:**
 - [Scope Model](scope-model.md) — how scope ceilings and attenuation work

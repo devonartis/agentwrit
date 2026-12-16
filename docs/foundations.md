@@ -141,7 +141,8 @@ header.payload.signature
   "scope": ["read:data:customers"],
   "task_id": "task-789",
   "orch_id": "orch-456",
-  "sid": "",
+  "sid": "9f2c4e7a1b3d5f6081a2b3c4d5e6f708",
+  "session_exp": 1711813800,
   "delegation_chain": [],
   "chain_hash": ""
 }
@@ -159,7 +160,8 @@ header.payload.signature
 | `scope` | Permission list — what this token holder is allowed to do |
 | `task_id` | Which task this agent was created for (agents only) |
 | `orch_id` | Which orchestrator launched this agent (agents only) |
-| `sid` | Session ID (optional, carried through renewals) |
+| `sid` | Session ID (agents only). Set at registration, carried unchanged through renewals |
+| `session_exp` | Session end — Unix timestamp (agents only): registration time + `AA_MAX_SESSION_TTL` (default 3600 s). No token of the session ends after it, and renewal cannot move it |
 | `delegation_chain` | Who delegated to whom, with what scope, signed by the broker |
 | `chain_hash` | SHA-256 of the delegation chain — tamper detection |
 
@@ -215,7 +217,7 @@ stateDiagram-v2
     end note
 ```
 
-The key insight: tokens don't just expire — they can be **renewed** (extending the session with a new JWT while revoking the old one), **released** (self-revoked by the agent when done), or **revoked** (killed by the admin at any time). All three paths are distinct.
+The key insight: tokens don't just expire — they can be **renewed** (a new JWT within the same session while revoking the old one; renewal stops at the session end, `session_exp`), **released** (self-revoked by the agent when done), or **revoked** (killed by the admin at any time). All three paths are distinct.
 
 ---
 

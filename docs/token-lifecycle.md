@@ -12,14 +12,14 @@ How an AgentWrit token moves from issuance through renewal, delegation, revocati
 |-------|-------------|-----|
 | **Setup** | Operator registers an app with a scope ceiling. App authenticates with client credentials. | `awrit app register`, `POST /v1/app/auth` |
 | **Launch Token** | A registered app creates a launch token bounded by its scope ceiling. | `POST /v1/app/launch-tokens` |
-| **Agent Registration** | Agent gets a challenge nonce, signs it with Ed25519, registers with the launch token. Receives a scoped JWT and SPIFFE identity. | `GET /v1/challenge`, `POST /v1/register` |
-| **Lifecycle** | Active token can be renewed (old revoked, new issued; an agent's own token only, not a delegated one), delegated (equal or narrower scope, never longer than the delegating token has left), released (voluntary teardown), or left to expire on TTL. | `POST /v1/token/renew`, `POST /v1/delegate`, `POST /v1/token/release` |
+| **Agent Registration** | Agent gets a challenge nonce, signs it with Ed25519, registers with the launch token. Receives a scoped JWT and SPIFFE identity. Registration starts a session with a hard end (`session_exp`, registration + `AA_MAX_SESSION_TTL`, default 1 hour). | `GET /v1/challenge`, `POST /v1/register` |
+| **Lifecycle** | Active token can be renewed until the session end (old revoked, new issued, never past `session_exp`; an agent's own token only, not a delegated one; after the end the app issues a new launch token and the agent registers again), delegated (equal or narrower scope, never longer than the delegating token has left), released (voluntary teardown), or left to expire on TTL. | `POST /v1/token/renew`, `POST /v1/delegate`, `POST /v1/token/release` |
 | **Revocation** | Operator or admin revokes at four levels: single token (JTI), all tokens for an agent, all tokens for a task, or an entire delegation chain. | `POST /v1/revoke` |
 
 ## Token states
 
 - **Active** — issued, within TTL, not revoked
-- **Renewed** — new token issued, old token immediately revoked
+- **Renewed** — new token issued, old token immediately revoked; same session, so it ends no later than `session_exp`
 - **Revoked** — explicitly killed via `/v1/revoke` (4 levels)
 - **Released** — agent voluntarily surrendered the token via `/v1/token/release`
 - **Expired** — TTL elapsed, no longer valid

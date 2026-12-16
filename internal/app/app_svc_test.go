@@ -149,6 +149,10 @@ func TestAuthenticateApp_JWTClaims(t *testing.T) {
 	if claims == nil {
 		t.Fatal("expected non-nil claims")
 	}
+	// P0-3: only agent registration starts a session.
+	if claims.Sid != "" || claims.SessionExp != 0 {
+		t.Errorf("app token sid %q session_exp %d, want none", claims.Sid, claims.SessionExp)
+	}
 	wantSub := "app:" + reg.AppID
 	if claims.Sub != wantSub {
 		t.Errorf("sub: want %q, got %q", wantSub, claims.Sub)

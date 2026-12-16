@@ -4,6 +4,8 @@ package cfg
 
 import (
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -214,5 +216,64 @@ func TestLoad_TLSFields(t *testing.T) {
 	}
 	if c.TLSClientCA != "/etc/certs/ca.pem" {
 		t.Fatalf("expected TLSClientCA '/etc/certs/ca.pem', got %q", c.TLSClientCA)
+	}
+}
+
+// TestLoad_MaxSessionTTL pins P0-3: the session limit is read strictly. A
+// value that is not a whole number of seconds above 0 stops the broker
+// instead of silently falling back, because a typing mistake must never
+// remove the limit. Unset or empty means the 3600 s default (empty because
+// docker-compose passes the variable through empty when it is not set).
+func TestLoad_MaxSessionTTL(t *testing.T) {
+	const unset = "<unset>"
+	cases := []struct {
+		name    string
+		value   string
+		want    int
+		wantErr bool
+	}{
+		{"unset gives the default", unset, 3600, false},
+		{"empty gives the default", "", 3600, false},
+		{"120", "120", 120, false},
+		{"1", "1", 1, false},
+		{"zero", "0", 0, true},
+		{"negative", "-1", 0, true},
+		{"letters", "abc", 0, true},
+		{"duration form", "1h", 0, true},
+		{"leading space", " 120", 0, true},
+		{"plus sign", "+120", 0, true},
+		{"overflow", "99999999999999999999", 0, true},
+		{"30 days, the largest accepted", "2592000", 2592000, false},
+		{"one second over 30 days", "2592001", 0, true},
+		// Fits in an int but would wrap now+limit negative in TknSvc.Issue.
+		{"largest int64", "9223372036854775807", 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("AA_ADMIN_SECRET", "test-cfg-secret")
+			t.Setenv("AA_MAX_SESSION_TTL", tc.value)
+			if tc.value == unset {
+				os.Unsetenv("AA_MAX_SESSION_TTL")
+			}
+			c, err := Load()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Load accepted AA_MAX_SESSION_TTL=%q (got %d), want an error", tc.value, c.MaxSessionTTL)
+				}
+				msg := err.Error()
+				for _, want := range []string{"AA_MAX_SESSION_TTL", "whole number of seconds greater than 0", strconv.Quote(tc.value)} {
+					if !strings.Contains(msg, want) {
+						t.Errorf("error %q does not contain %q", msg, want)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if c.MaxSessionTTL != tc.want {
+				t.Errorf("MaxSessionTTL = %d, want %d", c.MaxSessionTTL, tc.want)
+			}
+		})
 	}
 }

@@ -743,3 +743,36 @@ func TestDelegate_NotToItselfOrBackAlongChain(t *testing.T) {
 		t.Fatalf("b->c: %v", err)
 	}
 }
+
+// P0-3: a delegated token carries no session, even when the giver holds one;
+// it is bounded by the giver's exp instead.
+func TestDelegate_CarriesNoSession(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local", MaxSessionTTL: 3600})
+	st := store.NewSqlStore()
+	delegSvc := NewDelegSvc(tknSvc, st, nil, priv)
+
+	delegator := "spiffe://test/agent/o/t/delegator"
+	delegate := "spiffe://test/agent/o/t/delegate"
+	registerAgent(t, st, delegator)
+	registerAgent(t, st, delegate)
+
+	giver, err := tknSvc.Issue(token.IssueReq{Sub: delegator, Scope: []string{"read:data:*"}, TTL: 300, StartSession: true})
+	if err != nil {
+		t.Fatalf("issue delegator token: %v", err)
+	}
+	resp, err := delegSvc.Delegate(giver.Claims, DelegReq{DelegateTo: delegate, Scope: []string{"read:data:*"}, TTL: 60})
+	if err != nil {
+		t.Fatalf("delegate: %v", err)
+	}
+	claims, err := tknSvc.Verify(resp.AccessToken)
+	if err != nil {
+		t.Fatalf("verify: %v", err)
+	}
+	if claims.Sid != "" || claims.SessionExp != 0 {
+		t.Errorf("sid %q session_exp %d, want none", claims.Sid, claims.SessionExp)
+	}
+}

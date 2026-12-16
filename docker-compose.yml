@@ -34,6 +34,8 @@ services:
       - AA_TLS_CLIENT_CA=${AA_TLS_CLIENT_CA:-}
       - AA_AUDIENCE=${AA_AUDIENCE:-}
       - AA_APP_TOKEN_TTL=${AA_APP_TOKEN_TTL:-}
+      # Hard end of an agent session, seconds after registration. Empty = 3600.
+      - AA_MAX_SESSION_TTL=${AA_MAX_SESSION_TTL:-}
     volumes:
       - broker-data:/data
     healthcheck:

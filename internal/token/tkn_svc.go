@@ -51,11 +51,39 @@ type IssueReq struct {
 	// outlives its source (P0-7). 0 leaves Issue unchanged for every other
 	// caller.
 	NotAfter int64
+	// StartSession starts a new agent session (P0-3): Issue draws a random
+	// sid and sets session_exp = now + cfg.MaxSessionTTL, and the token ends
+	// no later than that. Set only by IdSvc.Register, so only an agent
+	// registration starts a session; operator, app and delegated tokens have
+	// none. Any Sid or SessionExp in the request is replaced.
+	StartSession bool
+	// SessionExp, when > 0, carries an existing session forward: it is
+	// copied into the token and caps exp like NotAfter (the tighter of the
+	// two applies). Renew passes the presented token's own value, so the end
+	// comes from the signed token, never from the current config: a restart
+	// or a changed AA_MAX_SESSION_TTL cannot move it.
+	SessionExp int64
 }
 
 // ErrNotAfterPassed is returned by [TknSvc.Issue] when NotAfter is already
 // in the past, so no lifetime is left to give.
 var ErrNotAfterPassed = errors.New("requested end time has already passed")
+
+// Session errors (P0-3). The messages are written to the audit trail by
+// RenewHdl, so they are plain words for the operator.
+var (
+	// ErrSessionLimitReached: the presented token already ends at its
+	// session end, so a renewal could add no time. RenewHdl answers 403.
+	ErrSessionLimitReached = errors.New("session limit reached")
+	// ErrNoSession: the presented token carries no session_exp, so it was
+	// issued before sessions existed. RenewHdl answers 401; the agent
+	// registers again to get a token with a session.
+	ErrNoSession = errors.New("token has no session (issued before the session limit)")
+	// ErrSessionLimitNotSet: StartSession with cfg.MaxSessionTTL <= 0. Only
+	// reachable from a hand-built config (cfg.Load always sets it); refusing
+	// keeps a missing limit from meaning "no limit".
+	ErrSessionLimitNotSet = errors.New("session limit is not configured")
+)
 
 // IssueResp is returned by [TknSvc.Issue] and contains the compact JWT
 // string, the effective TTL, the token type ("Bearer"), and a pointer to
@@ -133,7 +161,8 @@ func NewTknSvc(signingKey ed25519.PrivateKey, pubKey ed25519.PublicKey, c cfg.Cf
 // Called by three roles, each with different scope semantics:
 //   - Admin (via AdminSvc): sub="admin", scope=admin:*, TTL=300 (hardcoded, see TD-010)
 //   - App (via AppSvc.Authenticate): sub="app:<appID>", scope=app:*, TTL=app.TokenTTL
-//   - Agent (via IdentitySvc.Register): sub=SPIFFE ID, scope=task-specific, TTL=launch token's max_ttl
+//   - Agent (via IdentitySvc.Register): sub=SPIFFE ID, scope=task-specific, TTL=launch token's max_ttl,
+//     StartSession=true, so the token also ends no later than the new session end (P0-3)
 //
 // Issue does NOT check authorization — callers must have already passed
 // scope checks. MaxTTL is the global safety ceiling; no caller can bypass it.
@@ -147,14 +176,29 @@ func (s *TknSvc) Issue(req IssueReq) (*IssueResp, error) {
 	}
 
 	now := time.Now().Unix()
+
+	sid, sessionExp := req.Sid, req.SessionExp
+	if req.StartSession {
+		if s.cfg.MaxSessionTTL <= 0 {
+			return nil, ErrSessionLimitNotSet
+		}
+		sid = randomJTI() // same generator as jti: 16 random bytes, 32 hex characters
+		sessionExp = now + int64(s.cfg.MaxSessionTTL)
+	}
+
 	// The cap is applied to the end time, using the same clock reading as
-	// exp itself, so a second ticking over cannot carry exp past NotAfter.
-	if req.NotAfter > 0 {
-		if req.NotAfter <= now {
+	// exp itself, so a second ticking over cannot carry exp past NotAfter
+	// or the session end.
+	notAfter := req.NotAfter
+	if sessionExp > 0 && (notAfter <= 0 || sessionExp < notAfter) {
+		notAfter = sessionExp
+	}
+	if notAfter > 0 {
+		if notAfter <= now {
 			return nil, ErrNotAfterPassed
 		}
-		if now+int64(ttl) > req.NotAfter {
-			ttl = int(req.NotAfter - now)
+		if now+int64(ttl) > notAfter {
+			ttl = int(notAfter - now)
 		}
 	}
 	jti := randomJTI()
@@ -167,7 +211,8 @@ func (s *TknSvc) Issue(req IssueReq) (*IssueResp, error) {
 		Nbf:        now,
 		Iat:        now,
 		Jti:        jti,
-		Sid:        req.Sid,
+		Sid:        sid,
+		SessionExp: sessionExp,
 		Scope:      req.Scope,
 		TaskId:     req.TaskId,
 		OrchId:     req.OrchId,
@@ -279,10 +324,27 @@ func (s *TknSvc) Verify(tokenStr string) (*TknClaims, error) {
 // Predecessor revocation is mandatory and happens BEFORE issuance. It is
 // saved first (see revoke.RevSvc.RevokeByJTI): if the save fails, nothing has
 // changed, the presented token is still valid and the caller may retry.
+//
+// P0-3 — session end: the renewed token keeps the presented token's sid and
+// session_exp and ends no later than session_exp, so near the end it is
+// shorter than the original lifetime. Two refusals come BEFORE the revoke, so
+// a refused renewal leaves the presented token working until its own exp:
+// ErrNoSession for a token without session_exp (issued before sessions
+// existed) and ErrSessionLimitReached once the token already ends at
+// session_exp, as no time could be added. More time needs a new registration
+// with a fresh launch token from the agent's app. Nothing is stored: the end
+// is read from the signed token only.
 func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 	claims, err := s.Verify(tokenStr)
 	if err != nil {
 		return nil, err
+	}
+
+	if claims.SessionExp <= 0 {
+		return nil, ErrNoSession
+	}
+	if claims.Exp >= claims.SessionExp {
+		return nil, ErrSessionLimitReached
 	}
 
 	// Mandatory predecessor revocation — renewal fails if revocation fails (M5).
@@ -306,17 +368,25 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 		originalTTL = s.cfg.DefaultTTL
 	}
 
-	return s.Issue(IssueReq{
+	resp, err := s.Issue(IssueReq{
 		Sub:        claims.Sub,
 		Aud:        claims.Aud,
 		Scope:      claims.Scope,
 		TaskId:     claims.TaskId,
 		OrchId:     claims.OrchId,
 		Sid:        claims.Sid,
+		SessionExp: claims.SessionExp,
 		TTL:        originalTTL,
 		DelegChain: claims.DelegChain,
 		ChainHash:  claims.ChainHash,
 	})
+	// Only reachable if the session's last second ticked over between Verify
+	// and Issue; the predecessor is already revoked by then (same known gap
+	// as an Issue failure above). Reported as the session end it is.
+	if errors.Is(err, ErrNotAfterPassed) {
+		return nil, ErrSessionLimitReached
+	}
+	return resp, err
 }
 
 // PublicKey returns the Ed25519 public key so external services (resource

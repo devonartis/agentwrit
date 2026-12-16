@@ -461,7 +461,7 @@ while True:
         print(f"Renewed, new TTL: {ttl}s")
     except requests.HTTPError as e:
         if e.response.status_code in (401, 403):
-            # Token expired or revoked -- re-register
+            # Token expired or revoked, or the session end was reached -- re-register
             print("Token invalid, re-registering...")
             # Go back to the Agent Registration section to get a fresh token
             break
@@ -484,7 +484,9 @@ sequenceDiagram
     B-->>App: new token (TTL=300s)
 ```
 
-If renewal fails with 401 or 403, your token was either expired or revoked. Re-register to get a fresh token.
+If renewal fails with 401 or 403, your token was expired or revoked, or your session has reached its end. Re-register with a new launch token from your app to get a fresh token.
+
+Renewal does not go on forever. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default, the token's `session_exp` claim). Near the end a renewed token is shorter than usual, so always use the returned `expires_in`. Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"` and your current token keeps working until then. Registering again with a new launch token starts a new session.
 
 ### Token Renewal in Go
 
@@ -608,20 +610,24 @@ async function renewToken(broker: string, token: string) {
   return resp.json();
 }
 
-// Renew at 80% TTL
+// Renew at 80% of each token's own lifetime. Near the session end the broker
+// returns shorter tokens, so the delay comes from the latest expires_in.
 let currentToken = "<initial token>";
-let ttl = 300;
 
-const renewalLoop = setInterval(async () => {
-  try {
-    const data = await renewToken(BROKER, currentToken);
-    currentToken = data.access_token;
-    ttl = data.expires_in;
-  } catch {
-    clearInterval(renewalLoop);
-    // Re-register to get a fresh token
-  }
-}, ttl * 0.8 * 1000);
+function scheduleRenewal(ttl: number) {
+  setTimeout(async () => {
+    try {
+      const data = await renewToken(BROKER, currentToken);
+      currentToken = data.access_token;
+      scheduleRenewal(data.expires_in);
+    } catch {
+      // Session limit reached or renewal failed: get a new launch token
+      // from your app and register again.
+    }
+  }, ttl * 0.8 * 1000);
+}
+
+scheduleRenewal(300); // expires_in from registration
 ```
 
 ---
