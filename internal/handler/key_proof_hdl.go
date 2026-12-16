@@ -34,7 +34,7 @@ const keyProofDetail = "proof of the agent's key is missing or invalid"
 // key (operator and app tokens, agent tokens from before P0-2); each route
 // decides what that means (D4). It returns nil when the proof is good. Any
 // other error means the 401 has already been written: the token is not
-// cancelled or changed, so a thief cannot lock the real agent out.
+// canceled or changed, so a thief cannot lock the real agent out.
 func requireKeyProof(w http.ResponseWriter, r *http.Request, kp KeyProof, claims *token.TknClaims) error {
 	if claims == nil || claims.Cnf == nil {
 		return authz.ErrNoKeyBinding

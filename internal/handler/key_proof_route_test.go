@@ -27,7 +27,7 @@ import (
 // ValMw, KeyProofChecker and store. A token bound to a key (cnf.jkt) needs a
 // DPoP proof made with that key; every proof failure is 401
 // invalid_key_proof with the WWW-Authenticate header, and the presented
-// token is left working. Tokens without cnf keep today's behaviour (D4),
+// token is left working. Tokens without cnf keep today's behavior (D4),
 // except that renewal of an unbound agent token is refused.
 
 const kpHost = "http://broker.test"

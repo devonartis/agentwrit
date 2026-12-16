@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -47,10 +48,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) == 1 && !strings.HasPrefix(args[0], "-"):
 		return register(args[0], "", stdout, stderr)
+	// File paths come from the regression script that runs this tool (the
+	// test operator's own command line), never from a network caller. They
+	// are cleaned once here so every file call below sees a normalized path.
 	case len(args) == 3 && args[0] == "-key":
-		return register(args[2], args[1], stdout, stderr)
+		return register(args[2], filepath.Clean(args[1]), stdout, stderr)
 	case len(args) == 6 && args[0] == "-key" && args[2] == "-proof":
-		return proof(args[1], args[3], args[4], args[5], stdout, stderr)
+		return proof(filepath.Clean(args[1]), args[3], args[4], filepath.Clean(args[5]), stdout, stderr)
 	}
 	fmt.Fprintln(stderr, usage)
 	return 2
@@ -114,6 +118,11 @@ func proof(keyFile, method, url, tokenFile string, stdout, stderr io.Writer) int
 	}
 	tok := strings.TrimSpace(string(tokBytes))
 	priv := ed25519.NewKeyFromSeed(seed)
+	pub, ok := priv.Public().(ed25519.PublicKey)
+	if !ok {
+		fmt.Fprintln(stderr, "cannot derive the public key")
+		return 3
+	}
 	enc := base64.RawURLEncoding
 
 	header, err := json.Marshal(map[string]any{
@@ -122,7 +131,7 @@ func proof(keyFile, method, url, tokenFile string, stdout, stderr io.Writer) int
 		"jwk": map[string]string{
 			"kty": "OKP",
 			"crv": "Ed25519",
-			"x":   enc.EncodeToString(priv.Public().(ed25519.PublicKey)),
+			"x":   enc.EncodeToString(pub),
 		},
 	})
 	if err != nil {

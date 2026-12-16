@@ -246,13 +246,16 @@ func decodeObject(part string) (map[string]any, bool) {
 }
 
 func stringField(m map[string]any, key string) string {
-	s, _ := m[key].(string)
+	s, ok := m[key].(string)
+	if !ok {
+		return ""
+	}
 	return s
 }
 
 // ed25519JWK accepts only {"kty":"OKP","crv":"Ed25519","x":<32 bytes>}
 // with no private part "d", and x a usable agent key (not small-order:
-// security review M1, defence in depth behind the same check at Register).
+// security review M1, defense in depth behind the same check at Register).
 func ed25519JWK(v any) (ed25519.PublicKey, bool) {
 	jwk, ok := v.(map[string]any)
 	if !ok {
