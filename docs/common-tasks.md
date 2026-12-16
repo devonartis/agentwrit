@@ -364,7 +364,8 @@ def renew_token(broker, token):
     if resp.status_code == 401:
         raise RuntimeError("Token expired -- re-register to get a new one")
     if resp.status_code == 403:
-        raise RuntimeError("Token revoked -- re-register to get a new one")
+        # Session limit reached, or token revoked: "detail" says which.
+        raise RuntimeError(f"{resp.json().get('detail')} -- re-register to get a new token")
 
     resp.raise_for_status()
     return resp.json()

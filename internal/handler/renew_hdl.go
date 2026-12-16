@@ -128,12 +128,12 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeNotSaved(w, r)
 			return
 		}
-		// The session has reached its end (P0-3): the presented token was not
-		// revoked and works until session_exp (or had already expired, when the
-		// session's last second passed between Verify and Issue inside Renew).
-		// 403, not 401, because the token
-		// is valid; the wording tells the agent what to do next (its app
-		// issues a new launch token). A token with no session (issued before
+		// The session has reached its end (P0-3): 403, not 401, because the
+		// presented token is normally still valid. It was not revoked and works
+		// until session_exp. One exception: if the session's last second passes
+		// between Verify and Issue inside Renew, the token was revoked, but it
+		// had already expired. The wording tells the agent what to do next (its
+		// app issues a new launch token). A token with no session (issued before
 		// P0-3) falls through to the generic 401 below, also not revoked.
 		if errors.Is(err, token.ErrSessionLimitReached) {
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "session limit reached; register again", r.URL.Path)
