@@ -60,15 +60,17 @@ func TestRenew_OnlyAgents(t *testing.T) {
 			if err != nil {
 				t.Fatalf("generate key: %v", err)
 			}
-			c := cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"}
+			c := cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600}
 			tknSvc := token.NewTknSvc(priv, pub, c)
 			rev := &countingRevoker{}
 			tknSvc.SetRevoker(rev)
 			auditLog := audit.NewAuditLog(nil)
 			hdl := handler.NewRenewHdl(tknSvc, auditLog)
 
+			// StartSession: only a token with a session can be renewed
+			// (P0-3); here it isolates the owner check under test.
 			issued, err := tknSvc.Issue(token.IssueReq{
-				Sub: tc.sub, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, DelegChain: tc.chain,
+				Sub: tc.sub, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, DelegChain: tc.chain, StartSession: true,
 			})
 			if err != nil {
 				t.Fatalf("Issue: %v", err)
@@ -205,12 +207,12 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
 	}
-	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"})
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600})
 	tknSvc.SetRevoker(&countingRevoker{})
 	hdl := handler.NewRenewHdl(tknSvc, audit.NewAuditLog(nil))
 
 	const a = "spiffe://test.local/agent/orch-1/task-1/a"
-	issued, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300})
+	issued, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, StartSession: true})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}

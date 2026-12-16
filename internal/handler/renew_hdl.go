@@ -17,10 +17,11 @@ import (
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
-// RenewHdl handles POST /v1/token/renew — lets an agent extend its session
-// when a task takes longer than expected. The old token is revoked and a new
-// one issued with the same scopes and original TTL (not DefaultTTL — that
-// would be a privilege escalation, see SEC-A1). Must be wrapped with ValMw.
+// RenewHdl handles POST /v1/token/renew — lets an agent keep working past
+// one token's lifetime, up to its session end (P0-3). The old token is
+// revoked and a new one issued with the same scopes and original TTL (not
+// DefaultTTL — that would be a privilege escalation, see SEC-A1), shortened
+// so it ends no later than the session end. Must be wrapped with ValMw.
 type RenewHdl struct {
 	tknSvc   *token.TknSvc
 	auditLog *audit.AuditLog
@@ -123,13 +124,24 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeNotSaved(w, r)
 			return
 		}
+		// The session has reached its end (P0-3): the presented token was not
+		// revoked and works until session_exp. 403, not 401, because the token
+		// is valid; the wording tells the agent what to do next (its app
+		// issues a new launch token). A token with no session (issued before
+		// P0-3) falls through to the generic 401 below, also not revoked.
+		if errors.Is(err, token.ErrSessionLimitReached) {
+			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "session limit reached; register again", r.URL.Path)
+			return
+		}
 		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "token renewal failed", r.URL.Path)
 		return
 	}
 
 	if h.auditLog != nil {
+		// sid lets the operator follow one agent session through its
+		// renewals in the audit trail (P0-3).
 		h.auditLog.Record(audit.EventTokenRenewed, claims.Sub, claims.TaskId, claims.OrchId,
-			fmt.Sprintf("token renewed for agent=%s new_jti=%s", claims.Sub, resp.Claims.Jti),
+			fmt.Sprintf("token renewed for agent=%s new_jti=%s sid=%s", claims.Sub, resp.Claims.Jti, resp.Claims.Sid),
 			audit.WithOutcome("success"))
 	}
 

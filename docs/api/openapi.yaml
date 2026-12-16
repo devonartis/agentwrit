@@ -131,6 +131,15 @@ paths:
         (issued before that was refused) also gets 403 and expires on its own.
         A delegated token (one with a delegation chain) gets 403 and is not
         revoked; the delegating agent delegates again for longer work.
+        Renewal stops at the agent's session end (session_exp, set at
+        registration to registration time + AA_MAX_SESSION_TTL, default
+        3600 s): the renewed token keeps sid and session_exp and never ends
+        after session_exp. When the presented token already ends at
+        session_exp the answer is 403 "session limit reached; register again"
+        and the token is not revoked; the app creates a new launch token and
+        the agent registers again. An agent token without session_exp (issued
+        before session ends existed) gets 401 "token renewal failed" and is
+        not revoked.
       operationId: renewToken
       security:
         - bearerAuth: []
@@ -711,7 +720,9 @@ components:
           description: JWT bearer token for the agent
         expires_in:
           type: integer
-          description: Token lifetime in seconds
+          description: >
+            Token lifetime in seconds: the launch token's max_ttl, capped by
+            AA_MAX_TTL and by the session limit AA_MAX_SESSION_TTL.
 
     # =========================================================================
     # Token Validation
@@ -759,6 +770,17 @@ components:
             jti:
               type: string
               description: JWT ID (unique identifier)
+            sid:
+              type: string
+              description: >
+                Session ID (agent tokens only). Set at registration, the same
+                on every renewal of that agent's session.
+            session_exp:
+              type: integer
+              description: >
+                Hard end of the agent's session, Unix seconds (agent tokens
+                only): registration time + AA_MAX_SESSION_TTL. No token of the
+                session is valid after it; renewal cannot move it.
 
     ValidateResponseInvalid:
       type: object
@@ -784,7 +806,9 @@ components:
           description: Fresh JWT bearer token
         expires_in:
           type: integer
-          description: Token lifetime in seconds
+          description: >
+            Token lifetime in seconds: the original lifetime, or less when the
+            session end (session_exp) is closer.
 
     # =========================================================================
     # Token Release

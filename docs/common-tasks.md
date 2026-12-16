@@ -345,6 +345,8 @@ Renew a token before it expires. The renewed token has fresh timestamps but main
 
 **What's happening:** Renewal extends your token's lifetime without needing to go back through the full registration flow. The broker validates your current token and issues a fresh one. This is efficient for long-running tasks. A renewal loop pattern keeps tokens fresh automatically.
 
+**Renewal stops at the session end.** Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default); the token's `session_exp` claim says when. Near the end a renewed token is shorter than usual (`expires_in` tells you how long). Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"`; your current token keeps working until then. To carry on, ask your app for a new launch token and register again, which starts a new session.
+
 **Python example (simple renewal):**
 
 ```python
@@ -418,7 +420,7 @@ class TokenManager:
                 timeout=5
             )
             if resp.status_code in (401, 403):
-                # Token expired or revoked; cannot auto-renew
+                # Token expired or revoked, or the session end was reached; cannot auto-renew
                 raise RuntimeError("Token cannot be renewed; agent must re-register")
 
             resp.raise_for_status()
@@ -529,7 +531,7 @@ class TokenManager {
         });
 
         if (response.status === 401 || response.status === 403) {
-          // Token expired or revoked; re-acquire
+          // Token expired or revoked, or the session end was reached; re-acquire
           await this.acquireFresh();
         } else if (response.ok) {
           const data = (await response.json()) as TokenData;
@@ -607,7 +609,8 @@ manager.stop();
 
 | Status | Meaning | Action |
 |--------|---------|--------|
-| 401 | Token expired | Renew via `POST /v1/token/renew` or re-run the full registration flow |
+| 401 | Token expired, or issued before session ends existed | Re-run the full registration flow with a fresh launch token |
+| 403 | Session end reached (`"session limit reached; register again"`) | Expected for long work: get a new launch token from your app and register again; the current token works until `session_exp` |
 | 403 | Token revoked | Re-run the full registration flow with a fresh launch token; investigate with operator |
 | 502 | Broker unreachable | Retry with exponential backoff |
 | 503 | Broker unavailable | Retry with exponential backoff; use stale token if available locally |

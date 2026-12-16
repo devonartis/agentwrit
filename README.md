@@ -272,6 +272,7 @@ All env vars use the `AA_` prefix. Only `AA_ADMIN_SECRET` is required — the br
 | `AA_BIND_ADDRESS` | `127.0.0.1` | Bind address (`0.0.0.0` for Docker) |
 | `AA_DEFAULT_TTL` | `300` | Token lifetime in seconds (5 min) |
 | `AA_MAX_TTL` | `86400` | Maximum token lifetime ceiling (24h) |
+| `AA_MAX_SESSION_TTL` | `3600` | Hard end of an agent session, seconds after registration (1h); renewals stop there. Must be a whole number > 0 or the broker does not start |
 | `AA_DB_PATH` | `./data.db` | SQLite database path |
 | `AA_SIGNING_KEY_PATH` | `./signing.key` | Ed25519 key path (auto-generated) |
 | `AA_TLS_MODE` | `none` | `none`, `tls`, or `mtls` |

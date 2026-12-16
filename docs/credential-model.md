@@ -270,7 +270,9 @@ sequenceDiagram
 | `task_id` | `"task-789"` | Which task this agent was created for — revocation target |
 | `orch_id` | `"orch-456"` | Which orchestrator launched this agent — traceability |
 | `jti` | `"a1b2c3d4..."` | Unique token ID — revocation target, prevents replay |
-| `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, clamped by global MaxTTL) |
+| `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, clamped by global MaxTTL and never later than `session_exp`) |
+| `sid` | `"9f2c4e7a..."` | The agent's session, started at registration. The same on every renewal, so one agent's renewals can be followed as one session |
+| `session_exp` | Unix timestamp | Hard end of the session: registration time + `AA_MAX_SESSION_TTL` (default 3600 s). Signed into the token, so a restart or a changed setting cannot move it |
 | `delegation_chain` | `[]` | Empty for directly-issued tokens. Populated when delegated |
 | `chain_hash` | `""` | SHA-256 of the delegation chain. Empty when no delegation |
 
@@ -286,7 +288,7 @@ stateDiagram-v2
     Active --> Revoked: POST /v1/revoke (admin)
     Active --> Expired: TTL passes
 
-    Renewed --> Active: Fresh timestamps,<br/>same scope + original TTL
+    Renewed --> Active: Fresh timestamps,<br/>same scope + original TTL,<br/>never past session_exp
     Renewed --> Revoked: POST /v1/revoke
     Renewed --> Expired: TTL passes
 
@@ -296,6 +298,9 @@ stateDiagram-v2
         two valid tokens from coexisting.
         TTL carries forward from the original —
         renewal cannot escalate lifetime.
+        At the session end renewal is
+        refused (403); the agent registers
+        again with a new launch token.
     end note
 
     note left of Released
@@ -308,7 +313,7 @@ stateDiagram-v2
 | Action | Endpoint | What happens |
 |--------|----------|-------------|
 | **Validate** | `POST /v1/token/validate` | External apps submit this token to check if it's valid before granting resource access. Public endpoint — no auth required on the endpoint itself |
-| **Renew** | `POST /v1/token/renew` | Agent extends its session. Old token revoked first, new token issued with same scope and original TTL. Prevents TTL escalation (SEC-A1) |
+| **Renew** | `POST /v1/token/renew` | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid` and `session_exp` and the original TTL, shortened so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then) |
 | **Release** | `POST /v1/token/release` | Agent self-revokes. Task is done, surrender the credential. Idempotent |
 | **Delegate** | `POST /v1/delegate` | Create a narrower-scope token for another registered agent (see Credential 6) |
 
@@ -459,7 +464,7 @@ At every arrow, the scope can never expand — same or narrower, never wider. Ev
 
 | Endpoint | Purpose |
 |----------|---------|
-| `POST /v1/token/renew` | Extend session (same scope, same original TTL) |
+| `POST /v1/token/renew` | Fresh token within the session (same scope, same original TTL, never past `session_exp`) |
 | `POST /v1/token/release` | Self-revoke when done |
 | `POST /v1/delegate` | Create narrower-scope token for another agent |
 

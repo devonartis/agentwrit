@@ -49,13 +49,17 @@ func testKeyPair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	return pub, priv
 }
 
+// testCfg sets a 24 h session limit so the renewal tests below, which issue
+// with StartSession (P0-3: only a token with a session can be renewed), are
+// never cut short by the session end.
 func testCfg() cfg.Cfg {
 	return cfg.Cfg{
-		Port:        "8080",
-		LogLevel:    "quiet",
-		TrustDomain: "test.local",
-		Issuer:      "test-issuer",
-		DefaultTTL:  300,
+		Port:          "8080",
+		LogLevel:      "quiet",
+		TrustDomain:   "test.local",
+		Issuer:        "test-issuer",
+		DefaultTTL:    300,
+		MaxSessionTTL: 86400,
 	}
 }
 
@@ -248,10 +252,11 @@ func TestRenew(t *testing.T) {
 	svc := NewTknSvc(priv, pub, testCfg())
 
 	resp1, err := svc.Issue(IssueReq{
-		Sub:    "spiffe://test.local/agent/orch-1/task-1/abc123",
-		Scope:  []string{"read:Customers:*"},
-		TaskId: "task-1",
-		OrchId: "orch-1",
+		Sub:          "spiffe://test.local/agent/orch-1/task-1/abc123",
+		Scope:        []string{"read:Customers:*"},
+		TaskId:       "task-1",
+		OrchId:       "orch-1",
+		StartSession: true,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -293,12 +298,13 @@ func TestRenew_PreservesChainHash(t *testing.T) {
 	}
 
 	resp1, err := svc.Issue(IssueReq{
-		Sub:        "spiffe://test.local/agent/orch-1/task-1/delegated",
-		Scope:      []string{"read:data:*"},
-		TaskId:     "task-1",
-		OrchId:     "orch-1",
-		DelegChain: chain,
-		ChainHash:  chainHash,
+		Sub:          "spiffe://test.local/agent/orch-1/task-1/delegated",
+		Scope:        []string{"read:data:*"},
+		TaskId:       "task-1",
+		OrchId:       "orch-1",
+		DelegChain:   chain,
+		ChainHash:    chainHash,
+		StartSession: true,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -398,9 +404,10 @@ func TestRenew_RevokesPredecessor(t *testing.T) {
 	svc := NewTknSvc(priv, pub, testCfg())
 
 	resp1, err := svc.Issue(IssueReq{
-		Sub:   "spiffe://test.local/agent/orch-1/task-1/abc123",
-		Scope: []string{"read:data:*"},
-		TTL:   300,
+		Sub:          "spiffe://test.local/agent/orch-1/task-1/abc123",
+		Scope:        []string{"read:data:*"},
+		TTL:          300,
+		StartSession: true,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -430,9 +437,10 @@ func TestRenew_RevokeFailureBlocksRenewal(t *testing.T) {
 	svc := NewTknSvc(priv, pub, testCfg())
 
 	resp1, err := svc.Issue(IssueReq{
-		Sub:   "spiffe://test.local/agent/orch-1/task-1/abc123",
-		Scope: []string{"read:data:*"},
-		TTL:   300,
+		Sub:          "spiffe://test.local/agent/orch-1/task-1/abc123",
+		Scope:        []string{"read:data:*"},
+		TTL:          300,
+		StartSession: true,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -535,6 +543,8 @@ func TestRenew_PreservesSid(t *testing.T) {
 		TaskId: "task-1",
 		OrchId: "orch-1",
 		Sid:    testSid,
+		// Carry an existing session (P0-3): renewal needs a session end.
+		SessionExp: time.Now().Unix() + 3600,
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -772,9 +782,10 @@ func TestRenew_PreservesTTL(t *testing.T) {
 			svc := NewTknSvc(priv, pub, c)
 
 			resp1, err := svc.Issue(IssueReq{
-				Sub:   "spiffe://test.local/agent/orch-1/task-1/abc123",
-				Scope: []string{"read:data:*"},
-				TTL:   tt.issueTTL,
+				Sub:          "spiffe://test.local/agent/orch-1/task-1/abc123",
+				Scope:        []string{"read:data:*"},
+				TTL:          tt.issueTTL,
+				StartSession: true,
 			})
 			if err != nil {
 				t.Fatalf("Issue: %v", err)
@@ -798,9 +809,10 @@ func TestRenew_PreservesTTL(t *testing.T) {
 
 		shortSvc := NewTknSvc(priv, pub, c)
 		resp, err := shortSvc.Issue(IssueReq{
-			Sub:   "spiffe://test.local/agent/orch-1/task-1/abc123",
-			Scope: []string{"read:data:*"},
-			TTL:   60,
+			Sub:          "spiffe://test.local/agent/orch-1/task-1/abc123",
+			Scope:        []string{"read:data:*"},
+			TTL:          60,
+			StartSession: true,
 		})
 		if err != nil {
 			t.Fatalf("Issue: %v", err)

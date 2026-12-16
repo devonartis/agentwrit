@@ -39,7 +39,7 @@ agent.release()
 
 - `bearer_header` → `{"Authorization": "Bearer …"}` for resource-server calls
 - `access_token` → the raw JWT
-- `renew()` — extend the token; the old one is immediately revoked
+- `renew()` — a fresh token within the agent's session; the old one is immediately revoked. Refused at the session end (the broker answers 403 "session limit reached; register again", by default 1 hour after the agent was created): create the agent again with `create_agent(...)`, which uses a new launch token and starts a new session
 - `release()` — revoke the token at the broker
 - `delegate(...)` — derive a further-attenuated token for a sub-task
 
