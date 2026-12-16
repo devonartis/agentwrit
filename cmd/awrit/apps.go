@@ -300,11 +300,11 @@ var appRemoveCmd = &cobra.Command{
 func init() {
 	appRegisterCmd.Flags().StringVar(&appRegisterName, "name", "", "app name (required)")
 	appRegisterCmd.Flags().StringVar(&appRegisterScopes, "scopes", "", "comma-separated scope ceiling (required)")
-	appRegisterCmd.Flags().IntVar(&appRegisterTokenTTL, "token-ttl", 0, "app JWT TTL in seconds (default: global AA_APP_TOKEN_TTL)")
+	appRegisterCmd.Flags().IntVar(&appRegisterTokenTTL, "token-ttl", 0, "app token lifetime in seconds, also the longest agent token the app can create (default: global AA_APP_TOKEN_TTL)")
 
 	appUpdateCmd.Flags().StringVar(&appUpdateID, "id", "", "app ID to update (required)")
 	appUpdateCmd.Flags().StringVar(&appUpdateScopes, "scopes", "", "comma-separated new scope ceiling")
-	appUpdateCmd.Flags().IntVar(&appUpdateTokenTTL, "token-ttl", 0, "new app JWT TTL in seconds")
+	appUpdateCmd.Flags().IntVar(&appUpdateTokenTTL, "token-ttl", 0, "new app token lifetime in seconds, also the longest agent token the app can create")
 
 	appRemoveCmd.Flags().StringVar(&appRemoveID, "id", "", "app ID to deregister (required)")
 

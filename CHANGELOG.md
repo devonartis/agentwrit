@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking) — an agent's token cannot be longer than its app's `token_ttl` (2026-12-16)
+
+- `POST /v1/app/launch-tokens` now refuses a `max_ttl` above the app's `token_ttl` with `400` (`invalid_request`, "max_ttl must be between 1 and T seconds (the app's token_ttl)"). Before, the two were never compared, so an app set to 60-second tokens could give its agents day-long ones. Nothing is shortened silently: the request is refused, nothing is created, and the refusal is recorded as `launch_token_denied`, outcome `denied`.
+- An explicit `max_ttl` of `0` or less is now refused the same way instead of being treated as the default.
+- An omitted `max_ttl` is still 300 seconds, cut to the app's `token_ttl` when that is lower.
+- The limit is read on every request, so lowering an app's `token_ttl` applies to its next launch token. Agents already registered keep their token length until their session ends.
+- `token_ttl` therefore now means two things: how long the app's own token lasts, and the longest agent token the app can create.
+- An app whose stored `token_ttl` is `0` or less (only possible with an out-of-range `AA_APP_TOKEN_TTL`) is refused every launch token until the operator sets a value.
+- **Breaking:** an app with `token_ttl` below 300 that sends `max_ttl: 300` gets `400`. The Python SDK sends `max_ttl=300` by default, so such apps must pass a smaller `max_ttl`, or the operator must raise `token_ttl`.
+
 ### Security (breaking) — every agent session has a hard end, 1 hour by default (2026-12-16)
 
 - Registration now starts a session. The agent's token carries a session ID (`sid`, the same on every renewal) and a signed session end (`session_exp`, Unix seconds): registration time + `AA_MAX_SESSION_TTL`. Before, renewal had no overall end.

@@ -69,7 +69,7 @@ The token has a defined lifetime. When it expires, it's useless. This limits the
 In AgentWrit:
 - Admin JWT: 5 minutes
 - App JWT: 30 minutes (configurable per app, 60s to 24h)
-- Agent JWT: set by the launch token's `max_ttl`, clamped by the global `MaxTTL`
+- Agent JWT: set by the launch token's `max_ttl` (at most the app's `token_ttl`), clamped by the global `MaxTTL`
 - Launch token: 30 seconds by default
 
 Every token has an `exp` (expiration) claim. The server rejects any token where `now > exp`.

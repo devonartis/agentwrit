@@ -699,7 +699,7 @@ type AppRecord struct {
 	ClientID         string   // "{abbrev}-{random12hex}"
 	ClientSecretHash string   // bcrypt hash of the client secret (never returned)
 	ScopeCeiling     []string // Scope ceiling; JSON-marshaled in DB
-	TokenTTL         int      // JWT TTL in seconds (default 1800)
+	TokenTTL         int      // app JWT TTL in seconds (default 1800); also the ceiling for the app's agent tokens
 	Status           string   // "active" | "inactive"
 	CreatedAt        time.Time
 	UpdatedAt        time.Time

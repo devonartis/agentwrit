@@ -216,7 +216,7 @@ This is enforced in `AdminHdl.handleCreateLaunchToken` — every caller is an ap
 |-------|---------|
 | `agent_name` | Human-readable label for the agent this token authorizes |
 | `allowed_scope` | Scope ceiling — agent's requested scope must be a subset |
-| `max_ttl` | Maximum JWT lifetime the agent can get (seconds) |
+| `max_ttl` | Maximum JWT lifetime the agent can get (seconds); never above the app's `token_ttl` |
 | `single_use` | Always true: consumed after one successful registration (`single_use:false` is refused with 400) |
 | `expires_at` | When this token becomes invalid: 1 to 30 seconds from creation, as the app asked (default 30; a longer request is refused with 400) |
 | `created_by` | JWT subject of the app that created it (`app:{id}`) |
@@ -270,7 +270,7 @@ sequenceDiagram
 | `task_id` | `"task-789"` | Which task this agent was created for — revocation target |
 | `orch_id` | `"orch-456"` | Which orchestrator launched this agent — traceability |
 | `jti` | `"a1b2c3d4..."` | Unique token ID — revocation target, prevents replay |
-| `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, clamped by global MaxTTL and never later than `session_exp`) |
+| `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, which is at most the app's `token_ttl`; clamped by global MaxTTL and never later than `session_exp`) |
 | `sid` | `"9f2c4e7a..."` | The agent's session, started at registration. The same on every renewal, so one agent's renewals can be followed as one session |
 | `session_exp` | Unix timestamp | Hard end of the session: registration time + `AA_MAX_SESSION_TTL` (default 3600 s). Signed into the token, so a restart or a changed setting cannot move it |
 | `delegation_chain` | `[]` | Empty for directly-issued tokens. Populated when delegated |

@@ -1296,7 +1296,7 @@ except requests.exceptions.RequestException as e:
 |-------|------|----------|-------------|
 | `agent_name` | string | Yes | Agent identifier |
 | `allowed_scope` | string[] | Yes | Maximum scope agents can request (principle of least privilege) |
-| `max_ttl` | int | Yes | Maximum agent token lifetime in seconds (typically 300-900) |
+| `max_ttl` | int | No | Maximum agent token lifetime in seconds, 1 to the app's `token_ttl` (default 300, or `token_ttl` if lower) |
 | `single_use` | boolean | No | Always single use: the first successful registration consumes the token. Omit it or send `true`; `false` is refused with 400. |
 | `ttl` | int | No | Launch token lifetime in seconds, 1 to 30 (default: 30). Above 30, 0 or negative is refused with 400. |
 
@@ -1306,10 +1306,10 @@ except requests.exceptions.RequestException as e:
 |----------|---------------|
 | **One launch token per agent** | Each launch token registers exactly one agent. An orchestrator that starts several agents creates one launch token for each, just before that agent registers. |
 | **`ttl`** (launch token lifetime) | 30 seconds at most (the default). This controls how long the token is valid for initiating registration, not the agent token lifetime. Create the launch token right before the agent registers. |
-| **`max_ttl`** (agent token cap) | Match to expected task duration: 300s (5 min) for short tasks, up to 900s (15 min) for longer workflows. |
+| **`max_ttl`** (agent token cap) | Match to expected task duration: 300s (5 min) for short tasks, up to 900s (15 min) for longer workflows. It cannot be above the app's `token_ttl`. |
 | **`allowed_scope`** | Principle of least privilege. A data-reader agent gets `["read:data:*"]`, not `["read:data:*", "write:data:*"]`. |
 
-**Key distinction:** `ttl` controls how long the launch token itself is valid (default 30s). `max_ttl` caps the TTL of the agent token issued during registration (default 300s). These are independent.
+**Key distinction:** `ttl` controls how long the launch token itself is valid (default 30s). `max_ttl` caps the TTL of the agent token issued during registration (default 300s, at most the app's `token_ttl`). These are independent.
 
 **If creation fails:**
 

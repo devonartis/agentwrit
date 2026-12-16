@@ -33,7 +33,7 @@ agent.release()
 
 **`AgentWritApp(broker_url, client_id, client_secret)`** — the developer's entry point. One app, many agents.
 
-- `create_agent(orch_id, task_id, requested_scope, *, private_key=None, max_ttl=300, label=None)` → `Agent`
+- `create_agent(orch_id, task_id, requested_scope, *, private_key=None, max_ttl=300, label=None)` → `Agent`. `max_ttl` must be at most the app's `token_ttl`: for an app set below 300 seconds, pass a smaller value or the broker answers 400
 
 **`Agent`** — an ephemeral, per-task principal. Its authority can only narrow from the app's ceiling.
 

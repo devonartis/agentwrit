@@ -216,7 +216,9 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	resp, err := h.adminSvc.CreateLaunchToken(req, claims.Sub, appID)
+	// The app's token_ttl comes from the record just read, so a lowered limit
+	// applies to the next launch token (NEW-APP-N1).
+	resp, err := h.adminSvc.CreateLaunchToken(req, claims.Sub, appID, appRec.TokenTTL)
 	if err != nil {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
@@ -232,7 +234,8 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		// P3-2: a launch token that would live longer than 30 seconds, or be
 		// reusable, is refused, not capped (owner decision, 16 Dec). The
 		// launch_token_denied entry above records the reason for the operator.
-		case errors.Is(err, ErrLaunchTokenTTL), errors.Is(err, ErrLaunchTokenReusable):
+		case errors.Is(err, ErrLaunchTokenTTL), errors.Is(err, ErrLaunchTokenReusable),
+			errors.Is(err, ErrLaunchTokenMaxTTL), errors.Is(err, ErrAppTokenTTLNotSet):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", err.Error(), r.URL.Path)
 		default:
 			obs.Fail(mod, hdlCmp, "launch token creation failed", "err="+err.Error())
