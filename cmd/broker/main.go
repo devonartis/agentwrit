@@ -220,7 +220,7 @@ func main() {
 				obs.Ok("BROKER", "agent-expiry", "expired agents", fmt.Sprintf("count=%d", n))
 			}
 			// Key-proof ids are kept 30 s (P0-2); drop the passed ones.
-			if n := sqlStore.PruneProofIDs(); n > 0 {
+			if n := sqlStore.PruneProofIDs(time.Now()); n > 0 {
 				obs.Ok("BROKER", "proof-id-pruner", "pruned used key-proof ids", fmt.Sprintf("count=%d", n))
 			}
 		}

@@ -385,12 +385,14 @@ var ErrProofIDUsed = errors.New("key proof already used")
 // Called by: authz.KeyProofChecker (P0-2), only after a proof has passed
 // every other check, so only a holder of the agent's key can add entries.
 // id is jkt + "." + jti; until is the proof's iat + 30 s, after which the
-// proof is refused as stale anyway.
-func (s *SqlStore) UseProofID(id string, until time.Time) error {
+// proof is refused as stale anyway. now is the caller's clock: the checker
+// passes the same clock it judged iat with, so "still used" and "stale"
+// never disagree (review N2).
+func (s *SqlStore) UseProofID(id string, now, until time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if prev, ok := s.proofIDs[id]; ok && !prev.Before(time.Now()) {
+	if prev, ok := s.proofIDs[id]; ok && !prev.Before(now) {
 		return ErrProofIDUsed
 	}
 	s.proofIDs[id] = until
@@ -400,11 +402,11 @@ func (s *SqlStore) UseProofID(id string, until time.Time) error {
 // PruneProofIDs removes proof ids whose keep-until time has passed and
 // returns how many it removed. Called by the broker's 60-second cleanup
 // ticker (cmd/broker/main.go) so the map stays bounded by 30 s of traffic.
-func (s *SqlStore) PruneProofIDs() int {
+// now comes from the caller, like UseProofID's.
+func (s *SqlStore) PruneProofIDs(now time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := time.Now()
 	pruned := 0
 	for id, until := range s.proofIDs {
 		if until.Before(now) {

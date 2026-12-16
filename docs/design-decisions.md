@@ -91,7 +91,7 @@ Two ways to handle token lifetime:
 
 **Option A: Long-lived tokens, revocation-only.** Issue a token that lasts hours or days. If something goes wrong, revoke it. Problem: if revocation fails or is delayed, the token is valid for a long time. The damage window is large.
 
-**Option B: Short-lived tokens, renewal.** Issue a token that lasts minutes. If the task takes longer, the agent renews. Problem: renewal adds complexity. But the damage window is small — a leaked token is useless in minutes.
+**Option B: Short-lived tokens, renewal.** Issue a token that lasts minutes. If the task takes longer, the agent renews. Problem: renewal adds complexity. But the damage window is small — a leaked token stops working within minutes.
 
 ### What We Chose and Why
 

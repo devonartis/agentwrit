@@ -81,9 +81,10 @@ var proofReason = map[error]string{
 }
 
 // ProofIDStore records proof ids so each proof works once. Satisfied by
-// store.SqlStore (UseProofID). Any error is taken as "already used".
+// store.SqlStore (UseProofID). Any error is taken as "already used". now is
+// the checker's clock, so the store and the checker agree on what is current.
 type ProofIDStore interface {
-	UseProofID(id string, until time.Time) error
+	UseProofID(id string, now, until time.Time) error
 }
 
 // KeyProofChecker checks the DPoP proof on renew, release and delegate.
@@ -221,7 +222,8 @@ func (c *KeyProofChecker) check(r *http.Request, jkt, tokenStr string) error {
 	}
 
 	// 11. Once. Recorded last, so only a holder of the key can add entries.
-	if c.seen == nil || c.seen.UseProofID(jkt+"."+jti, iat.Add(ProofMaxAge)) != nil {
+	// The store reads the same clock (now) the age check above used (review N2).
+	if c.seen == nil || c.seen.UseProofID(jkt+"."+jti, now, iat.Add(ProofMaxAge)) != nil {
 		return ErrProofReplayed
 	}
 	return nil

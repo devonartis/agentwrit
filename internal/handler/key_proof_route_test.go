@@ -395,6 +395,43 @@ func TestKeyProofRoute_Delegate(t *testing.T) {
 	})
 }
 
+// Review N1: through the mux, one checker serves all three routes, so a proof
+// works once and only on the route it was made for.
+func TestKeyProofRoute_ProofWorksOnce(t *testing.T) {
+	send := func(b *kpBroker, path, tok, proof, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set(authz.ProofHeader, proof)
+		rec := httptest.NewRecorder()
+		b.h.ServeHTTP(rec, r)
+		return rec
+	}
+	t.Run("same proof twice on delegate: second refused", func(t *testing.T) {
+		b := newKPBroker(t, true)
+		a, bb := b.agent(t, "a"), b.agent(t, "b")
+		tok := b.token(t, token.IssueReq{Sub: a.id, StartSession: true, Cnf: bound(a)})
+		proof := keyprooftest.New(a.priv, http.MethodPost, kpHost+"/v1/delegate", tok, time.Now())
+		if rec := send(b, "/v1/delegate", tok, proof, kpDelegBody(bb.id)); rec.Code != http.StatusOK {
+			t.Fatalf("first use: status %d: %s", rec.Code, rec.Body.String())
+		}
+		assertKeyProofRefused(t, send(b, "/v1/delegate", tok, proof, kpDelegBody(bb.id)))
+		if n := b.countEvents(audit.EventDelegationCreated); n != 1 {
+			t.Errorf("delegation_created entries = %d, want 1", n)
+		}
+		if n := b.countEvents(audit.EventKeyProofFailed); n != 1 {
+			t.Errorf("key_proof_failed entries = %d, want 1", n)
+		}
+	})
+	t.Run("renew proof sent to release: refused, token kept", func(t *testing.T) {
+		b := newKPBroker(t, true)
+		a := b.agent(t, "a")
+		tok := b.token(t, token.IssueReq{Sub: a.id, StartSession: true, Cnf: bound(a)})
+		proof := keyprooftest.New(a.priv, http.MethodPost, kpHost+"/v1/token/renew", tok, time.Now())
+		assertKeyProofRefused(t, send(b, "/v1/token/release", tok, proof, ""))
+		b.stillValid(t, tok)
+	})
+}
+
 // O5: a handler built without a checker refuses every bound token rather
 // than accepting it unchecked, even with a valid proof.
 func TestKeyProofRoute_NilCheckerFailsClosed(t *testing.T) {

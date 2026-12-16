@@ -28,13 +28,28 @@ func TestUseProofID(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			st := NewSqlStore()
-			if err := st.UseProofID("id-1", tc.first); err != nil {
+			if err := st.UseProofID("id-1", now, tc.first); err != nil {
 				t.Fatalf("first use: %v", err)
 			}
-			if err := st.UseProofID(tc.id, tc.until); !errors.Is(err, tc.wantErr) {
+			if err := st.UseProofID(tc.id, now, tc.until); !errors.Is(err, tc.wantErr) {
 				t.Errorf("second use = %v, want %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+// The store judges "still used" by the caller's clock, not its own (review N2).
+func TestUseProofID_CallerClock(t *testing.T) {
+	st := NewSqlStore()
+	past := time.Unix(1_000_000_000, 0)
+	if err := st.UseProofID("id-past", past, past.Add(30*time.Second)); err != nil {
+		t.Fatalf("first use: %v", err)
+	}
+	if err := st.UseProofID("id-past", past.Add(10*time.Second), past.Add(40*time.Second)); !errors.Is(err, ErrProofIDUsed) {
+		t.Errorf("reuse within the caller's window = %v, want ErrProofIDUsed", err)
+	}
+	if got := st.PruneProofIDs(past.Add(10 * time.Second)); got != 0 {
+		t.Errorf("prune by the caller's clock removed %d live entries", got)
 	}
 }
 
@@ -42,20 +57,20 @@ func TestPruneProofIDs(t *testing.T) {
 	st := NewSqlStore()
 	now := time.Now()
 	for _, id := range []string{"old-1", "old-2"} {
-		if err := st.UseProofID(id, now.Add(-time.Second)); err != nil {
+		if err := st.UseProofID(id, now, now.Add(-time.Second)); err != nil {
 			t.Fatalf("use %s: %v", id, err)
 		}
 	}
-	if err := st.UseProofID("live", now.Add(30*time.Second)); err != nil {
+	if err := st.UseProofID("live", now, now.Add(30*time.Second)); err != nil {
 		t.Fatalf("use live: %v", err)
 	}
-	if got := st.PruneProofIDs(); got != 2 {
+	if got := st.PruneProofIDs(now); got != 2 {
 		t.Errorf("pruned %d, want 2", got)
 	}
-	if err := st.UseProofID("live", now.Add(30*time.Second)); !errors.Is(err, ErrProofIDUsed) {
+	if err := st.UseProofID("live", now, now.Add(30*time.Second)); !errors.Is(err, ErrProofIDUsed) {
 		t.Errorf("prune removed a live entry: reuse = %v, want ErrProofIDUsed", err)
 	}
-	if got := st.PruneProofIDs(); got != 0 {
+	if got := st.PruneProofIDs(now); got != 0 {
 		t.Errorf("second prune removed %d, want 0", got)
 	}
 }
@@ -69,7 +84,7 @@ func TestUseProofID_Concurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results <- st.UseProofID("same-id", until)
+			results <- st.UseProofID("same-id", time.Now(), until)
 		}()
 	}
 	wg.Wait()

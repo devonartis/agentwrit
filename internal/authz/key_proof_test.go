@@ -16,6 +16,7 @@ import (
 
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz/keyprooftest"
+	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -39,7 +40,7 @@ type fakeProofIDs struct {
 	until []time.Time
 }
 
-func (f *fakeProofIDs) UseProofID(id string, until time.Time) error {
+func (f *fakeProofIDs) UseProofID(id string, _, until time.Time) error {
 	f.calls = append(f.calls, id)
 	f.until = append(f.until, until)
 	if f.used[id] {
@@ -293,6 +294,26 @@ func TestKeyProofCheck_ReplayRefused(t *testing.T) {
 		}
 	}
 	checkRefusalAudit(t, al, kpRenew, "replayed", claims.Cnf.Jkt, []string{proof})
+}
+
+// The checker and the real proof-id store must read the same clock: with a
+// fixed clock far from today, a used proof id must still count as used
+// (review N2). With two clocks, the store saw the entry as already expired.
+func TestKeyProofCheck_ReplayRefusedRealStoreFixedClock(t *testing.T) {
+	past := time.Unix(1_000_000_000, 0)
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	pub := priv.Public().(ed25519.PublicKey)
+	claims := &token.TknClaims{Sub: kpSub, Jti: "token-jti-0002", Cnf: &token.Cnf{Jkt: token.Thumbprint(pub)}}
+	c := NewKeyProofChecker(store.NewSqlStore(), nil, func() time.Time { return past })
+	proof := keyprooftest.New(priv, http.MethodPost, kpRenewURL, kpToken, past)
+
+	for i, want := range []error{nil, ErrProofReplayed} {
+		r := httptest.NewRequest(http.MethodPost, kpRenew, nil)
+		r.Header.Set(ProofHeader, proof)
+		if err := c.Check(r, claims, kpToken); !errors.Is(err, want) || (want == nil && err != nil) {
+			t.Fatalf("use %d: Check = %v, want %v", i+1, err, want)
+		}
+	}
 }
 
 func TestKeyProofCheck_NilAuditLog(t *testing.T) {
