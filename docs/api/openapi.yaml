@@ -123,7 +123,9 @@ paths:
         replacement token with the same subject, scope, task, orchestration,
         delegation chain, and TTL but fresh timestamps and a new JTI. The
         original token's TTL is preserved, subject to MaxTTL clamping. The
-        previous token is revoked before the replacement is issued.
+        previous token is revoked before the replacement is issued. Only
+        agent tokens can be renewed: operator and app tokens get 403 and
+        are not revoked.
       operationId: renewToken
       security:
         - bearerAuth: []
@@ -136,6 +138,8 @@ paths:
                 $ref: "#/components/schemas/RenewResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "503":
           $ref: "#/components/responses/NotSaved"
 
