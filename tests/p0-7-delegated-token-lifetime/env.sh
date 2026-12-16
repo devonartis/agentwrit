@@ -140,7 +140,7 @@ p7_agent() {
   fi
   code="$(curl -s --max-time 30 -o "$P7_WORK/last.body" -w "%{http_code}" -X POST "$BROKER_URL/v1/app/launch-tokens" \
     -H "Authorization: Bearer $(cat "$P7_WORK/tokens/$app-app.token")" -H "Content-Type: application/json" \
-    -d "$(jq -nc --arg n "p07-$name" --argjson m "$maxttl" '{agent_name:$n, allowed_scope:["read:data:*"], max_ttl:$m, ttl:60}')")"
+    -d "$(jq -nc --arg n "p07-$name" --argjson m "$maxttl" '{agent_name:$n, allowed_scope:["read:data:*"], max_ttl:$m, ttl:30}')")"
   lt="$(jq -r '.launch_token // empty' "$P7_WORK/last.body")"
   echo "POST /v1/app/launch-tokens -> HTTP $code (max_ttl $maxttl)"
   nonce="$(curl -s --max-time 30 "$BROKER_URL/v1/challenge" | jq -r '.nonce // empty')"

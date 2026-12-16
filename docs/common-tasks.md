@@ -1178,7 +1178,7 @@ Launch tokens are the "secret zero" that bootstraps agent identity. Design the l
 
 **Who does this:** Only a registered app creates launch tokens, with `POST /v1/app/launch-tokens`. The operator registers the app (see [Register and Manage Apps](#register-and-manage-apps)); the operator route `POST /v1/admin/launch-tokens` was removed and answers 404. The app can only create launch tokens inside its scope ceiling.
 
-**What's happening:** When you create a launch token, the broker generates a single-use (or multi-use) bootstrap credential. Agents use this token to register and receive their SPIFFE identity. The policy attached to the launch token is enforced during agent registration, preventing agents from requesting excessive scopes.
+**What's happening:** When you create a launch token, the broker generates a single-use bootstrap credential that lives at most 30 seconds. One agent uses it to register and receive its SPIFFE identity; the registration consumes it. The policy attached to the launch token is enforced during agent registration, preventing agents from requesting excessive scopes.
 
 **Bash/curl example:**
 
@@ -1222,8 +1222,7 @@ echo "Launch token: $LAUNCH_TOKEN"
   "expires_at": "2026-02-15T12:00:30Z",
   "policy": {
     "allowed_scope": ["read:data:*"],
-    "max_ttl": 300,
-    "single_use": true
+    "max_ttl": 300
   }
 }
 ```
@@ -1237,8 +1236,8 @@ from datetime import datetime
 
 BROKER = "http://localhost:8080"
 
-def create_launch_token(broker, app_token, agent_name, allowed_scope, max_ttl, single_use=True, ttl=30):
-    """Create a launch token for agent registration."""
+def create_launch_token(broker, app_token, agent_name, allowed_scope, max_ttl, ttl=30):
+    """Create a launch token for one agent's registration (single use, ttl 1-30 s)."""
     resp = requests.post(
         f"{broker}/v1/app/launch-tokens",
         headers={
@@ -1249,7 +1248,6 @@ def create_launch_token(broker, app_token, agent_name, allowed_scope, max_ttl, s
             "agent_name": agent_name,
             "allowed_scope": allowed_scope,
             "max_ttl": max_ttl,
-            "single_use": single_use,
             "ttl": ttl,
         }
     )
@@ -1270,7 +1268,6 @@ try:
         agent_name="data-processor",
         allowed_scope=["read:data:*"],
         max_ttl=300,
-        single_use=True,
         ttl=30
     )
 
@@ -1283,7 +1280,6 @@ try:
     print(f"  Expires at:   {expires_at}")
     print(f"  Allowed scope: {', '.join(policy['allowed_scope'])}")
     print(f"  Max TTL:      {policy['max_ttl']}s")
-    print(f"  Single-use:   {policy.get('single_use', False)}")
 except ValueError as e:
     print(f"Failed to create launch token: {e}")
 except requests.exceptions.RequestException as e:
@@ -1297,15 +1293,15 @@ except requests.exceptions.RequestException as e:
 | `agent_name` | string | Yes | Agent identifier |
 | `allowed_scope` | string[] | Yes | Maximum scope agents can request (principle of least privilege) |
 | `max_ttl` | int | Yes | Maximum agent token lifetime in seconds (typically 300-900) |
-| `single_use` | boolean | No | If `true`, token is consumed on first registration (default: `true`) |
-| `ttl` | int | No | Launch token lifetime in seconds (default: 30) |
+| `single_use` | boolean | No | Always single use: the first successful registration consumes the token. Omit it or send `true`; `false` is refused with 400. |
+| `ttl` | int | No | Launch token lifetime in seconds, 1 to 30 (default: 30). Above 30, 0 or negative is refused with 400. |
 
 **Policy design guidance:**
 
 | Decision | Recommendation |
 |----------|---------------|
-| **`single_use`** | Set `true` for one-shot agents; set `false` for orchestrators that register multiple agents with the same token |
-| **`ttl`** (launch token lifetime) | Keep short (30s default). This controls how long the token is valid for initiating registration, not the agent token lifetime. |
+| **One launch token per agent** | Each launch token registers exactly one agent. An orchestrator that starts several agents creates one launch token for each, just before that agent registers. |
+| **`ttl`** (launch token lifetime) | 30 seconds at most (the default). This controls how long the token is valid for initiating registration, not the agent token lifetime. Create the launch token right before the agent registers. |
 | **`max_ttl`** (agent token cap) | Match to expected task duration: 300s (5 min) for short tasks, up to 900s (15 min) for longer workflows. |
 | **`allowed_scope`** | Principle of least privilege. A data-reader agent gets `["read:data:*"]`, not `["read:data:*", "write:data:*"]`. |
 
@@ -1880,7 +1876,7 @@ curl -s -X POST "$BROKER/v1/app/launch-tokens" \
   -d '{
     "agent_name": "processor-1",
     "allowed_scope": ["read:data:*"],
-    "ttl": 1800
+    "ttl": 30
   }' | python3 -m json.tool
 ```
 

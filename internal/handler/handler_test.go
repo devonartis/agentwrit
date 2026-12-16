@@ -340,7 +340,7 @@ func createLaunchToken(t *testing.T, b *testBroker) string {
 		"agent_name":    "test-agent",
 		"allowed_scope": []string{"read:data:*", "write:data:*"},
 		"max_ttl":       300,
-		"ttl":           60,
+		"ttl":           30,
 	})
 	req := httptest.NewRequest("POST", "/v1/app/launch-tokens", body)
 	req.Header.Set("Authorization", "Bearer "+testAppToken(t, b))
@@ -1183,7 +1183,7 @@ func TestRegister_ScopeEscalation(t *testing.T) {
 		"agent_name":    "limited-agent",
 		"allowed_scope": []string{"read:data:*"},
 		"max_ttl":       300,
-		"ttl":           60,
+		"ttl":           30,
 	})
 	req := httptest.NewRequest("POST", "/v1/app/launch-tokens", body)
 	req.Header.Set("Authorization", "Bearer "+testAppToken(t, b))

@@ -311,7 +311,7 @@ func TestCreateLaunchToken_AppCallerWithinCeiling(t *testing.T) {
 	body, _ := json.Marshal(CreateLaunchTokenReq{
 		AgentName:    "weather-agent",
 		AllowedScope: []string{"read:weather:current"},
-		TTL:          30,
+		TTL:          ttlOf(30),
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -345,7 +345,7 @@ func TestCreateLaunchToken_AppCallerExceedsCeiling(t *testing.T) {
 	body, _ := json.Marshal(CreateLaunchTokenReq{
 		AgentName:    "data-writer",
 		AllowedScope: []string{"write:data:all"},
-		TTL:          30,
+		TTL:          ttlOf(30),
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -372,7 +372,7 @@ func TestCreateLaunchToken_AppCallerTokenCarriesAppID(t *testing.T) {
 	body, _ := json.Marshal(CreateLaunchTokenReq{
 		AgentName:    "weather-agent",
 		AllowedScope: []string{"read:weather:current"},
-		TTL:          30,
+		TTL:          ttlOf(30),
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -528,6 +528,97 @@ func TestCreateLaunchToken_AppRequestValidation(t *testing.T) {
 	}
 }
 
+// TestCreateLaunchToken_LifetimeAndReuseLimits pins P3-2 (v1.4 conformance
+// A3, owner decision 16 Dec: refuse with 400, never cap silently). An app may
+// ask for a launch token that lives 1 to 30 seconds (omitted = 30) and is
+// single use (omitted or true). Anything else is refused with 400
+// invalid_request, nothing is created, and the refusal is audited as
+// launch_token_denied for the app. Before the fix a one-year, reusable launch
+// token was accepted (review 16 Dec, repros/p23/live1.out).
+func TestCreateLaunchToken_LifetimeAndReuseLimits(t *testing.T) {
+	const ttlDetail = "ttl must be between 1 and 30 seconds"
+	const reuseDetail = "launch tokens are single use; single_use:false is not allowed"
+	cases := []struct {
+		name       string
+		extra      string // JSON fields appended to a valid body
+		wantCode   int
+		wantDetail string
+		maxLife    time.Duration // for 201: expires_at no later than request time + this
+	}{
+		{"ttl omitted", ``, http.StatusCreated, "", 30 * time.Second},
+		{"ttl 1", `,"ttl":1`, http.StatusCreated, "", 1 * time.Second},
+		{"ttl 30", `,"ttl":30`, http.StatusCreated, "", 30 * time.Second},
+		{"single_use true", `,"single_use":true`, http.StatusCreated, "", 30 * time.Second},
+		{"ttl 31", `,"ttl":31`, http.StatusBadRequest, ttlDetail, 0},
+		{"ttl 300", `,"ttl":300`, http.StatusBadRequest, ttlDetail, 0},
+		{"ttl one year (16 Dec repro)", `,"ttl":31536000`, http.StatusBadRequest, ttlDetail, 0},
+		{"ttl 0", `,"ttl":0`, http.StatusBadRequest, ttlDetail, 0},
+		{"ttl negative", `,"ttl":-5`, http.StatusBadRequest, ttlDetail, 0},
+		{"single_use false", `,"single_use":false`, http.StatusBadRequest, reuseDetail, 0},
+		{"one year and reusable", `,"ttl":31536000,"single_use":false`, http.StatusBadRequest, ttlDetail, 0},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _, tknSvc, st, al := newAppTestMux(t)
+			appID := fmt.Sprintf("app-p32-%d", i)
+			appToken := seedApp(t, tknSvc, st, appID, []string{"read:data:*"})
+
+			body := `{"agent_name":"p32-agent","allowed_scope":["read:data:*"]` + tc.extra + `}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+appToken)
+			rec := httptest.NewRecorder()
+			sent := time.Now().UTC()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			if tc.wantCode == http.StatusCreated {
+				var resp CreateLaunchTokenResp
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("decode: %v", err)
+				}
+				exp, err := time.Parse(time.RFC3339, resp.ExpiresAt)
+				if err != nil {
+					t.Fatalf("parse expires_at %q: %v", resp.ExpiresAt, err)
+				}
+				// RFC3339 drops sub-seconds, so allow one second of rounding.
+				if exp.After(sent.Add(tc.maxLife + time.Second)) {
+					t.Errorf("expires_at %s is more than %s after the request (%s)", exp, tc.maxLife, sent)
+				}
+				return
+			}
+
+			var p struct {
+				Type   string `json:"type"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if !strings.HasSuffix(p.Type, "invalid_request") || p.Detail != tc.wantDetail {
+				t.Errorf("type %q detail %q, want invalid_request and %q", p.Type, p.Detail, tc.wantDetail)
+			}
+			if strings.Contains(rec.Body.String(), "launch_token\"") {
+				t.Errorf("refusal carries a launch token: %s", rec.Body.String())
+			}
+			denied := 0
+			for _, e := range al.Events() {
+				if e.EventType == audit.EventLaunchTokenIssued {
+					t.Errorf("refused request still issued a launch token: %s", e.Detail)
+				}
+				if e.EventType == audit.EventLaunchTokenDenied && e.Outcome == "denied" && e.AgentID == "app:"+appID {
+					denied++
+				}
+			}
+			if denied != 1 {
+				t.Errorf("want one launch_token_denied/denied entry for app:%s, got %d", appID, denied)
+			}
+		})
+	}
+}
+
 func TestCreateLaunchToken_AppCallerAuditOnCeilingExceeded(t *testing.T) {
 	mux, _, tknSvc, st, al := newAppTestMux(t)
 	appToken := seedApp(t, tknSvc, st, "app-audit-test-d4e5f6", []string{"read:weather:*"})
@@ -535,7 +626,7 @@ func TestCreateLaunchToken_AppCallerAuditOnCeilingExceeded(t *testing.T) {
 	body, _ := json.Marshal(CreateLaunchTokenReq{
 		AgentName:    "bad-agent",
 		AllowedScope: []string{"write:data:all"},
-		TTL:          30,
+		TTL:          ttlOf(30),
 	})
 	req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -592,7 +683,7 @@ func TestCreateLaunchToken_ReservedScope(t *testing.T) {
 				sub = "admin"
 			}
 
-			body, _ := json.Marshal(CreateLaunchTokenReq{AgentName: "agent-x", AllowedScope: tc.allowed, MaxTTL: 300, TTL: 30})
+			body, _ := json.Marshal(CreateLaunchTokenReq{AgentName: "agent-x", AllowedScope: tc.allowed, MaxTTL: 300, TTL: ttlOf(30)})
 			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+tok)

@@ -56,13 +56,14 @@ type LaunchTokenRecord struct {
 	AllowedScope []string
 	// MaxTTL caps the JWT lifetime (in seconds) issued at registration.
 	MaxTTL int
-	// SingleUse, when true, causes the token to be consumed after one
-	// successful registration. Multi-use tokens are never consumed.
+	// SingleUse is always true for tokens made since P3-2, and registration
+	// consumes every token whatever this says (identity.IdSvc.Register). The
+	// field is kept so the record shape and its callers do not change.
 	SingleUse bool
 	CreatedAt time.Time
 	ExpiresAt time.Time
-	// ConsumedAt is nil until a single-use token is consumed during
-	// agent registration.
+	// ConsumedAt is nil until the token is consumed during agent
+	// registration.
 	ConsumedAt *time.Time
 	// CreatedBy is the JWT subject of the caller who created this token
 	// (e.g., "admin" or "app:app-weather-bot-abc123").

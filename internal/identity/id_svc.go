@@ -118,7 +118,7 @@ func (s *IdSvc) audienceSlice() []string {
 //  4. Consume the nonce (one-time use).
 //  5. Decode and validate the Ed25519 public key.
 //  6. Verify the nonce signature against the public key.
-//  7. Consume the launch token (if single-use).
+//  7. Consume the launch token (always, P3-2).
 //  8. Generate a SPIFFE ID for the agent.
 //  9. Issue a JWT token with the granted scope.
 //  10. Persist the agent record.
@@ -207,12 +207,15 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		return nil, ErrInvalidSignature
 	}
 
-	// Consume launch token (after all checks pass)
-	if ltRec.SingleUse {
-		if err := s.store.ConsumeLaunchToken(req.LaunchToken); err != nil {
-			obs.RegistrationsTotal.WithLabelValues("failure").Inc()
-			return nil, fmt.Errorf("consume launch token: %w", err)
-		}
+	// Consume the launch token only after every check has passed, so a refused
+	// attempt does not use up the app's invitation. Every launch token is
+	// consumed, whatever its stored SingleUse flag says (P3-2, blueprint v1.4
+	// A3): the app route no longer creates reusable ones, and no record that
+	// claims to be reusable is honored either. If two registrations race with
+	// one launch token, the store lets only one consume it; the other fails here.
+	if err := s.store.ConsumeLaunchToken(req.LaunchToken); err != nil {
+		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+		return nil, fmt.Errorf("consume launch token: %w", err)
 	}
 
 	// Generate SPIFFE ID

@@ -35,6 +35,10 @@ const (
 	adminSub        = "admin"
 	defaultMaxTTL   = 300
 	defaultTokenTTL = 30
+	// maxLaunchTokenTTL is the longest a launch token may live, in seconds.
+	// The blueprint (v1.4, conformance row A3) asks for 30 seconds; before
+	// P3-2 an app could ask for any lifetime (a year was proven on 16 Dec).
+	maxLaunchTokenTTL = 30
 
 	launchTokenBytes = 32
 )
@@ -51,17 +55,30 @@ var (
 	ErrInvalidSecret  = errors.New("invalid client secret")
 	ErrAgentNameEmpty = errors.New("agent_name is required")
 	ErrScopeEmpty     = errors.New("allowed_scope must not be empty")
+
+	// ErrLaunchTokenTTL and ErrLaunchTokenReusable refuse a launch token that
+	// would outlive 30 seconds or work more than once (P3-2). The owner chose
+	// to refuse (400) rather than cap silently, so an app learns its request
+	// was wrong. AdminHdl sends the message text to the app as the 400 detail.
+	ErrLaunchTokenTTL      = errors.New("ttl must be between 1 and 30 seconds")
+	ErrLaunchTokenReusable = errors.New("launch tokens are single use; single_use:false is not allowed")
 )
 
 // CreateLaunchTokenReq is the JSON request body for
 // POST /v1/app/launch-tokens. AgentName and AllowedScope are required;
 // all other fields have sensible defaults.
+//
+// TTL and SingleUse are pointers so an omitted field (nil, meaning the
+// default: 30 seconds, single use) can be told apart from an explicit value.
+// Since P3-2 an explicit ttl of 0 or less is refused like one above 30, and
+// single_use can only be true; the field stays so existing clients that send
+// "single_use": true keep working.
 type CreateLaunchTokenReq struct {
 	AgentName    string   `json:"agent_name"`
 	AllowedScope []string `json:"allowed_scope"`
 	MaxTTL       int      `json:"max_ttl"`
 	SingleUse    *bool    `json:"single_use"`
-	TTL          int      `json:"ttl"`
+	TTL          *int     `json:"ttl"`
 }
 
 // CreateLaunchTokenResp is the JSON response returned on successful
@@ -157,13 +174,19 @@ func (s *AdminSvc) Authenticate(secret string) (*token.IssueResp, error) {
 }
 
 // CreateLaunchToken generates a launch token bound to a policy (scope
-// ceiling, max TTL, single-use). Called only by AdminHdl.handleCreateLaunchToken
+// ceiling, max TTL). Called only by AdminHdl.handleCreateLaunchToken
 // for a registered app (the operator route and the dev seed launch token were
 // removed, RM-ADMIN-LT). appID ties the token to the creating app so the full
 // chain (App → Launch Token → Agent) is traceable in audit.
 // Scope ceiling enforcement for app callers happens in the handler layer
 // (AdminHdl.handleCreateLaunchToken), not here — this function trusts
 // its callers to have already validated scopes.
+//
+// Every launch token lives 1 to 30 seconds (default 30) and is single use
+// (P3-2, blueprint v1.4 A3). A request outside that is refused with
+// ErrLaunchTokenTTL or ErrLaunchTokenReusable, ttl checked first, and nothing
+// is stored. This does not limit max_ttl, the agent token's own lifetime
+// ceiling (a separate fix, NEW-APP-N1).
 func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID string) (*CreateLaunchTokenResp, error) {
 	if req.AgentName == "" {
 		return nil, ErrAgentNameEmpty
@@ -176,13 +199,15 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 	if maxTTL <= 0 {
 		maxTTL = defaultMaxTTL
 	}
-	ttl := req.TTL
-	if ttl <= 0 {
-		ttl = defaultTokenTTL
+	ttl := defaultTokenTTL
+	if req.TTL != nil {
+		if *req.TTL < 1 || *req.TTL > maxLaunchTokenTTL {
+			return nil, ErrLaunchTokenTTL
+		}
+		ttl = *req.TTL
 	}
-	singleUse := true
-	if req.SingleUse != nil {
-		singleUse = *req.SingleUse
+	if req.SingleUse != nil && !*req.SingleUse {
+		return nil, ErrLaunchTokenReusable
 	}
 
 	tokenBytes := make([]byte, launchTokenBytes)
@@ -200,7 +225,7 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 		AgentName:    req.AgentName,
 		AllowedScope: req.AllowedScope,
 		MaxTTL:       maxTTL,
-		SingleUse:    singleUse,
+		SingleUse:    true,
 		CreatedAt:    now,
 		ExpiresAt:    expiresAt,
 		CreatedBy:    createdBy,
@@ -245,16 +270,17 @@ func (s *AdminSvc) ValidateLaunchToken(tokenStr string) (*store.LaunchTokenRecor
 	return s.store.GetLaunchToken(tokenStr)
 }
 
-// ConsumeLaunchToken marks a single-use launch token as consumed by
-// setting its ConsumedAt timestamp. Multi-use tokens are left unchanged.
-// Returns [store.ErrTokenNotFound] if the token does not exist.
+// ConsumeLaunchToken marks a launch token as consumed by setting its
+// ConsumedAt timestamp. Returns [store.ErrTokenNotFound] if the token does
+// not exist.
+//
+// Every launch token is consumed, whatever its stored SingleUse flag says
+// (P3-2): before P3-2 this skipped tokens stored as multi-use, which left them
+// valid after use. Agent registration does not call this method; it consumes
+// through the store directly (identity.IdSvc.Register), with the same rule.
 func (s *AdminSvc) ConsumeLaunchToken(tokenStr string) error {
-	rec, err := s.store.GetLaunchToken(tokenStr)
-	if err != nil {
+	if _, err := s.store.GetLaunchToken(tokenStr); err != nil {
 		return err
-	}
-	if !rec.SingleUse {
-		return nil
 	}
 	return s.store.ConsumeLaunchToken(tokenStr)
 }

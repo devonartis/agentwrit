@@ -199,7 +199,7 @@ ct_register_agent() {
   echo "POST /v1/app/auth -> HTTP $code"
   code="$(curl -s --max-time 30 -o "$CT_WORK/last.body" -w "%{http_code}" -X POST "$BROKER_URL/v1/app/launch-tokens" \
     -H "Authorization: Bearer $(cat "$CT_WORK/app.token")" -H "Content-Type: application/json" \
-    -d "$(jq -nc --arg n "p01-$name" --argjson sc "$scope" '{agent_name:$n, allowed_scope:$sc, max_ttl:900, ttl:60}')")"
+    -d "$(jq -nc --arg n "p01-$name" --argjson sc "$scope" '{agent_name:$n, allowed_scope:$sc, max_ttl:900, ttl:30}')")"
   lt="$(jq -r '.launch_token // empty' "$CT_WORK/last.body")"
   echo "POST /v1/app/launch-tokens -> HTTP $code"
   nonce="$(curl -s --max-time 30 "$BROKER_URL/v1/challenge" | jq -r '.nonce // empty')"

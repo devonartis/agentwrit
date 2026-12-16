@@ -364,6 +364,53 @@ func TestRegisterLaunchTokenConsumed(t *testing.T) {
 	}
 }
 
+// TestRegister_StoredReusableLaunchTokenWorksOnce pins P3-2: every launch
+// token is consumed on the first successful registration, whatever its stored
+// single-use flag says. The app route no longer creates reusable launch tokens;
+// this covers a record that carries SingleUse=false anyway (launch tokens live
+// only in memory, so the only source is a direct store write, as here), so no
+// code path honors "reusable".
+func TestRegister_StoredReusableLaunchTokenWorksOnce(t *testing.T) {
+	idSvc, sqlStore, _ := setupIdSvc(t)
+
+	tokenVal := make([]byte, 16)
+	if _, err := rand.Read(tokenVal); err != nil {
+		t.Fatal(err)
+	}
+	lt := hex.EncodeToString(tokenVal)
+	if err := sqlStore.SaveLaunchToken(store.LaunchTokenRecord{
+		Token:        lt,
+		AgentName:    "old-reusable",
+		AllowedScope: []string{"read:Customers:*"},
+		MaxTTL:       300,
+		SingleUse:    false,
+		CreatedAt:    time.Now(),
+		ExpiresAt:    time.Now().Add(30 * time.Second),
+		CreatedBy:    "app:app-old",
+		AppID:        "app-old",
+	}); err != nil {
+		t.Fatalf("save launch token: %v", err)
+	}
+
+	register := func(task string) error {
+		nonce := sqlStore.CreateNonce()
+		_, agentPriv, _ := ed25519.GenerateKey(rand.Reader)
+		pubB64, sigB64 := signNonce(t, nonce, agentPriv)
+		_, err := idSvc.Register(RegisterReq{
+			LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
+			OrchID: "orch-1", TaskID: task, RequestedScope: []string{"read:Customers:12345"},
+		})
+		return err
+	}
+
+	if err := register("task-first"); err != nil {
+		t.Fatalf("first registration: %v", err)
+	}
+	if err := register("task-second"); !errors.Is(err, store.ErrTokenConsumed) {
+		t.Fatalf("second registration with the same launch token: err = %v, want store.ErrTokenConsumed", err)
+	}
+}
+
 // --- Audit: app_id in registration events ---
 
 func TestRegister_AuditIncludesAppID(t *testing.T) {

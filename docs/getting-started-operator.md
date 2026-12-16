@@ -488,8 +488,8 @@ Launch token fields:
 | `agent_name` | Descriptive label stored with the launch token for operator context and auditability. |
 | `allowed_scope` | Maximum scopes the agent can request during registration. |
 | `max_ttl` | Maximum token TTL (seconds) the agent can request. Default: 300. |
-| `single_use` | If `true`, the launch token is consumed after one successful registration. If `false`, it can be reused until it expires. |
-| `ttl` | Lifetime of the launch token itself (seconds). Default: 30. |
+| `single_use` | Launch tokens are always single use: consumed by the first successful registration. Omit it or send `true`; `false` is refused with 400. |
+| `ttl` | Lifetime of the launch token itself (seconds), 1 to 30. Default: 30. A larger value is refused with 400, not shortened. |
 
 ## Token Release (Task Completion Signal)
 

@@ -1839,7 +1839,7 @@ class AppLaunchTokenIssuer:
                 "allowed_scope": allowed_scope.split(","),
                 "max_ttl": 300,
                 "single_use": True,
-                "ttl": 60  # Launch token expires in 60 seconds
+                "ttl": 30  # Launch token expires in 30 seconds (the maximum)
             }, headers=headers, timeout=10)
             resp.raise_for_status()
 
@@ -2090,7 +2090,7 @@ When implementing AgentWrit patterns, verify:
 - [ ] Agents never store tokens in environment variables (request at runtime)
 - [ ] Tokens expire within minutes (default 300 seconds)
 - [ ] Private keys (BYOK) never leave the agent
-- [ ] Launch tokens are single-use and expire quickly (default 30 seconds)
+- [ ] Launch tokens are single-use and expire quickly (30 seconds at most)
 - [ ] Admin secrets are only used on secure operator machines, never in agents
 
 ### Scope and Delegation

@@ -493,8 +493,8 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | `agent_name` | string | Yes | -- | Name of the agent this token is for |
 | `allowed_scope` | string[] | Yes | -- | Scope ceiling for the agent |
 | `max_ttl` | int | No | 300 | Maximum token TTL the agent can request |
-| `single_use` | bool | No | true | Whether token can only be used once |
-| `ttl` | int | No | 30 | Launch token validity period in seconds |
+| `single_use` | bool | No | true | Launch tokens are always single use: consumed by the first successful registration. Only `true` is accepted; `false` is refused with 400. |
+| `ttl` | int | No | 30 | Launch token lifetime in seconds, 1 to 30. Omitted or `null` means 30. A value above 30, 0 or negative is refused with 400 (never shortened). |
 
 **Response 201:**
 
@@ -512,6 +512,8 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
+| 400 | `invalid_request` | `ttl` outside 1 to 30. Detail: `"ttl must be between 1 and 30 seconds"` |
+| 400 | `invalid_request` | `single_use` is `false`. Detail: `"launch tokens are single use; single_use:false is not allowed"` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `app:launch-tokens:*` scope, or the caller is not an app |
 | 403 | `forbidden` | Requested scopes exceed app's scope ceiling |

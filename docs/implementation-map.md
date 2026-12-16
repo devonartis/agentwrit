@@ -26,7 +26,7 @@ POST /v1/register
       Step 4:  store.ConsumeNonce(nonce) — single-use enforcement
       Step 5:  base64.StdEncoding.DecodeString(req.PublicKey) — decode Ed25519 public key
       Step 6:  ed25519.Verify(pubKey, nonceBytes, sigBytes) — cryptographic proof of key ownership
-      Step 7:  store.ConsumeLaunchToken(token) — if single_use
+      Step 7:  store.ConsumeLaunchToken(token) — always (every launch token works once, P3-2)
       Step 8:  identity.NewSpiffeId(trustDomain, orchID, taskID, instanceID)
               Format: spiffe://{trustDomain}/agent/{orchID}/{taskID}/{instanceID}
       Step 9:  token.TknSvc.Issue() — EdDSA JWT with sub=SPIFFE_ID, scope, exp, jti

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking) — a launch token lives at most 30 seconds and works once (2026-12-16)
+
+- `POST /v1/app/launch-tokens` now refuses a `ttl` outside 1 to 30 seconds with `400` (`invalid_request`, "ttl must be between 1 and 30 seconds"), and `single_use: false` with `400` (`invalid_request`, "launch tokens are single use; single_use:false is not allowed"). Before, an app could create a launch token that lived for a year and registered any number of agents, so a leaked launch token let anyone keep adding agents to that app until it expired. Nothing is shortened silently: the request is refused and nothing is created. Each refusal is recorded as `launch_token_denied`, outcome `denied`.
+- Omitting `ttl` still gives 30 seconds, and omitting `single_use` (or sending `true`) still gives a single-use token. An explicit `ttl` of `0` or less is now refused instead of being treated as the default.
+- Agent registration (`POST /v1/register`) now consumes every launch token on success, whatever single-use flag it was stored with.
+- Unchanged: `max_ttl` (the agent token's lifetime ceiling), the scope checks, and the response shape.
+- **Breaking:** create one launch token per agent, right before that agent registers, with `ttl` of 30 or less. Clients that sent a longer `ttl` or `single_use: false` (earlier docs suggested it for orchestrators) get `400`. Launch tokens live only in memory, so any created before the upgrade are gone after the restart.
+
 ### Removed (breaking) — the operator can no longer create launch tokens; only apps do (2026-12-16)
 
 - `POST /v1/admin/launch-tokens` is removed and now answers `404` for every caller and method. It created launch tokens that no app's scope ceiling checked, and agents registered with them belonged to no app. Launch tokens are now created only through `POST /v1/app/launch-tokens`, by a registered app, always inside the ceiling the operator set for that app.
