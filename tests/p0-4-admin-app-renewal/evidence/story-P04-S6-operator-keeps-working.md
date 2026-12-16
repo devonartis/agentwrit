@@ -34,3 +34,26 @@ broker healthy (HTTP 200)
 ## Verdict (bare-binary mode)
 
 PASS — with 15-second operator tokens, awrit app list worked, and after a 20-second wait (longer than one token's life) it worked again: both printed the app table with exit code 0. awrit signs in on each command and does not depend on renewal.
+
+### Container mode: 15-second operator tokens; list, wait 20 s, list
+```
+$ p4_broker short-ttl; p4_exit ./bin/awrit app list; sleep 20; echo "(waited 20 seconds)"; p4_exit ./bin/awrit app list; p4_broker default
+broker setting: short-ttl (mode: container)
+broker healthy (HTTP 200)
+NAME     APP_ID              CLIENT_ID        STATUS  SCOPES       TOKEN_TTL  CREATED
+p04-app  app-p04-app-96a9ed  pa-9c6037fe49b5  active  read:data:*  1800s      2026-12-16T05:04:03Z
+Total: 1
+exit code: 0
+(waited 20 seconds)
+NAME     APP_ID              CLIENT_ID        STATUS  SCOPES       TOKEN_TTL  CREATED
+p04-app  app-p04-app-96a9ed  pa-9c6037fe49b5  active  read:data:*  1800s      2026-12-16T05:04:03Z
+Total: 1
+exit code: 0
+broker setting: default (mode: container)
+broker healthy (HTTP 200)
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — with 15-second operator tokens in the container, awrit app list worked before and after a 20-second wait (exit code 0 both times).

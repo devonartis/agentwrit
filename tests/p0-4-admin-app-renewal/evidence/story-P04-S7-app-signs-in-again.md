@@ -48,3 +48,40 @@ POST /v1/app/launch-tokens -> HTTP 201
 ## Verdict (bare-binary mode)
 
 PASS — the app registered with 60-second tokens got expires_in=60; after 62 seconds its old token was refused (HTTP 401); it signed in again with its client id and secret (HTTP 200) and created a launch token (HTTP 201).
+
+### Container mode: 60-second app, token expires, app signs in again
+```
+$ ./bin/awrit --json app register --name p04-short --scopes "read:data:*" --token-ttl 60 > "$P4_WORK/apps/p04short.json"; echo "register exit: $?"; jq -c "del(.client_secret)" "$P4_WORK/apps/p04short.json"; p4_app_token p04short s7old; sleep 62; echo "(waited 62 seconds)"; p4_launch s7old; p4_app_token p04short s7new; p4_launch s7new
+register exit: 0
+{"app_id":"app-p04-short-d39eba","name":"","client_id":"ps-2525f61b0ebb","scopes":["read:data:*"],"token_ttl":60,"status":""}
+POST /v1/app/auth -> HTTP 200 (app token saved as s7old, expires_in=60, scopes=["app:launch-tokens:*","app:agents:*","app:audit:read"])
+(waited 62 seconds)
+POST /v1/app/launch-tokens -> HTTP 401
+{
+  "type": "urn:agentwrit:error:unauthorized",
+  "title": "Unauthorized",
+  "status": 401,
+  "detail": "token verification failed",
+  "instance": "/v1/app/launch-tokens",
+  "error_code": "unauthorized",
+  "request_id": "a8b0d5dd663d28d0"
+}
+
+POST /v1/app/auth -> HTTP 200 (app token saved as s7new, expires_in=60, scopes=["app:launch-tokens:*","app:agents:*","app:audit:read"])
+POST /v1/app/launch-tokens -> HTTP 201
+{
+  "launch_token": "<redacted>",
+  "expires_at": "2026-12-16T05:07:19Z",
+  "policy": {
+    "allowed_scope": [
+      "read:data:*"
+    ],
+    "max_ttl": 300
+  }
+}
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — the 60-second app's expired token was refused (HTTP 401); the app signed in again (HTTP 200, expires_in=60) and created a launch token (HTTP 201).

@@ -41,3 +41,33 @@ broker healthy (HTTP 200)
 ## Verdict (bare-binary mode)
 
 PASS — the development seed operator token (owner admin, 1-hour lifetime) was refused with HTTP 403 'only agent tokens can be renewed' and no new token. The broker was returned to its shipped settings afterwards.
+
+### Container mode: broker with seed tokens on; renew the seed operator token
+```
+$ p4_broker seed; p4_capture_seed; p4_claims seed; p4_renew seed; p4_broker default
+broker setting: seed (mode: container)
+broker healthy (HTTP 200)
+seed operator token captured (438 characters, not shown)
+owner (sub): admin
+scope: ["admin:launch-tokens:*","admin:revoke:*","admin:audit:*"]
+lifetime (exp - iat): 3600 seconds
+POST /v1/token/renew -> HTTP 403
+{
+  "type": "urn:agentwrit:error:forbidden",
+  "title": "Forbidden",
+  "status": 403,
+  "detail": "only agent tokens can be renewed",
+  "instance": "/v1/token/renew",
+  "error_code": "forbidden",
+  "request_id": "364421599875f2f6"
+}
+
+new token in the answer: no
+broker setting: default (mode: container)
+broker healthy (HTTP 200)
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — the container's seed operator token (owner admin, 1-hour lifetime) was refused with HTTP 403 'only agent tokens can be renewed' and no new token; broker returned to shipped settings.

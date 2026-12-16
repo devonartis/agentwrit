@@ -128,3 +128,42 @@ $ env GOTOOLCHAIN=go1.26.11 tests/sec-l2b/integration.sh 2>&1 | grep -E "PASS|FA
 ## Verdict (bare-binary mode)
 
 Core contract: PASS (10 of 10). sec-l2b integration: PASS (9 pass, 0 fail, 1 skipped for no TLS certificate), including R3 'token renewal works' for an agent and S3 'tampered token rejected with a generic error' at the renew door. ./scripts/gates.sh regression: NOT A PASS — zero tracked regression runners exist on this branch or on develop (every tests/* folder printed SKIP). The one runner that ran is tests/remove-admin-launch-tokens/regression.sh, which is untracked: it belongs to the parked fix/remove-admin-launch-tokens work and tests a route removal that is not built. Its 10 failures are all in those two unbuilt sections (R1 'old operator route is gone' and spec section 3); its 23 other checks, covering app routes, agent registration, revoke and operator app management, passed. Container mode not run yet (Docker image pull blocked by the locked keychain).
+
+### Container mode: core-contract smoke test, then sec-l2b integration
+```
+$ env GOTOOLCHAIN=go1.26.11 scripts/smoke/core-contract.sh; env GOTOOLCHAIN=go1.26.11 tests/sec-l2b/integration.sh 2>&1 | grep -E "PASS|FAIL|SKIP|Results"
+=== L2.5 Core Contract Smoke ===
+Broker: http://127.0.0.1:8080
+  [1] PASS: health 200
+  [2] PASS: admin authenticated
+  [3] PASS: launch token issued
+  [4] PASS: challenge nonce fetched
+  [5] PASS: agent registered (spiffe://agentwrit.local/agent/smoke-orch/smoke-task/dad4fbfd196e101e)
+  [6] PASS: JWT structure valid (alg=EdDSA, kid, exp>iat, jti)
+  [7] PASS: token validate accepted
+  [8] PASS: agent revoked (spiffe://agentwrit.local/agent/smoke-orch/smoke-task/dad4fbfd196e101e)
+  [9] PASS: revoked token rejected (valid=false)
+  [10] PASS: out-of-scope registration denied (403)
+
+L2.5 SMOKE: PASS
+  ✅ PASS: S1: Generic error message returned
+  ✅ PASS: S2: Revoked token returns generic error
+  ✅ PASS: S3: Tampered token rejected with generic error
+  ✅ PASS: S4: Security headers present on all endpoints
+  ⏭  SKIP: S5: Requires TLS cert — not available in Docker test mode
+  ✅ PASS: S6: Oversized body returns 413
+  ✅ PASS: R1: Admin auth works with hashed secret
+  ✅ PASS: R2: Agent registration works
+  ✅ PASS: R3: Token renewal works
+  ✅ PASS: R4: Revoked token correctly rejected
+  Results
+  PASS: 9
+  FAIL: 0
+  SKIP: 1
+  ✅ ALL TESTS PASSED
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+Core contract: PASS (10 of 10). sec-l2b integration: PASS (9 pass, 0 fail, 1 skipped for no TLS certificate), including agent renewal (R3). The regression-runner gate result above does not change between modes (no tracked runners).

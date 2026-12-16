@@ -35,3 +35,27 @@ app1: valid=true
 ## Verdict (bare-binary mode)
 
 PASS — after their renewals were refused in S1, the operator token still opened the audit trail (HTTP 200) and the app token still created a launch token (HTTP 201) and was reported valid. The refusal cancelled nothing.
+
+### Container mode: the refused tokens still do their own jobs
+```
+$ p4_audit_route op1; p4_launch app1; p4_valid app1
+GET /v1/audit/events with op1 -> HTTP 200
+POST /v1/app/launch-tokens -> HTTP 201
+{
+  "launch_token": "<redacted>",
+  "expires_at": "2026-12-16T05:04:43Z",
+  "policy": {
+    "allowed_scope": [
+      "read:data:*"
+    ],
+    "max_ttl": 300
+  }
+}
+
+app1: valid=true
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — after the refusals, the operator token still opened the audit trail (HTTP 200), the app token still created a launch token (HTTP 201) and was reported valid.

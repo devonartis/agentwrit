@@ -43,3 +43,29 @@ $ ./bin/awrit --json audit events --event-type token_renewal_failed --outcome de
 ## Verdict (bare-binary mode)
 
 PASS — awrit listed every refused renewal of this run as token_renewal_failed, outcome denied: the app's two (S1 and this story, evt-000007 and evt-000023, owner app:app-p04-app-66b763, detail 'token renewal refused for owner=app:app-p04-app-66b763: only agent tokens can be renewed') and the operator's six (S1, the thief loop in S3, the seed token in S4). No line of the listing holds the app token's text (count 0).
+
+### Container mode: app renewal refused, operator reads refused renewals
+```
+$ p4_app_token p04 app5; p4_renew app5 | head -1; ./bin/awrit audit events --event-type token_renewal_failed --outcome denied > "$P4_WORK/audit5.txt"; echo "awrit exit: $?"; cat "$P4_WORK/audit5.txt"; echo "lines holding the app token text: $(p4_count_text "$P4_WORK/audit5.txt" app5)"; echo "--- app rows in full:"; ./bin/awrit --json audit events --event-type token_renewal_failed --outcome denied | jq -c ".events[] | select(.agent_id | startswith(\"app:\")) | {id, agent_id, outcome, detail}"
+POST /v1/app/auth -> HTTP 200 (app token saved as app5, expires_in=1800, scopes=["app:launch-tokens:*","app:agents:*","app:audit:read"])
+POST /v1/token/renew -> HTTP 403
+Showing 7 of 7 events (offset=0, limit=100)
+awrit exit: 0
+ID          TIMESTAMP                       EVENT TYPE            AGENT ID                OUTCOME  DETAIL
+evt-000005  2026-12-16T05:04:08.928157882Z  token_renewal_failed  admin                   denied   token renewal refused for owner=admin: only agent tokens ...
+evt-000007  2026-12-16T05:04:09.186755715Z  token_renewal_failed  app:app-p04-app-96a9ed  denied   token renewal refused for owner=app:app-p04-app-96a9ed: o...
+evt-000010  2026-12-16T05:04:21.794309388Z  token_renewal_failed  admin                   denied   token renewal refused for owner=admin: only agent tokens ...
+evt-000011  2026-12-16T05:04:26.862607084Z  token_renewal_failed  admin                   denied   token renewal refused for owner=admin: only agent tokens ...
+evt-000012  2026-12-16T05:04:31.936859128Z  token_renewal_failed  admin                   denied   token renewal refused for owner=admin: only agent tokens ...
+evt-000022  2026-12-16T05:05:00.153867503Z  token_renewal_failed  admin                   denied   token renewal refused for owner=admin: only agent tokens ...
+evt-000024  2026-12-16T05:05:08.559756632Z  token_renewal_failed  app:app-p04-app-96a9ed  denied   token renewal refused for owner=app:app-p04-app-96a9ed: o...
+lines holding the app token text: 0
+--- app rows in full:
+{"id":"evt-000007","agent_id":"app:app-p04-app-96a9ed","outcome":"denied","detail":"token renewal refused for owner=app:app-p04-app-96a9ed: only agent tokens can be renewed"}
+{"id":"evt-000024","agent_id":"app:app-p04-app-96a9ed","outcome":"denied","detail":"token renewal refused for owner=app:app-p04-app-96a9ed: only agent tokens can be renewed"}
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — awrit listed all seven refusals of the container run as token_renewal_failed, outcome denied (operator: S1, three live attempts in S3, S4; app: S1 and this story). The app's entries name app:app-p04-app-96a9ed and read 'only agent tokens can be renewed'. No line holds the token text (0). The entries survived the two container restarts in S3 and S4.

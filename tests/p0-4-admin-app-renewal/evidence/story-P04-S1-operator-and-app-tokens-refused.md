@@ -53,3 +53,45 @@ new token in the answer: no
 ## Verdict (bare-binary mode)
 
 PASS — the operator token (owner admin) and the app token (owner app:app-p04-app-66b763) were each refused with HTTP 403, type forbidden, detail 'only agent tokens can be renewed', and neither answer carried a new token.
+
+### Container mode: operator token, then app token, at the renew door
+```
+$ p4_admin_token op1; p4_claims op1; p4_renew op1; p4_app_token p04 app1; p4_claims app1; p4_renew app1
+POST /v1/admin/auth -> HTTP 200 (operator token saved as op1, expires_in=300)
+owner (sub): admin
+scope: ["admin:launch-tokens:*","admin:revoke:*","admin:audit:*"]
+lifetime (exp - iat): 300 seconds
+POST /v1/token/renew -> HTTP 403
+{
+  "type": "urn:agentwrit:error:forbidden",
+  "title": "Forbidden",
+  "status": 403,
+  "detail": "only agent tokens can be renewed",
+  "instance": "/v1/token/renew",
+  "error_code": "forbidden",
+  "request_id": "4eab2c4f3c05e2dd"
+}
+
+new token in the answer: no
+POST /v1/app/auth -> HTTP 200 (app token saved as app1, expires_in=1800, scopes=["app:launch-tokens:*","app:agents:*","app:audit:read"])
+owner (sub): app:app-p04-app-96a9ed
+scope: ["app:launch-tokens:*","app:agents:*","app:audit:read"]
+lifetime (exp - iat): 1800 seconds
+POST /v1/token/renew -> HTTP 403
+{
+  "type": "urn:agentwrit:error:forbidden",
+  "title": "Forbidden",
+  "status": 403,
+  "detail": "only agent tokens can be renewed",
+  "instance": "/v1/token/renew",
+  "error_code": "forbidden",
+  "request_id": "1abca51d8f5f4497"
+}
+
+new token in the answer: no
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — in the container, the operator token (owner admin) and the app token (owner app:app-p04-app-96a9ed) were each refused with HTTP 403, type forbidden, 'only agent tokens can be renewed', and no new token.

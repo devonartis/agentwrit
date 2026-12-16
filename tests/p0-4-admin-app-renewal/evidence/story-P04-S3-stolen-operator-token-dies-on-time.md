@@ -34,3 +34,26 @@ t+30s  renew -> HTTP 401 (new token: no) | audit route -> HTTP 401 | detail: tok
 ## Verdict (bare-binary mode)
 
 PASS — the operator token lived 15 seconds. All seven renewal attempts were refused and none returned a new token: 403 'only agent tokens can be renewed' while the token was alive (t+0 to t+15s), 401 once it had expired (t+20s on). The token opened the audit trail up to t+15s (the expiry second itself) and was refused from t+20s. The thief could not keep it alive.
+
+### Container mode: 15-second operator tokens, thief tries every 5 seconds for 30 seconds
+```
+$ p4_broker short-ttl; p4_admin_token thief; p4_claims thief; p4_thief_loop thief
+broker setting: short-ttl (mode: container)
+broker healthy (HTTP 200)
+POST /v1/admin/auth -> HTTP 200 (operator token saved as thief, expires_in=15)
+owner (sub): admin
+scope: ["admin:launch-tokens:*","admin:revoke:*","admin:audit:*"]
+lifetime (exp - iat): 15 seconds
+t+0s  renew -> HTTP 403 (new token: no) | audit route -> HTTP 200 | detail: only agent tokens can be renewed
+t+5s  renew -> HTTP 403 (new token: no) | audit route -> HTTP 200 | detail: only agent tokens can be renewed
+t+10s  renew -> HTTP 403 (new token: no) | audit route -> HTTP 200 | detail: only agent tokens can be renewed
+t+16s  renew -> HTTP 401 (new token: no) | audit route -> HTTP 401 | detail: token verification failed
+t+21s  renew -> HTTP 401 (new token: no) | audit route -> HTTP 401 | detail: token verification failed
+t+26s  renew -> HTTP 401 (new token: no) | audit route -> HTTP 401 | detail: token verification failed
+t+31s  renew -> HTTP 401 (new token: no) | audit route -> HTTP 401 | detail: token verification failed
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — in the container the operator token lived 15 seconds; all seven renewal attempts were refused with no new token (403 while alive, t+0 to t+10s; 401 from t+16s once expired). The audit route worked until expiry and refused from t+16s.

@@ -61,3 +61,21 @@ service decision: valid = False
 ## Verdict (bare-binary mode)
 
 PASS — an agent created through the published agentwrit 0.3.0 package (agent id spiffe://agentwrit.local/agent/p04-orch/p04-s8/...) renewed with Agent.renew(): renewed yes, token changed True, lifetime 300 seconds as before. The separate service using the same package was told valid = True for the new token and valid = False for the old, replaced one. Agents are not affected by the fix.
+
+### Container mode, steps 3-4: the agent renews; the service checks new and old token (same programs as above)
+```
+$ "$P4_WORK/venv/bin/python" "$P4_WORK/sdk_agent.py"; echo "--- service, new token:"; env P4_TOKEN_FILE="$P4_WORK/tokens/s8new.token" "$P4_WORK/venv/bin/python" "$P4_WORK/sdk_service.py"; echo "--- service, old token:"; env P4_TOKEN_FILE="$P4_WORK/tokens/s8old.token" "$P4_WORK/venv/bin/python" "$P4_WORK/sdk_service.py"
+agent created: spiffe://agentwrit.local/agent/p04-orch/p04-s8/e775ee9b58907c76
+renewed: yes
+token changed: True
+new token lifetime: 300 seconds
+--- service, new token:
+service decision: valid = True
+--- service, old token:
+service decision: valid = False
+[command exit status: 0]
+```
+
+## Verdict (container mode)
+
+PASS — against the container broker, the SDK agent renewed (renewed yes, token changed True, 300 seconds) and the separate SDK service accepted the new token (valid = True) and rejected the old one (valid = False).
