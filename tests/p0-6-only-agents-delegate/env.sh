@@ -204,9 +204,13 @@ p6_register() {
 # p6_register_agent APP NAME SCOPE_JSON_ARRAY - emulates a production app and agent in one
 # step: the app signs in, asks for a launch token with SCOPE, the agent registers with SCOPE.
 p6_register_agent() {
+  # Output goes to files first: piping a helper into `head` can stop it before
+  # it has saved the launch token (found on the first live run).
   p6_app_token "$1" "$1-for-$2" >/dev/null
-  p6_launch "$1-for-$2" "$2" "$3" | head -1
-  p6_register "$2" "$2" "$3" | head -1
+  p6_launch "$1-for-$2" "$2" "$3" > "$P6_WORK/last.launch.out"
+  head -1 "$P6_WORK/last.launch.out"
+  p6_register "$2" "$2" "$3" > "$P6_WORK/last.register.out"
+  head -1 "$P6_WORK/last.register.out"
 }
 
 # p6_agent_id NAME - the agent id (SPIFFE id) of registered agent NAME.
