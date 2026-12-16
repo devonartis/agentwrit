@@ -6,7 +6,9 @@ set -euo pipefail
 # Verifies the broker's core contract:
 #   1. /v1/health returns 200
 #   2. Admin can authenticate (POST /v1/admin/auth)
-#   3. Admin can create a launch token (POST /v1/admin/launch-tokens)
+#   3. Admin registers an app (POST /v1/admin/apps), the app signs in
+#      (POST /v1/app/auth) and creates a launch token inside its ceiling
+#      (POST /v1/app/launch-tokens) — the only way to get one (RM-ADMIN-LT)
 #   4. Agent can fetch a challenge nonce (GET /v1/challenge)
 #   5. Agent can register via challenge-response (POST /v1/register)
 #      — Ed25519 key pair generated, nonce signed, public key presented
@@ -59,14 +61,28 @@ ADMIN_TOKEN=$(echo "$ADMIN_RESP" | jq -r '.access_token // empty')
 [[ -n "$ADMIN_TOKEN" ]] || fail "admin auth" "no access_token in response: $ADMIN_RESP"
 pass "admin authenticated"
 
-# --- Step 3: Create launch token ---
-LT_RESP=$(curl -sf -X POST "$BROKER_URL/v1/admin/launch-tokens" \
+# --- Step 3: Register an app, sign in as it, create a launch token ---
+# Launch tokens come only from a registered app, inside its ceiling. The app
+# name carries a timestamp so the script can run again on the same broker.
+APP_RESP=$(curl -sf -X POST "$BROKER_URL/v1/admin/apps" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"smoke-l25-app-$(date +%s)\",\"scopes\":[\"read:data:*\"]}" || echo "{}")
+APP_CLIENT_ID=$(echo "$APP_RESP" | jq -r '.client_id // empty')
+APP_CLIENT_SECRET=$(echo "$APP_RESP" | jq -r '.client_secret // empty')
+[[ -n "$APP_CLIENT_ID" && -n "$APP_CLIENT_SECRET" ]] || fail "app registration" "no client_id/client_secret in response"
+APP_AUTH_RESP=$(curl -sf -X POST "$BROKER_URL/v1/app/auth" \
+  -H "Content-Type: application/json" \
+  -d "$(jq -nc --arg id "$APP_CLIENT_ID" --arg s "$APP_CLIENT_SECRET" '{client_id:$id, client_secret:$s}')" || echo "{}")
+APP_TOKEN=$(echo "$APP_AUTH_RESP" | jq -r '.access_token // empty')
+[[ -n "$APP_TOKEN" ]] || fail "app auth" "no access_token in app auth response"
+LT_RESP=$(curl -sf -X POST "$BROKER_URL/v1/app/launch-tokens" \
+  -H "Authorization: Bearer $APP_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"agent_name":"smoke-l25-agent","allowed_scope":["read:data:*"],"max_ttl":300}' || echo "{}")
 LAUNCH_TOKEN=$(echo "$LT_RESP" | jq -r '.launch_token // empty')
 [[ -n "$LAUNCH_TOKEN" ]] || fail "launch token" "no launch_token in response: $LT_RESP"
-pass "launch token issued"
+pass "app registered and signed in; launch token issued"
 
 # Build the Go Ed25519 helper (stdlib only — see tests/sec-l2b/edsign/main.go)
 # BEFORE fetching the nonce: the nonce expires in 30s, and a cold build (CI may
@@ -154,8 +170,8 @@ pass "revoked token rejected (valid=false)"
 # --- Step 10: Out-of-scope registration is denied ---
 # Fresh launch token with the SAME narrow ceiling, then try to register
 # requesting a scope that's NOT in the ceiling. Broker must refuse.
-LT2_RESP=$(curl -sf -X POST "$BROKER_URL/v1/admin/launch-tokens" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+LT2_RESP=$(curl -sf -X POST "$BROKER_URL/v1/app/launch-tokens" \
+  -H "Authorization: Bearer $APP_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"agent_name":"smoke-oos-agent","allowed_scope":["read:data:*"],"max_ttl":300}')
 LT2=$(echo "$LT2_RESP" | jq -r '.launch_token // empty')

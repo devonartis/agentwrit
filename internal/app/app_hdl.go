@@ -27,7 +27,9 @@ const (
 )
 
 // AppHdl serves two audiences: admin (app CRUD under /v1/admin/apps,
-// protected by admin:launch-tokens:* scope) and apps themselves
+// protected by admin:launch-tokens:* scope — the name is historical: since
+// the operator's launch-token route was removed (RM-ADMIN-LT) this scope
+// guards only app management, see TD-009) and apps themselves
 // (POST /v1/app/auth, unauthenticated but rate-limited to prevent
 // credential stuffing).
 type AppHdl struct {

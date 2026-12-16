@@ -24,14 +24,14 @@
 //	POST   /v1/revoke                  – revoke tokens (admin scope)
 //	GET    /v1/audit/events            – query audit trail (admin scope)
 //	POST   /v1/admin/auth              – admin authentication (public)
-//	POST   /v1/admin/launch-tokens     – create launch token (admin scope)
-//	POST   /v1/admin/apps              – register app (admin scope)
+//	POST   /v1/admin/apps           – register app (admin scope)
 //	GET    /v1/admin/apps              – list apps (admin scope)
 //	GET    /v1/admin/apps/{id}         – get app details (admin scope)
 //	PUT    /v1/admin/apps/{id}         – update app scopes (admin scope)
 //	DELETE /v1/admin/apps/{id}         – deregister app (admin scope)
 //	POST   /v1/app/auth                – app authentication (public, rate-limited)
-//	GET    /v1/health                  – health check (public)
+//	POST   /v1/app/launch-tokens       – create launch token (app scope, inside the app's ceiling; the only way to create one)
+//	GET    /v1/health                – health check (public)
 //	GET    /v1/metrics                 – Prometheus metrics (public)
 package main
 
@@ -142,9 +142,10 @@ func main() {
 	adminSvc := admin.NewAdminSvc(c.AdminSecretHash, tknSvc, sqlStore, auditLog, c.Audience, c.AdminTokenTTL)
 	appSvc := app.NewAppSvc(sqlStore, tknSvc, auditLog, c.Audience, c.AppTokenTTL)
 
-	// Seed tokens for development (AA_SEED_TOKENS=true)
+	// Seed an operator token for development (AA_SEED_TOKENS=true). There is
+	// no seed launch token: launch tokens come only from a registered app,
+	// inside its ceiling (RM-ADMIN-LT, spec D2).
 	if c.SeedTokens {
-		seedLaunch(adminSvc)
 		seedAdmin(tknSvc)
 	}
 
@@ -233,22 +234,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
 		os.Exit(1)
 	}
-}
-
-// seedLaunch creates a seed launch token with full wildcard scope and prints
-// it to stdout. This is for development/testing only (AA_SEED_TOKENS=true).
-func seedLaunch(adminSvc *admin.AdminSvc) {
-	resp, err := adminSvc.CreateLaunchToken(admin.CreateLaunchTokenReq{
-		AgentName:    "seed-agent",
-		AllowedScope: []string{"*:*:*"},
-		MaxTTL:       3600,
-		TTL:          3600,
-	}, "seed", "")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "WARN: seed launch token: %v\n", err)
-		return
-	}
-	fmt.Printf("SEED_LAUNCH_TOKEN=%s\n", resp.LaunchToken)
 }
 
 // seedAdmin issues a seed admin JWT and prints it to stdout. This is for
