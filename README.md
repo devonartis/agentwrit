@@ -194,7 +194,7 @@ agent.release()
 | | `POST` | `/v1/app/auth` | App — client credential exchange |
 | | `POST` | `/v1/app/launch-tokens` | App — create agent launch tokens within its ceiling |
 | | `POST` | `/v1/register` | Agent — register with launch token |
-| **Token** | `POST` | `/v1/token/renew` | Agent/App — renew before expiry |
+| **Token** | `POST` | `/v1/token/renew` | Agent — renew before expiry |
 | | `POST` | `/v1/token/release` | Agent — signal task completion |
 | | `POST` | `/v1/delegate` | Agent/App — scope-attenuated child token |
 | **Admin** | `POST` | `/v1/admin/launch-tokens` | Operator — create agent launch tokens |

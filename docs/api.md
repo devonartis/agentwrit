@@ -377,6 +377,8 @@ curl -X POST http://localhost:8080/v1/register \
 
 Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL. The MaxTTL ceiling still applies. The predecessor token is revoked, and that revocation saved, before the replacement is issued. If the revocation cannot be saved, nothing changes: the broker answers 503, the presented token stays valid, and the caller can retry. If the revocation is saved but issuing the replacement then fails, the old token is no longer valid and the agent must register again.
 
+Only agent tokens can be renewed. Operator (admin) and app tokens are refused with 403 and are not revoked; operators and apps sign in again when their token runs out.
+
 **Auth:** Bearer token (validated by `ValMw`)
 
 **Request body:** None (token is read from Authorization header)
@@ -393,6 +395,7 @@ Renew an existing token with fresh timestamps and a new JTI. The original token'
 | Status | Type | Condition |
 |---|---|---|
 | 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token. Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
 | 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
 
 ```bash
