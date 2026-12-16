@@ -426,7 +426,7 @@ class FraudDetectionPipeline:
             json={
                 "agent_name": name,
                 "allowed_scope": scope,
-                "max_ttl": ttl,
+                "max_ttl": ttl,  # at most the app's token_ttl
                 "ttl": 30,
                 "single_use": True,
             })

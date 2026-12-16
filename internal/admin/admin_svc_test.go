@@ -135,12 +135,12 @@ func TestCreateLaunchToken_Success(t *testing.T) {
 	req := CreateLaunchTokenReq{
 		AgentName:    "data-reader",
 		AllowedScope: []string{"read:Customers:*"},
-		MaxTTL:       300,
+		MaxTTL:       ttlOf(300),
 		SingleUse:    &singleUse,
 		TTL:          ttlOf(30),
 	}
 
-	resp, err := svc.CreateLaunchToken(req, adminSub, "")
+	resp, err := svc.CreateLaunchToken(req, adminSub, "", 1800)
 	if err != nil {
 		t.Fatalf("expected success, got err: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestCreateLaunchToken_Defaults(t *testing.T) {
 		AllowedScope: []string{"read:Orders:*"},
 	}
 
-	resp, err := svc.CreateLaunchToken(req, adminSub, "")
+	resp, err := svc.CreateLaunchToken(req, adminSub, "", 1800)
 	if err != nil {
 		t.Fatalf("expected success, got err: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestCreateLaunchToken_Limits(t *testing.T) {
 				AllowedScope: []string{"read:Customers:*"},
 				TTL:          tc.ttl,
 				SingleUse:    tc.singleUse,
-			}, "app:app-p32", "app-p32")
+			}, "app:app-p32", "app-p32", 1800)
 
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
@@ -257,6 +257,76 @@ func TestCreateLaunchToken_Limits(t *testing.T) {
 	}
 }
 
+// TestCreateLaunchToken_AppTokenTTL pins NEW-APP-N1 at the service: max_ttl is
+// 1 to the app's token_ttl; omitted is 300 cut to it; an app with no stored
+// lifetime gets nothing (fail closed). The P3-2 rules are still reported first.
+func TestCreateLaunchToken_AppTokenTTL(t *testing.T) {
+	no := false
+	cases := []struct {
+		name      string
+		appTTL    int
+		maxTTL    *int
+		ttl       *int
+		singleUse *bool
+		wantErr   error
+		want      int
+	}{
+		{"60s app, omitted", 60, nil, nil, nil, nil, 60},
+		{"60s app, 30", 60, ttlOf(30), nil, nil, nil, 30},
+		{"60s app, 60", 60, ttlOf(60), nil, nil, nil, 60},
+		{"60s app, 61", 60, ttlOf(61), nil, nil, ErrLaunchTokenMaxTTL, 0},
+		{"60s app, 86400", 60, ttlOf(86400), nil, nil, ErrLaunchTokenMaxTTL, 0},
+		{"60s app, 0", 60, ttlOf(0), nil, nil, ErrLaunchTokenMaxTTL, 0},
+		{"60s app, -5", 60, ttlOf(-5), nil, nil, ErrLaunchTokenMaxTTL, 0},
+		{"1800s app, omitted", 1800, nil, nil, nil, nil, 300},
+		{"1800s app, 900", 1800, ttlOf(900), nil, nil, nil, 900},
+		{"1800s app, 1800", 1800, ttlOf(1800), nil, nil, nil, 1800},
+		{"1800s app, 1801", 1800, ttlOf(1801), nil, nil, ErrLaunchTokenMaxTTL, 0},
+		{"app with no lifetime, omitted", 0, nil, nil, nil, ErrAppTokenTTLNotSet, 0},
+		{"app with no lifetime, 30", 0, ttlOf(30), nil, nil, ErrAppTokenTTLNotSet, 0},
+		{"app with negative lifetime", -1, nil, nil, nil, ErrAppTokenTTLNotSet, 0},
+		{"ttl 31 reported before max_ttl", 60, ttlOf(86400), ttlOf(31), nil, ErrLaunchTokenTTL, 0},
+		{"single_use false reported before max_ttl", 60, ttlOf(86400), nil, &no, ErrLaunchTokenReusable, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, al := newTestAdminSvcWithAudit(t)
+			resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
+				AgentName:    "agent-n1",
+				AllowedScope: []string{"read:Customers:*"},
+				MaxTTL:       tc.maxTTL,
+				TTL:          tc.ttl,
+				SingleUse:    tc.singleUse,
+			}, "app:app-n1", "app-n1", tc.appTTL)
+
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				if resp != nil {
+					t.Fatal("refused request returned a launch token")
+				}
+				for _, e := range al.Events() {
+					if e.EventType == audit.EventLaunchTokenIssued {
+						t.Errorf("refused request issued a launch token: %s", e.Detail)
+					}
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			rec, err := svc.ValidateLaunchToken(resp.LaunchToken)
+			if err != nil {
+				t.Fatalf("validate: %v", err)
+			}
+			if rec.MaxTTL != tc.want || resp.Policy.MaxTTL != tc.want {
+				t.Errorf("max_ttl stored %d, returned %d, want %d", rec.MaxTTL, resp.Policy.MaxTTL, tc.want)
+			}
+		})
+	}
+}
+
 func TestCreateLaunchToken_MissingAgentName(t *testing.T) {
 	svc := newTestAdminSvc(t)
 
@@ -264,7 +334,7 @@ func TestCreateLaunchToken_MissingAgentName(t *testing.T) {
 		AllowedScope: []string{"read:Customers:*"},
 	}
 
-	_, err := svc.CreateLaunchToken(req, adminSub, "")
+	_, err := svc.CreateLaunchToken(req, adminSub, "", 1800)
 	if err != ErrAgentNameEmpty {
 		t.Errorf("expected ErrAgentNameEmpty, got: %v", err)
 	}
@@ -278,7 +348,7 @@ func TestCreateLaunchToken_EmptyScope(t *testing.T) {
 		AllowedScope: []string{},
 	}
 
-	_, err := svc.CreateLaunchToken(req, adminSub, "")
+	_, err := svc.CreateLaunchToken(req, adminSub, "", 1800)
 	if err != ErrScopeEmpty {
 		t.Errorf("expected ErrScopeEmpty, got: %v", err)
 	}
@@ -293,7 +363,7 @@ func TestValidateLaunchToken_Success(t *testing.T) {
 		AgentName:    "agent-a",
 		AllowedScope: []string{"read:Customers:*"},
 		TTL:          ttlOf(30),
-	}, adminSub, "")
+	}, adminSub, "", 1800)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -324,7 +394,7 @@ func TestValidateLaunchToken_Expired(t *testing.T) {
 		AgentName:    "agent-exp",
 		AllowedScope: []string{"read:Customers:*"},
 		TTL:          ttlOf(1),
-	}, adminSub, "")
+	}, adminSub, "", 1800)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -360,7 +430,7 @@ func TestConsumeLaunchToken_SingleUse(t *testing.T) {
 		AllowedScope: []string{"read:Customers:*"},
 		SingleUse:    &singleUse,
 		TTL:          ttlOf(30),
-	}, adminSub, "")
+	}, adminSub, "", 1800)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -432,7 +502,7 @@ func TestCreateLaunchToken_UniqueTokens(t *testing.T) {
 		resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
 			AgentName:    "agent",
 			AllowedScope: []string{"read:Customers:*"},
-		}, adminSub, "")
+		}, adminSub, "", 1800)
 		if err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}
@@ -451,7 +521,7 @@ func TestCreateLaunchToken_HexFormat(t *testing.T) {
 	resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
 		AgentName:    "agent",
 		AllowedScope: []string{"read:Customers:*"},
-	}, adminSub, "")
+	}, adminSub, "", 1800)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -502,7 +572,7 @@ func TestCreateLaunchToken_AuditIncludesAppID(t *testing.T) {
 		AllowedScope: []string{"read:Customers:*"},
 	}
 
-	_, err := svc.CreateLaunchToken(req, adminSub, "app-xyz-123")
+	_, err := svc.CreateLaunchToken(req, adminSub, "app-xyz-123", 1800)
 	if err != nil {
 		t.Fatalf("CreateLaunchToken: %v", err)
 	}
@@ -530,7 +600,7 @@ func TestCreateLaunchToken_AuditNoAppIDForAdmin(t *testing.T) {
 		AllowedScope: []string{"read:Customers:*"},
 	}
 
-	_, err := svc.CreateLaunchToken(req, adminSub, "")
+	_, err := svc.CreateLaunchToken(req, adminSub, "", 1800)
 	if err != nil {
 		t.Fatalf("CreateLaunchToken: %v", err)
 	}

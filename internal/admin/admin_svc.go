@@ -62,6 +62,14 @@ var (
 	// was wrong. AdminHdl sends the message text to the app as the 400 detail.
 	ErrLaunchTokenTTL      = errors.New("ttl must be between 1 and 30 seconds")
 	ErrLaunchTokenReusable = errors.New("launch tokens are single use; single_use:false is not allowed")
+
+	// ErrLaunchTokenMaxTTL and ErrAppTokenTTLNotSet refuse a launch token whose
+	// agent token could outlast the app's token_ttl (NEW-APP-N1; owner decision
+	// 16 Dec: refuse, never cap). AdminHdl sends the message as the 400 detail;
+	// the first is wrapped with the app's number, which the app already knows
+	// from its sign-in expires_in.
+	ErrLaunchTokenMaxTTL = errors.New("max_ttl must be between 1 and")
+	ErrAppTokenTTLNotSet = errors.New("this app has no token lifetime set; the operator must set token_ttl")
 )
 
 // CreateLaunchTokenReq is the JSON request body for
@@ -72,11 +80,12 @@ var (
 // default: 30 seconds, single use) can be told apart from an explicit value.
 // Since P3-2 an explicit ttl of 0 or less is refused like one above 30, and
 // single_use can only be true; the field stays so existing clients that send
-// "single_use": true keep working.
+// "single_use": true keep working. MaxTTL is a pointer for the same reason
+// (NEW-APP-N1): omitted is cut to the app's limit, an explicit 0 is refused.
 type CreateLaunchTokenReq struct {
 	AgentName    string   `json:"agent_name"`
 	AllowedScope []string `json:"allowed_scope"`
-	MaxTTL       int      `json:"max_ttl"`
+	MaxTTL       *int     `json:"max_ttl"`
 	SingleUse    *bool    `json:"single_use"`
 	TTL          *int     `json:"ttl"`
 }
@@ -185,9 +194,15 @@ func (s *AdminSvc) Authenticate(secret string) (*token.IssueResp, error) {
 // Every launch token lives 1 to 30 seconds (default 30) and is single use
 // (P3-2, blueprint v1.4 A3). A request outside that is refused with
 // ErrLaunchTokenTTL or ErrLaunchTokenReusable, ttl checked first, and nothing
-// is stored. This does not limit max_ttl, the agent token's own lifetime
-// ceiling (a separate fix, NEW-APP-N1).
-func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID string) (*CreateLaunchTokenResp, error) {
+// is stored.
+//
+// max_ttl, the agent token's own lifetime, may not exceed appTokenTTL, the
+// app's stored token_ttl, which the handler reads on each request so that a
+// lowered limit applies at once (NEW-APP-N1). Omitted means 300 cut to it.
+// Registration does not check again: a launch token lives at most 30 s.
+// TknSvc.Issue may still shorten the agent token (AA_MAX_TTL, session end).
+// The app's limit is per token, not on how long an agent may keep renewing.
+func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID string, appTokenTTL int) (*CreateLaunchTokenResp, error) {
 	if req.AgentName == "" {
 		return nil, ErrAgentNameEmpty
 	}
@@ -195,10 +210,6 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 		return nil, ErrScopeEmpty
 	}
 
-	maxTTL := req.MaxTTL
-	if maxTTL <= 0 {
-		maxTTL = defaultMaxTTL
-	}
 	ttl := defaultTokenTTL
 	if req.TTL != nil {
 		if *req.TTL < 1 || *req.TTL > maxLaunchTokenTTL {
@@ -208,6 +219,18 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 	}
 	if req.SingleUse != nil && !*req.SingleUse {
 		return nil, ErrLaunchTokenReusable
+	}
+	// Only a bad AA_APP_TOKEN_TTL can store 0 or less. Refuse, rather than read
+	// it as "no limit".
+	if appTokenTTL <= 0 {
+		return nil, ErrAppTokenTTLNotSet
+	}
+	maxTTL := min(defaultMaxTTL, appTokenTTL)
+	if req.MaxTTL != nil {
+		if *req.MaxTTL < 1 || *req.MaxTTL > appTokenTTL {
+			return nil, fmt.Errorf("%w %d seconds (the app's token_ttl)", ErrLaunchTokenMaxTTL, appTokenTTL)
+		}
+		maxTTL = *req.MaxTTL
 	}
 
 	tokenBytes := make([]byte, launchTokenBytes)

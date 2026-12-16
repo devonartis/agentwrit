@@ -320,6 +320,9 @@ func testAppToken(t *testing.T, b *testBroker) string {
 			CreatedAt:        now,
 			UpdatedAt:        now,
 			CreatedBy:        "admin",
+			// The store's column default; 0 would refuse every launch token
+			// (NEW-APP-N1).
+			TokenTTL: 1800,
 		}); err != nil {
 			t.Fatalf("save app: %v", err)
 		}
@@ -473,6 +476,56 @@ func TestFullRegistrationFlow(t *testing.T) {
 	total, _ := auditResp["total"].(float64)
 	if total == 0 {
 		t.Error("expected audit events after registration flow")
+	}
+}
+
+// TestRegister_AgentTokenWithinAppTokenTTL pins NEW-APP-N1 end to end: an app
+// limited to 60 s that leaves max_ttl out gets a 60 s agent token, not the
+// 300 s default.
+func TestRegister_AgentTokenWithinAppTokenTTL(t *testing.T) {
+	b := newTestBroker(t)
+	appToken := testAppToken(t, b)
+	if err := b.store.UpdateAppTTL("app-test-"+t.Name(), 60); err != nil {
+		t.Fatalf("set app token_ttl: %v", err)
+	}
+
+	ltReq := httptest.NewRequest("POST", "/v1/app/launch-tokens", jsonBody(t, map[string]any{
+		"agent_name":    "test-agent",
+		"allowed_scope": []string{"read:data:*"},
+	}))
+	ltReq.Header.Set("Authorization", "Bearer "+appToken)
+	ltRR := b.do(ltReq)
+	if ltRR.Code != http.StatusCreated {
+		t.Fatalf("create launch token failed: %d %s", ltRR.Code, ltRR.Body.String())
+	}
+	var ltResp map[string]any
+	_ = json.NewDecoder(ltRR.Body).Decode(&ltResp) //nolint:errcheck // test assertion
+
+	nonce := getNonce(t, b)
+	agentPub, agentPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate agent key: %v", err)
+	}
+	nonceBytes, err := hex.DecodeString(nonce)
+	if err != nil {
+		t.Fatalf("decode nonce hex: %v", err)
+	}
+	regRR := b.do(httptest.NewRequest("POST", "/v1/register", jsonBody(t, map[string]any{
+		"launch_token":    ltResp["launch_token"],
+		"nonce":           nonce,
+		"public_key":      base64.StdEncoding.EncodeToString(agentPub),
+		"signature":       base64.StdEncoding.EncodeToString(ed25519.Sign(agentPriv, nonceBytes)),
+		"orch_id":         "orch-n1",
+		"task_id":         "task-n1",
+		"requested_scope": []string{"read:data:*"},
+	})))
+	if regRR.Code != http.StatusOK {
+		t.Fatalf("register failed: %d %s", regRR.Code, regRR.Body.String())
+	}
+	var regResp map[string]any
+	_ = json.NewDecoder(regRR.Body).Decode(&regResp) //nolint:errcheck // test assertion
+	if regResp["expires_in"] != float64(60) {
+		t.Errorf("agent expires_in = %v, want 60", regResp["expires_in"])
 	}
 }
 

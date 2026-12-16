@@ -288,6 +288,9 @@ func seedApp(t *testing.T, tknSvc *token.TknSvc, st *store.SqlStore, appID strin
 		CreatedAt:        now,
 		UpdatedAt:        now,
 		CreatedBy:        "admin",
+		// What the store's column default gives a real app. A 0 here would refuse
+		// every launch token (NEW-APP-N1).
+		TokenTTL: 1800,
 	}
 	if err := st.SaveApp(rec); err != nil {
 		t.Fatalf("save app: %v", err)
@@ -652,6 +655,101 @@ func TestCreateLaunchToken_AppCallerAuditOnCeilingExceeded(t *testing.T) {
 	}
 }
 
+// TestCreateLaunchToken_AppTokenTTLCeiling pins NEW-APP-N1 (owner decision 16
+// Dec: refuse with 400): a launch token's max_ttl may not exceed the app's
+// token_ttl, read from the app record on every request, and an omitted max_ttl
+// is cut to it. Before the fix an app set to 60 s got 86400 s agent tokens.
+func TestCreateLaunchToken_AppTokenTTLCeiling(t *testing.T) {
+	const detail60 = "max_ttl must be between 1 and 60 seconds (the app's token_ttl)"
+	const detail120 = "max_ttl must be between 1 and 120 seconds (the app's token_ttl)"
+	const detailUnset = "this app has no token lifetime set; the operator must set token_ttl"
+	cases := []struct {
+		name       string
+		appTTL     int    // stored token_ttl when the request arrives
+		extra      string // JSON fields appended to a valid body
+		wantCode   int
+		wantDetail string
+		wantMaxTTL int
+	}{
+		{"86400 over a 60 s app (16 Dec repro)", 60, `,"max_ttl":86400`, http.StatusBadRequest, detail60, 0},
+		{"one over", 60, `,"max_ttl":61`, http.StatusBadRequest, detail60, 0},
+		{"at the limit", 60, `,"max_ttl":60`, http.StatusCreated, "", 60},
+		{"omitted is cut", 60, ``, http.StatusCreated, "", 60},
+		{"null is the same as omitted", 60, `,"max_ttl":null`, http.StatusCreated, "", 60},
+		{"zero", 60, `,"max_ttl":0`, http.StatusBadRequest, detail60, 0},
+		{"limit lowered after the app signed in", 120, `,"max_ttl":900`, http.StatusBadRequest, detail120, 0},
+		{"app with no lifetime stored", 0, ``, http.StatusBadRequest, detailUnset, 0},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _, tknSvc, st, al := newAppTestMux(t)
+			appID := fmt.Sprintf("app-n1-%d", i)
+			appToken := seedApp(t, tknSvc, st, appID, []string{"read:data:*"})
+			if err := st.UpdateAppTTL(appID, tc.appTTL); err != nil {
+				t.Fatalf("set app token_ttl: %v", err)
+			}
+
+			body := `{"agent_name":"n1-agent","allowed_scope":["read:data:*"]` + tc.extra + `}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+appToken)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			if tc.wantCode == http.StatusCreated {
+				var resp CreateLaunchTokenResp
+				if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+					t.Fatalf("decode: %v", err)
+				}
+				if resp.Policy.MaxTTL != tc.wantMaxTTL {
+					t.Errorf("policy.max_ttl = %d, want %d", resp.Policy.MaxTTL, tc.wantMaxTTL)
+				}
+				want := fmt.Sprintf("max_ttl=%d ", tc.wantMaxTTL)
+				audited := false
+				for _, e := range al.Events() {
+					if e.EventType == audit.EventLaunchTokenIssued && strings.Contains(e.Detail, want) {
+						audited = true
+					}
+				}
+				if !audited {
+					t.Errorf("no launch_token_issued entry with %q", want)
+				}
+				return
+			}
+
+			var p struct {
+				Type   string `json:"type"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if !strings.HasSuffix(p.Type, "invalid_request") || p.Detail != tc.wantDetail {
+				t.Errorf("type %q detail %q, want invalid_request and %q", p.Type, p.Detail, tc.wantDetail)
+			}
+			if strings.Contains(rec.Body.String(), "launch_token\"") {
+				t.Errorf("refusal carries a launch token: %s", rec.Body.String())
+			}
+			denied := 0
+			for _, e := range al.Events() {
+				if e.EventType == audit.EventLaunchTokenIssued {
+					t.Errorf("refused request still issued a launch token: %s", e.Detail)
+				}
+				if e.EventType == audit.EventLaunchTokenDenied && e.Outcome == "denied" &&
+					e.AgentID == "app:"+appID && strings.Contains(e.Detail, tc.wantDetail) {
+					denied++
+				}
+			}
+			if denied != 1 {
+				t.Errorf("want one launch_token_denied/denied entry with the reason, got %d", denied)
+			}
+		})
+	}
+}
+
 // TestCreateLaunchToken_ReservedScope pins P0-6 (AC-05 and the contract):
 // no launch token may carry an operator (admin:) or app (app:) permission,
 // whoever asks, and an app stored before P0-6 with one in its limit is
@@ -683,7 +781,7 @@ func TestCreateLaunchToken_ReservedScope(t *testing.T) {
 				sub = "admin"
 			}
 
-			body, _ := json.Marshal(CreateLaunchTokenReq{AgentName: "agent-x", AllowedScope: tc.allowed, MaxTTL: 300, TTL: ttlOf(30)})
+			body, _ := json.Marshal(CreateLaunchTokenReq{AgentName: "agent-x", AllowedScope: tc.allowed, MaxTTL: ttlOf(300), TTL: ttlOf(30)})
 			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+tok)

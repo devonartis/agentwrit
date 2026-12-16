@@ -203,7 +203,9 @@ p4_app_token() {
 # p4_launch TOKEN_NAME - App: asks for a launch token for one "read data" agent with its own
 # token (POST /v1/app/launch-tokens). This is the app token's own everyday route.
 p4_launch() {
-  p4_call POST /v1/app/launch-tokens "$1" '{"agent_name":"p04-agent","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}'
+  # No max_ttl: P04-S7 uses an app with token_ttl 60, which may not ask for 300
+  # (NEW-APP-N1). The default is cut to the app's limit; 1800 s apps still get 300.
+  p4_call POST /v1/app/launch-tokens "$1" '{"agent_name":"p04-agent","allowed_scope":["read:data:*"],"ttl":30}'
 }
 
 # p4_audit_route TOKEN_NAME - the operator token's own route (GET /v1/audit/events), one event.

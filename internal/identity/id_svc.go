@@ -237,7 +237,8 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		return nil, fmt.Errorf("generate SPIFFE ID: %w", err)
 	}
 
-	// Determine TTL (use launch token's MaxTTL as ceiling)
+	// The launch token's MaxTTL is already within the app's token_ttl
+	// (NEW-APP-N1, checked when the launch token was created).
 	ttl := ltRec.MaxTTL
 	if ttl <= 0 {
 		ttl = 300

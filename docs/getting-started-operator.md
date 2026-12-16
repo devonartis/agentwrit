@@ -211,7 +211,7 @@ All broker configuration is via environment variables prefixed `AA_`. Configurat
 | `AA_BIND_ADDRESS` | string | `"127.0.0.1"` | No | Bind address for the HTTP listener. Use `"0.0.0.0"` for Docker or to accept external connections. |
 | `AA_SIGNING_KEY_PATH` | string | `"./signing.key"` | No | Path to Ed25519 private key for token signing. If the file does not exist, a fresh key is generated and saved to this path on startup. |
 | `AA_AUDIENCE` | string | *(empty)* | No | Expected `aud` claim in JWTs. Unset or empty skips audience validation. Set to a non-empty value to enforce it. |
-| `AA_APP_TOKEN_TTL` | int | `1800` | No | TTL for app JWTs in seconds (30 minutes). Controls how long app-authenticated tokens last. |
+| `AA_APP_TOKEN_TTL` | int | `1800` | No | TTL for app JWTs in seconds (30 minutes). Controls how long app-authenticated tokens last, and caps the agent tokens an app can create. Keep it between 60 and 86400. |
 | `AA_SEED_TOKENS` | bool | `false` | No | Print the seed admin token to stdout on startup. **Development only** -- never enable in production. |
 | `AA_DB_PATH` | string | `"./data.db"` | No | Path to the SQLite database file for audit event persistence. The broker creates the file and table on first startup. Leaving this unset uses the default `./data.db`. See [Audit Persistence](#audit-persistence-aa_db_path) below. |
 | `AA_TLS_MODE` | string | `"none"` | No | Transport security mode: `none` (plain HTTP), `tls` (one-way TLS), `mtls` (mutual TLS). See [TLS/mTLS Configuration](#tlsmtls-configuration) below. |
@@ -488,7 +488,7 @@ Launch token fields:
 |-------|-------------|
 | `agent_name` | Descriptive label stored with the launch token for operator context and auditability. |
 | `allowed_scope` | Maximum scopes the agent can request during registration. |
-| `max_ttl` | Maximum token TTL (seconds) the agent can request. Default: 300. |
+| `max_ttl` | Maximum token TTL (seconds) the agent can request, at most the app's `token_ttl`. Default: 300, or `token_ttl` if lower. |
 | `single_use` | Launch tokens are always single use: consumed by the first successful registration. Omit it or send `true`; `false` is refused with 400. |
 | `ttl` | Lifetime of the launch token itself (seconds), 1 to 30. Default: 30. A larger value is refused with 400, not shortened. |
 

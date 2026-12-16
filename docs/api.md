@@ -314,7 +314,7 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 |---|---|---|
 | `agent_id` | string | SPIFFE ID: `spiffe://{domain}/agent/{orch}/{task}/{instance}` |
 | `access_token` | string | EdDSA-signed JWT. Registration starts the agent's session: the token carries a new `sid` and a `session_exp` (now + `AA_MAX_SESSION_TTL`) |
-| `expires_in` | int | Token TTL in seconds: the launch token's `max_ttl`, capped by `AA_MAX_TTL` and by `AA_MAX_SESSION_TTL` (a longer `max_ttl` is shortened to the session end) |
+| `expires_in` | int | Token TTL in seconds: the launch token's `max_ttl` (never above the app's `token_ttl`), capped by `AA_MAX_TTL` and by `AA_MAX_SESSION_TTL` (a longer `max_ttl` is shortened to the session end) |
 
 **Error responses:**
 
@@ -498,7 +498,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 |---|---|---|---|---|
 | `agent_name` | string | Yes | -- | Name of the agent this token is for |
 | `allowed_scope` | string[] | Yes | -- | Scope ceiling for the agent |
-| `max_ttl` | int | No | 300 | Maximum token TTL the agent can request |
+| `max_ttl` | int | No | 300, or the app's `token_ttl` if that is lower | Longest agent token this launch token can give, in seconds: 1 to the app's `token_ttl`. `0`, a negative value or one above `token_ttl` is refused with 400 |
 | `single_use` | bool | No | true | Launch tokens are always single use: consumed by the first successful registration. Only `true` is accepted; `false` is refused with 400. |
 | `ttl` | int | No | 30 | Launch token lifetime in seconds, 1 to 30. Omitted or `null` means 30. A value above 30, 0 or negative is refused with 400 (never shortened). |
 
@@ -509,7 +509,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | `launch_token` | string | 64-character hex token |
 | `expires_at` | string | RFC3339 expiration timestamp |
 | `policy.allowed_scope` | string[] | Scope ceiling bound to this token |
-| `policy.max_ttl` | int | TTL ceiling for issued agent tokens |
+| `policy.max_ttl` | int | TTL ceiling for issued agent tokens (the value in force, after any cut to the app's `token_ttl`) |
 
 **Scope ceiling enforcement:** The broker checks that `allowed_scope` is a subset of the app's registered scope ceiling. If any requested scope exceeds the ceiling, the request is rejected with 403.
 
@@ -520,6 +520,8 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
 | 400 | `invalid_request` | `ttl` outside 1 to 30. Detail: `"ttl must be between 1 and 30 seconds"` |
 | 400 | `invalid_request` | `single_use` is `false`. Detail: `"launch tokens are single use; single_use:false is not allowed"` |
+| 400 | `invalid_request` | `max_ttl` below 1 or above the app's `token_ttl`. Detail: `"max_ttl must be between 1 and T seconds (the app's token_ttl)"`, where `T` is the app's `token_ttl` |
+| 400 | `invalid_request` | The app has no token lifetime stored (only possible with an out-of-range `AA_APP_TOKEN_TTL`). Detail: `"this app has no token lifetime set; the operator must set token_ttl"` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `app:launch-tokens:*` scope, or the caller is not an app |
 | 403 | `forbidden` | Requested scopes exceed app's scope ceiling |
@@ -703,7 +705,7 @@ Register a new application. The broker generates a `client_id` and `client_secre
 |---|---|---|---|
 | `name` | string | Yes | Application name |
 | `scopes` | string[] | Yes | Scope ceiling for this app's tokens |
-| `token_ttl` | int | No | App JWT TTL in seconds (default: `AA_APP_TOKEN_TTL`, typically 1800) |
+| `token_ttl` | int | No | Lifetime of the app's own token in seconds, 60 to 86400, and the longest agent token the app can create (default: `AA_APP_TOKEN_TTL`, typically 1800) |
 
 **Response 200:**
 
@@ -721,7 +723,7 @@ Register a new application. The broker generates a `client_id` and `client_secre
 |---|---|---|
 | 400 | `invalid_request` | Missing `name` or `scopes` |
 | 400 | `invalid_request` | `scopes` includes an `admin:` or `app:` scope. Detail: `"admin and app permissions cannot be in an app's limit"`. Nothing is saved. |
-| 400 | `invalid_ttl` | `token_ttl` is zero or negative |
+| 400 | `invalid_ttl` | `token_ttl` is outside 60 to 86400 |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 
@@ -795,7 +797,7 @@ Update an application's scope ceiling or token TTL.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `scopes` | string[] | No | New scope ceiling |
-| `token_ttl` | int | No | New token TTL in seconds |
+| `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value applies to the next launch token |
 
 **Response 200:** Updated application object.
 
@@ -805,7 +807,7 @@ Update an application's scope ceiling or token TTL.
 |---|---|---|
 | 400 | `invalid_request` | Malformed request |
 | 400 | `invalid_request` | `scopes` includes an `admin:` or `app:` scope. Detail: `"admin and app permissions cannot be in an app's limit"`. The stored ceiling is unchanged. |
-| 400 | `invalid_ttl` | `token_ttl` is zero or negative |
+| 400 | `invalid_ttl` | `token_ttl` is outside 60 to 86400 |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 | 404 | `not_found` | Application not found |
@@ -865,7 +867,7 @@ Authenticate as an application using client credentials.
 
 | Field | Type | Description |
 |---|---|---|
-| `access_token` | string | App JWT (TTL = app's configured `token_ttl`, default 1800s) |
+| `access_token` | string | App JWT (TTL = app's configured `token_ttl`, default 1800s; the same value caps the app's agent tokens) |
 | `expires_in` | int | Token lifetime in seconds |
 | `token_type` | string | Always `"Bearer"` |
 | `scopes` | string[] | Fixed operational scopes: `["app:launch-tokens:*", "app:agents:*", "app:audit:read"]` |
