@@ -330,6 +330,12 @@ func TestCreateLaunchToken_AppCallerWithinCeiling(t *testing.T) {
 	if resp.LaunchToken == "" {
 		t.Error("expected non-empty launch_token")
 	}
+	if resp.ExpiresAt == "" {
+		t.Error("expected non-empty expires_at")
+	}
+	if len(resp.Policy.AllowedScope) != 1 || resp.Policy.AllowedScope[0] != "read:weather:current" {
+		t.Errorf("unexpected policy scope: %v", resp.Policy.AllowedScope)
+	}
 }
 
 func TestCreateLaunchToken_AppCallerExceedsCeiling(t *testing.T) {
@@ -396,10 +402,11 @@ func TestCreateLaunchToken_AppCallerTokenCarriesAppID(t *testing.T) {
 // TestCreateLaunchToken_NonAppCallerRefused pins RM-ADMIN-LT spec §3's "only
 // apps" row: a token that holds app:launch-tokens:* but whose subject is not
 // an app is refused with 403 and audited, so the app route cannot stand in for
-// the removed operator route. The spec (11 Nov) planned a check in the handler
-// for this; P0-6 (16 Dec) put it in authz.ValMw.RequireScope (callerKindMatches),
-// which runs first, so the handler adds none. Since P0-6 no agent can be given
-// an app: permission at all, so the test forges such a token directly.
+// the removed operator route. Through the real route the first refusal comes
+// from authz.ValMw.RequireScope's caller-kind lock (P0-6), which runs before
+// the handler's own check (see TestHandleCreateLaunchToken_GuardWithoutMiddleware).
+// Since P0-6 no agent can be given an app: permission at all, so the test
+// forges such a token directly.
 func TestCreateLaunchToken_NonAppCallerRefused(t *testing.T) {
 	mux, _, tknSvc, _, al := newAppTestMux(t)
 	sub := "spiffe://test.local/agent/orch/task/inst"
@@ -444,6 +451,52 @@ func TestCreateLaunchToken_NonAppCallerRefused(t *testing.T) {
 	}
 	if found != 1 {
 		t.Errorf("want one scope_violation/denied caller_kind entry for %s, got %d", sub, found)
+	}
+}
+
+// TestHandleCreateLaunchToken_GuardWithoutMiddleware pins the handler's own
+// "only an app" check (RM-ADMIN-LT spec §3 row 6, §4): called with a non-app
+// subject and no middleware in front (as if the handler were ever mounted on
+// another route), it refuses with 403 forbidden and a launch_token_denied
+// audit entry, before reading the body. Nothing is created.
+func TestHandleCreateLaunchToken_GuardWithoutMiddleware(t *testing.T) {
+	for _, sub := range []string{"admin", "spiffe://test.local/agent/orch/task/inst"} {
+		t.Run(sub, func(t *testing.T) {
+			_, adminSvc, tknSvc, st, al := newAppTestMux(t)
+			hdl := NewAdminHdl(adminSvc, authz.NewValMw(tknSvc, nil, al, ""), al, nil, st)
+
+			body := `{"agent_name":"by-non-app","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
+			req = req.WithContext(authz.ContextWithClaims(req.Context(), &token.TknClaims{
+				Sub:   sub,
+				Scope: []string{"app:launch-tokens:*"},
+			}))
+			rec := httptest.NewRecorder()
+			hdl.handleCreateLaunchToken(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var p struct {
+				Type   string `json:"type"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != "launch tokens can only be created by an app" {
+				t.Errorf("type %q detail %q, want forbidden and the spec wording", p.Type, p.Detail)
+			}
+			found := 0
+			for _, e := range al.Events() {
+				if e.EventType == audit.EventLaunchTokenDenied && e.Outcome == "denied" && e.AgentID == sub {
+					found++
+				}
+			}
+			if found != 1 {
+				t.Errorf("want one launch_token_denied/denied entry for %s, got %d", sub, found)
+			}
+		})
 	}
 }
 

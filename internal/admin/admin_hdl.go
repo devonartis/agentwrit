@@ -149,12 +149,25 @@ func (h *AdminHdl) handleAuth(w http.ResponseWriter, r *http.Request) {
 // is refused and audited. The operator's own route (POST
 // /v1/admin/launch-tokens) skipped that ceiling and was removed (RM-ADMIN-LT,
 // settles TD-013): the operator registers an app and the app invites agents.
-// Not responsible for: launch-token lifetime or reuse limits (P3-2), or
-// whether the app is still active (P1-4); see the security work order.
 func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Request) {
 	claims := authz.ClaimsFromContext(r.Context())
 	if claims == nil {
 		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "missing authentication", r.URL.Path)
+		return
+	}
+
+	// Only an app creates launch tokens (RM-ADMIN-LT). RequireScope's caller-kind
+	// lock already turns away everyone else on the one route that mounts this
+	// handler; this check states the rule here too, so the handler never issues
+	// a launch token to a non-app caller even if it is mounted elsewhere.
+	if !strings.HasPrefix(claims.Sub, "app:") {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
+				fmt.Sprintf("launch token denied for caller=%s reason=not an app", claims.Sub),
+				audit.WithOutcome("denied"))
+		}
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
+			"launch tokens can only be created by an app", r.URL.Path)
 		return
 	}
 
@@ -182,9 +195,9 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// Every caller is an app (RequireScope's caller-kind lock lets no one else
-	// in), so the app's limit is always checked: there is no unchecked path
-	// left (RM-ADMIN-LT). A subject that names no stored app is refused below.
+	// Every caller is an app (checked above), so the app's limit is always
+	// checked: there is no unchecked path left. A subject that names no stored
+	// app is refused here.
 	appID := strings.TrimPrefix(claims.Sub, "app:")
 	appRec, err := h.store.GetAppByID(appID)
 	if err != nil {

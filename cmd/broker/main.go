@@ -24,14 +24,14 @@
 //	POST   /v1/revoke                  – revoke tokens (admin scope)
 //	GET    /v1/audit/events            – query audit trail (admin scope)
 //	POST   /v1/admin/auth              – admin authentication (public)
-//	POST   /v1/admin/apps           – register app (admin scope)
+//	POST   /v1/admin/apps              – register app (admin scope)
 //	GET    /v1/admin/apps              – list apps (admin scope)
 //	GET    /v1/admin/apps/{id}         – get app details (admin scope)
 //	PUT    /v1/admin/apps/{id}         – update app scopes (admin scope)
 //	DELETE /v1/admin/apps/{id}         – deregister app (admin scope)
 //	POST   /v1/app/auth                – app authentication (public, rate-limited)
 //	POST   /v1/app/launch-tokens       – create launch token (app scope, inside the app's ceiling; the only way to create one)
-//	GET    /v1/health                – health check (public)
+//	GET    /v1/health                  – health check (public)
 //	GET    /v1/metrics                 – Prometheus metrics (public)
 package main
 
