@@ -542,7 +542,7 @@ boston = requests.post(f"{BROKER}/v1/delegate",
         "delegate_to": branch_boston_id,
         "scope": ["read:compliance:northeast:boston"],
         # Further narrowed from read:compliance:northeast
-        "ttl": 300,
+        "ttl": 300,  # shortened if northeast_token ends sooner
     })
 boston_token = boston.json()["access_token"]
 boston_chain = boston.json()["delegation_chain"]

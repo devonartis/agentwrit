@@ -16,7 +16,9 @@ import (
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/deleg"
 	"github.com/devonartis/agentwrit/internal/handler"
+	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -39,15 +41,17 @@ func TestRenew_OnlyAgents(t *testing.T) {
 		chain      []token.DelegRecord
 		noClaims   bool
 		wantStatus int
+		wantDetail string // for 403; empty means "only agent tokens can be renewed"
 	}{
 		{name: "operator token", sub: "admin", wantStatus: http.StatusForbidden},
 		{name: "app token", sub: "app:app-123", wantStatus: http.StatusForbidden},
 		{name: "agent-like but not a full agent id", sub: "spiffe://test.local/agent/x", wantStatus: http.StatusForbidden},
 		{name: "no claims in context", sub: agentSub, noClaims: true, wantStatus: http.StatusForbidden},
 		{name: "agent token", sub: agentSub, wantStatus: http.StatusOK},
+		// P0-7 D3: a delegated token is no longer renewed (was 200 under P0-4).
 		{name: "delegated agent token", sub: agentSub, chain: []token.DelegRecord{{
 			Agent: "spiffe://test.local/agent/orch-1/task-1/parent", Scope: []string{"read:data:*"}, DelegatedAt: time.Now(),
-		}}, wantStatus: http.StatusOK},
+		}}, wantStatus: http.StatusForbidden, wantDetail: "delegated tokens cannot be renewed"},
 	}
 
 	for _, tc := range cases {
@@ -99,7 +103,11 @@ func TestRenew_OnlyAgents(t *testing.T) {
 			if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
 				t.Fatalf("body is not JSON: %v", err)
 			}
-			if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != "only agent tokens can be renewed" {
+			wantDetail := tc.wantDetail
+			if wantDetail == "" {
+				wantDetail = "only agent tokens can be renewed"
+			}
+			if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != wantDetail {
 				t.Errorf("type %q detail %q, want forbidden and the agreed wording", p.Type, p.Detail)
 			}
 			if strings.Contains(w.Body.String(), "access_token") {
@@ -186,5 +194,61 @@ func TestRenew_ReservedScopeRefused(t *testing.T) {
 	}
 	if found != 1 {
 		t.Errorf("want one token_renewal_failed/denied entry, got %d", found)
+	}
+}
+
+// TestRenew_AgentRenewsThenDelegatesAgain pins P0-7 AC-08 at unit level: an
+// agent's own (undelegated) token still renews, and delegating from the
+// renewed token gives a new token that ends no later than it.
+func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"})
+	tknSvc.SetRevoker(&countingRevoker{})
+	hdl := handler.NewRenewHdl(tknSvc, audit.NewAuditLog(nil))
+
+	const a = "spiffe://test.local/agent/orch-1/task-1/a"
+	issued, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300})
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
+	req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+	req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
+	w := httptest.NewRecorder()
+	hdl.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("own token renewal: status %d, body %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.AccessToken == "" {
+		t.Fatalf("no renewed token: %v %s", err, w.Body.String())
+	}
+	renewed, err := tknSvc.Verify(out.AccessToken)
+	if err != nil {
+		t.Fatalf("verify renewed: %v", err)
+	}
+	// Delegating again from the renewed token, through the real delegation
+	// code: the new token's end is capped by the renewed source.
+	const b = "spiffe://test.local/agent/orch-1/task-1/b"
+	st := store.NewSqlStore()
+	if err := st.SaveAgent(store.AgentRecord{AgentID: b, PublicKey: []byte("fake-key"), Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
+		t.Fatalf("save agent: %v", err)
+	}
+	delegSvc := deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv)
+	again, err := delegSvc.Delegate(renewed, deleg.DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 86400})
+	if err != nil {
+		t.Fatalf("delegate again: %v", err)
+	}
+	againClaims, err := tknSvc.Verify(again.AccessToken)
+	if err != nil {
+		t.Fatalf("verify delegated: %v", err)
+	}
+	if againClaims.Exp > renewed.Exp {
+		t.Errorf("new delegated token ends %d, after the renewed source %d", againClaims.Exp, renewed.Exp)
 	}
 }

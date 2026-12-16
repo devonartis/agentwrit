@@ -75,3 +75,43 @@ func TestDelegHdl_OnlyAgents(t *testing.T) {
 		})
 	}
 }
+
+// TestDelegHdl_NotToItself pins the P0-7 contract at POST /v1/delegate: an
+// agent delegating to itself gets 403 forbidden with the agreed text, no token.
+func TestDelegHdl_NotToItself(t *testing.T) {
+	const self = "spiffe://test.local/agent/o/t/self"
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"})
+	st := store.NewSqlStore()
+	if err := st.SaveAgent(store.AgentRecord{AgentID: self, PublicKey: []byte("k"), Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
+		t.Fatalf("save agent: %v", err)
+	}
+	hdl := handler.NewDelegHdl(deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv))
+
+	body, _ := json.Marshal(deleg.DelegReq{DelegateTo: self, Scope: []string{"read:data:*"}, TTL: 30})
+	req := httptest.NewRequest("POST", "/v1/delegate", strings.NewReader(string(body)))
+	req = req.WithContext(authz.ContextWithClaims(context.Background(),
+		&token.TknClaims{Sub: self, Scope: []string{"read:data:*"}, Exp: time.Now().Add(5 * time.Minute).Unix()}))
+	w := httptest.NewRecorder()
+	hdl.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body %s", w.Code, w.Body.String())
+	}
+	var p struct {
+		Type   string `json:"type"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != "an agent cannot delegate to itself or back along its chain" {
+		t.Errorf("type %q detail %q, want forbidden and the agreed wording", p.Type, p.Detail)
+	}
+	if strings.Contains(w.Body.String(), "access_token") {
+		t.Errorf("refusal carries a token: %s", w.Body.String())
+	}
+}
