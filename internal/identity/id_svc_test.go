@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -484,8 +485,8 @@ func TestRegister_ReservedScope(t *testing.T) {
 		return err
 	}
 
-	if err := register([]string{"admin:revoke:*"}); err != ErrScopeViolation {
-		t.Fatalf("reserved request: err = %v, want ErrScopeViolation", err)
+	if err := register([]string{"admin:revoke:*"}); !errors.Is(err, ErrReservedScope) {
+		t.Fatalf("reserved request: err = %v, want ErrReservedScope", err)
 	}
 	if _, err := sqlStore.GetLaunchToken(lt); err != nil {
 		t.Fatal("launch token must not be used up by a refused registration")

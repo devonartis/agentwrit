@@ -497,7 +497,7 @@ func TestDelegate_OnlyAgents(t *testing.T) {
 		{"operator token", "admin", []string{"admin:audit:*", "admin:revoke:*"}, []string{"admin:audit:*"}, ErrDelegatorNotAgent, true},
 		{"app token, the 11 Nov escape", "app:app-1", []string{"app:launch-tokens:*", "app:agents:*"}, []string{"app:launch-tokens:*"}, ErrDelegatorNotAgent, true},
 		{"agent-looking but not a full agent id", "spiffe://test/agent/x", []string{"read:data:*"}, []string{"read:data:*"}, ErrDelegatorNotAgent, true},
-		{"agent holding a reserved permission (pre-upgrade token)", delegator, []string{"read:data:*", "admin:audit:*"}, []string{"admin:audit:*"}, ErrScopeViolation, false},
+		{"agent holding a reserved permission (pre-upgrade token)", delegator, []string{"read:data:*", "admin:audit:*"}, []string{"admin:audit:*"}, ErrReservedScope, false},
 		{"agent delegates narrower", delegator, []string{"read:data:*"}, []string{"read:data:report-7"}, nil, false},
 	}
 	for _, tc := range cases {

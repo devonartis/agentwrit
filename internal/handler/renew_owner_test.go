@@ -133,3 +133,58 @@ func TestRenew_OnlyAgents(t *testing.T) {
 		})
 	}
 }
+
+// TestRenew_ReservedScopeRefused pins P0-6 review fix F1: an agent token that
+// holds an operator or app permission (one issued before P0-6) is not renewed,
+// so such a permission cannot outlive the token it was issued in. The token is
+// not revoked and the refusal is audited.
+func TestRenew_ReservedScopeRefused(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"})
+	rev := &countingRevoker{}
+	tknSvc.SetRevoker(rev)
+	auditLog := audit.NewAuditLog(nil)
+	hdl := handler.NewRenewHdl(tknSvc, auditLog)
+
+	const sub = "spiffe://test.local/agent/orch-1/task-1/old"
+	issued, err := tknSvc.Issue(token.IssueReq{
+		Sub: sub, Scope: []string{"read:data:*", "admin:revoke:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300,
+	})
+	if err != nil {
+		t.Fatalf("Issue: %v", err)
+	}
+	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
+	req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+	req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
+	w := httptest.NewRecorder()
+	hdl.ServeHTTP(w, req)
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403; body %s", w.Code, w.Body.String())
+	}
+	var p struct {
+		Type   string `json:"type"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != "admin and app permissions cannot be renewed" {
+		t.Errorf("type %q detail %q, want forbidden and the agreed wording", p.Type, p.Detail)
+	}
+	if rev.calls != 0 {
+		t.Errorf("refused renewal revoked the token (%d revoke calls)", rev.calls)
+	}
+	found := 0
+	for _, e := range auditLog.Events() {
+		if e.EventType == audit.EventTokenRenewalFailed && e.Outcome == "denied" && e.AgentID == sub {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Errorf("want one token_renewal_failed/denied entry, got %d", found)
+	}
+}

@@ -385,7 +385,7 @@ Register an app with read-only scopes:
 awrit app register --name "crawler" --scopes read
 ```
 
-Register an app with admin scopes and custom TTL:
+Register an app with several scopes and a custom TTL:
 ```bash
 awrit app register --name "data-tool" --scopes "read:data:*,write:data:*" --token-ttl 3600
 ```

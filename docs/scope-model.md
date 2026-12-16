@@ -147,8 +147,9 @@ A scope whose action is exactly `admin` or `app` is **reserved** for Admin and A
 |-------|--------|
 | An app's scope ceiling (`POST`/`PUT /v1/admin/apps`) | 400 `invalid_request`, "admin and app permissions cannot be in an app's limit" |
 | A launch token (`POST /v1/admin/launch-tokens`, `/v1/app/launch-tokens`) | 403 `forbidden`, "admin and app permissions cannot be given to agents" |
-| Agent registration (`POST /v1/register`) | 403 `scope_violation`; the launch token is not used up |
-| Delegation (`POST /v1/delegate`) | 403 `scope_violation` |
+| Agent registration (`POST /v1/register`) | 403 `scope_violation`, "admin and app permissions cannot be given to agents"; the launch token is not used up |
+| Delegation (`POST /v1/delegate`) | 403 `scope_violation`, "admin and app permissions cannot be given to agents" |
+| Renewal of an older agent token that holds one (`POST /v1/token/renew`) | 403 `forbidden`, "admin and app permissions cannot be renewed"; the token expires on its own |
 
 The match is exact on the first part: `application:data:x` is not reserved. If you named your own scopes `admin:…` or `app:…`, rename them (for example `admin:reports:*` → `reports:admin:*`). An app stored before this rule with a reserved scope in its ceiling is not rewritten; it is refused when it tries to use it.
 

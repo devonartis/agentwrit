@@ -407,7 +407,12 @@ func TestRequireScope_CallerKind(t *testing.T) {
 			}
 			events := al.Events()
 			if len(events) != 1 || events[0].EventType != audit.EventScopeViolation || events[0].AgentID != tc.sub {
-				t.Errorf("want one scope_violation entry for %s, got %+v", tc.sub, events)
+				t.Fatalf("want one scope_violation entry for %s, got %+v", tc.sub, events)
+			}
+			// Review fix F3: the operator can tell the permission was held and
+			// the caller kind was the reason.
+			if !strings.Contains(events[0].Detail, "reason=caller_kind") {
+				t.Errorf("audit detail %q does not say the caller kind was the reason", events[0].Detail)
 			}
 		})
 	}

@@ -48,6 +48,11 @@ var (
 	// ErrDelegatorNotAgent is returned when the caller's token is not an
 	// agent's (P0-6, D1). DelegHdl answers 403 "only agents can delegate".
 	ErrDelegatorNotAgent = errors.New("only agents can delegate")
+
+	// ErrReservedScope is returned when an operator (admin:) or app (app:)
+	// permission would be delegated (P0-6). DelegHdl answers 403
+	// scope_violation with this text.
+	ErrReservedScope = errors.New("admin and app permissions cannot be given to agents")
 )
 
 // DelegReq is the JSON request body for POST /v1/delegate. DelegateTo
@@ -159,7 +164,7 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 					delegatorClaims.Sub, req.DelegateTo, reserved),
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}
-		return nil, fmt.Errorf("%w: admin and app permissions cannot be delegated", ErrScopeViolation)
+		return nil, ErrReservedScope
 	}
 
 	// Verify delegate agent exists
