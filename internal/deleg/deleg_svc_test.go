@@ -514,7 +514,7 @@ func TestDelegate_OnlyAgents(t *testing.T) {
 			registerAgent(t, st, delegator)
 			registerAgent(t, st, delegate)
 
-			resp, err := delegSvc.Delegate(&token.TknClaims{Sub: tc.sub, Scope: tc.held, TaskId: "task-1", OrchId: "orch-1"},
+			resp, err := delegSvc.Delegate(&token.TknClaims{Sub: tc.sub, Scope: tc.held, TaskId: "task-1", OrchId: "orch-1", Exp: time.Now().Add(5 * time.Minute).Unix()},
 				DelegReq{DelegateTo: delegate, Scope: tc.requested, TTL: 60})
 
 			if tc.wantErr == nil {
@@ -578,5 +578,168 @@ func TestDelegate_ReservedScopeAuditIsQuoted(t *testing.T) {
 	events := al.Events()
 	if len(events) != 1 || !strings.Contains(events[0].Detail, `reserved="admin:x:y | outcome=success"`) {
 		t.Errorf("audit detail does not quote the crafted scope: %+v", events)
+	}
+}
+
+// TestDelegate_Lifetime pins P0-7 D1 (AC-01..AC-04 and the edge cases): a
+// delegated token never ends later than the token that made it, at any depth,
+// and expires_in states the real lifetime.
+func TestDelegate_Lifetime(t *testing.T) {
+	const giver = "spiffe://test/agent/o/t/giver"
+	const taker = "spiffe://test/agent/o/t/taker"
+
+	cases := []struct {
+		name     string
+		giverTTL int
+		askTTL   int
+		maxLife  int // expires_in at most
+		minLife  int // and at least
+	}{
+		{"24 h asked, 60 s left", 60, 86400, 60, 58},
+		{"shorter asked, given as asked", 300, 30, 30, 30},
+		{"default with 20 s left", 20, 0, 20, 18},
+		{"negative ttl is the default, then capped", 20, -5, 20, 18},
+		{"default with plenty left is unchanged", 300, 0, 60, 60},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			delegSvc, tknSvc, st := newTestDelegSvc(t)
+			registerAgent(t, st, giver)
+			registerAgent(t, st, taker)
+			g, err := tknSvc.Issue(token.IssueReq{Sub: giver, Scope: []string{"read:data:*"}, TTL: tc.giverTTL})
+			if err != nil {
+				t.Fatalf("issue giver: %v", err)
+			}
+			resp, err := delegSvc.Delegate(g.Claims, DelegReq{DelegateTo: taker, Scope: []string{"read:data:*"}, TTL: tc.askTTL})
+			if err != nil {
+				t.Fatalf("delegate: %v", err)
+			}
+			claims, err := tknSvc.Verify(resp.AccessToken)
+			if err != nil {
+				t.Fatalf("verify: %v", err)
+			}
+			if claims.Exp > g.Claims.Exp {
+				t.Errorf("delegated token ends at %d, later than its source %d", claims.Exp, g.Claims.Exp)
+			}
+			if resp.ExpiresIn > tc.maxLife || resp.ExpiresIn < tc.minLife {
+				t.Errorf("expires_in %d, want %d..%d", resp.ExpiresIn, tc.minLife, tc.maxLife)
+			}
+		})
+	}
+
+	t.Run("chain of three ends with the first token", func(t *testing.T) {
+		delegSvc, tknSvc, st := newTestDelegSvc(t)
+		a, b, c := "spiffe://test/agent/o/t/a", "spiffe://test/agent/o/t/b", "spiffe://test/agent/o/t/c"
+		registerAgent(t, st, a)
+		registerAgent(t, st, b)
+		registerAgent(t, st, c)
+		ga, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 60})
+		if err != nil {
+			t.Fatalf("issue a: %v", err)
+		}
+		rb, err := delegSvc.Delegate(ga.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 86400})
+		if err != nil {
+			t.Fatalf("a->b: %v", err)
+		}
+		cb, err := tknSvc.Verify(rb.AccessToken)
+		if err != nil {
+			t.Fatalf("verify b: %v", err)
+		}
+		rc, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: c, Scope: []string{"read:data:*"}, TTL: 86400})
+		if err != nil {
+			t.Fatalf("b->c: %v", err)
+		}
+		cc, err := tknSvc.Verify(rc.AccessToken)
+		if err != nil {
+			t.Fatalf("verify c: %v", err)
+		}
+		if cc.Exp > ga.Claims.Exp {
+			t.Errorf("third token ends at %d, later than the first %d", cc.Exp, ga.Claims.Exp)
+		}
+	})
+
+	t.Run("giver already expired is refused and audited", func(t *testing.T) {
+		pub, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatalf("generate key: %v", err)
+		}
+		tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local"})
+		st := store.NewSqlStore()
+		al := audit.NewAuditLog(nil)
+		delegSvc := NewDelegSvc(tknSvc, st, al, priv)
+		registerAgent(t, st, giver)
+		registerAgent(t, st, taker)
+		// The giver holds a token handed on once, so the entry must say depth 1
+		// like the other refusal entries do.
+		earlier := []token.DelegRecord{{Agent: "spiffe://test/agent/o/t/earlier", Scope: []string{"read:data:*"}}}
+		_, err = delegSvc.Delegate(&token.TknClaims{Sub: giver, Scope: []string{"read:data:*"}, Exp: time.Now().Unix() - 1, DelegChain: earlier},
+			DelegReq{DelegateTo: taker, Scope: []string{"read:data:*"}, TTL: 30})
+		if !errors.Is(err, ErrDelegatorExpired) {
+			t.Fatalf("err = %v, want ErrDelegatorExpired", err)
+		}
+		found := 0
+		for _, e := range al.Events() {
+			if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == giver {
+				found++
+				if e.DelegDepth != 1 {
+					t.Errorf("audit entry depth = %d, want 1", e.DelegDepth)
+				}
+			}
+		}
+		if found != 1 {
+			t.Errorf("want one scope_violation/denied entry for the giver, got %d", found)
+		}
+	})
+}
+
+// TestDelegate_NotToItselfOrBackAlongChain pins P0-7 D2 (AC-05, AC-06, AC-09):
+// an agent cannot hand access to itself or to anyone already in its chain;
+// the refusal is audited against the caller. A fresh agent further on is fine.
+func TestDelegate_NotToItselfOrBackAlongChain(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local"})
+	st := store.NewSqlStore()
+	al := audit.NewAuditLog(nil)
+	delegSvc := NewDelegSvc(tknSvc, st, al, priv)
+	a, b, c := "spiffe://test/agent/o/t/a", "spiffe://test/agent/o/t/b", "spiffe://test/agent/o/t/c"
+	registerAgent(t, st, a)
+	registerAgent(t, st, b)
+	registerAgent(t, st, c)
+	ga, _ := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 300})
+
+	// To itself.
+	resp, err := delegSvc.Delegate(ga.Claims, DelegReq{DelegateTo: a, Scope: []string{"read:data:*"}, TTL: 30})
+	if !errors.Is(err, ErrDelegateInChain) || resp != nil {
+		t.Fatalf("a->a: err = %v resp = %v, want ErrDelegateInChain and no token", err, resp)
+	}
+	found := 0
+	for _, e := range al.Events() {
+		if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == a {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Errorf("want one scope_violation/denied entry for a, got %d", found)
+	}
+
+	// Back along the chain: a -> b, then b (with the delegated token) -> a.
+	rb, err := delegSvc.Delegate(ga.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 60})
+	if err != nil {
+		t.Fatalf("a->b: %v", err)
+	}
+	cb, _ := tknSvc.Verify(rb.AccessToken)
+	if _, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: a, Scope: []string{"read:data:*"}, TTL: 30}); !errors.Is(err, ErrDelegateInChain) {
+		t.Fatalf("b->a: err = %v, want ErrDelegateInChain", err)
+	}
+	// b to itself with the delegated token.
+	if _, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 30}); !errors.Is(err, ErrDelegateInChain) {
+		t.Fatalf("b->b: err = %v, want ErrDelegateInChain", err)
+	}
+	// Forward to a fresh agent is unchanged.
+	if _, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: c, Scope: []string{"read:data:*"}, TTL: 30}); err != nil {
+		t.Fatalf("b->c: %v", err)
 	}
 }

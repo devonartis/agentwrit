@@ -129,6 +129,8 @@ paths:
         agent tokens can be renewed: operator and app tokens get 403 and
         are not revoked. An agent token that holds an admin: or app: scope
         (issued before that was refused) also gets 403 and expires on its own.
+        A delegated token (one with a delegation chain) gets 403 and is not
+        revoked; the delegating agent delegates again for longer work.
       operationId: renewToken
       security:
         - bearerAuth: []
@@ -175,6 +177,10 @@ paths:
         authority to untrusted subsystems while maintaining the delegation chain.
         Only agents can delegate: operator and app tokens get 403 forbidden ("only
         agents can delegate"). admin: and app: scopes are never delegated (403).
+        The new token never ends later than the delegating token: a longer ttl (or
+        the 60-second default) is shortened and expires_in states the real
+        lifetime. Delegating to oneself or back to an agent already in the chain
+        gets 403 forbidden.
       operationId: delegateToken
       security:
         - bearerAuth: []

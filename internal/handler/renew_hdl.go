@@ -53,9 +53,10 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// with their secret when a token runs out; letting them renew meant a
 	// stolen operator or app token could be kept alive forever (D1). The
 	// rule names who MAY renew, so any new kind of token is refused until
-	// someone allows it. Delegated tokens pass: their owner is the receiving
-	// agent's id. The refusal comes before Renew, so the presented token is
-	// not revoked and a thief cannot lock the real owner out (D2).
+	// someone allows it. A delegated token's owner is the receiving agent's
+	// id, so it passes this check and is refused further down (P0-7, D3).
+	// The refusal comes before Renew, so the presented token is not revoked
+	// and a thief cannot lock the real owner out (D2).
 	if claims == nil || !isAgentSub(claims.Sub) {
 		if h.auditLog != nil && claims != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
@@ -81,6 +82,21 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: reserved permission")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "admin and app permissions cannot be renewed", r.URL.Path)
+		return
+	}
+
+	// A delegated token is not renewed (P0-7, D3). Renewal restarts the
+	// clock, so a handed-on token that could renew would outlive the token
+	// that made it. For longer work the giver delegates again. Refused before
+	// Renew, so the token keeps working until its own end.
+	if len(claims.DelegChain) > 0 {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
+				fmt.Sprintf("token renewal refused for owner=%s: delegated tokens cannot be renewed", claims.Sub),
+				audit.WithOutcome("denied"))
+		}
+		obs.Warn("RENEW", "hdl", "token renewal refused: delegated token")
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "delegated tokens cannot be renewed", r.URL.Path)
 		return
 	}
 

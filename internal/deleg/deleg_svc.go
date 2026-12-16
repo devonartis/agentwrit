@@ -53,7 +53,42 @@ var (
 	// permission would be delegated (P0-6). DelegHdl answers 403
 	// scope_violation with this text.
 	ErrReservedScope = errors.New("admin and app permissions cannot be given to agents")
+
+	// ErrDelegatorExpired is returned when the delegating token has no time
+	// left to hand on (P0-7). DelegHdl answers 403 with this text.
+	ErrDelegatorExpired = errors.New("the delegating token has expired")
+
+	// ErrDelegateInChain is returned when the target is the caller or an
+	// agent already in the caller's delegation chain (P0-7, D2). DelegHdl
+	// answers 403 with this text.
+	ErrDelegateInChain = errors.New("an agent cannot delegate to itself or back along its chain")
 )
+
+// delegatesBack reports whether target is the delegating agent itself or
+// any agent that earlier handed this access on (P0-7, D2).
+func delegatesBack(c *token.TknClaims, target string) bool {
+	if target == c.Sub {
+		return true
+	}
+	for _, rec := range c.DelegChain {
+		if rec.Agent == target {
+			return true
+		}
+	}
+	return false
+}
+
+// recordExpiredDelegator audits a delegation refused because the giver had
+// no time left (P0-7), against the giver, with its depth like the other
+// refusal entries.
+func (s *DelegSvc) recordExpiredDelegator(c *token.TknClaims, target string) {
+	if s.auditLog == nil {
+		return
+	}
+	s.auditLog.Record(audit.EventScopeViolation, c.Sub, c.TaskId, c.OrchId,
+		fmt.Sprintf("delegation refused | caller=%q | target=%q | the delegating token has expired", c.Sub, target),
+		audit.WithOutcome("denied"), audit.WithDelegDepth(len(c.DelegChain)))
+}
 
 // DelegReq is the JSON request body for POST /v1/delegate. DelegateTo
 // must be the SPIFFE ID of an already-registered agent.
@@ -102,12 +137,16 @@ func NewDelegSvc(tknSvc *token.TknSvc, st *store.SqlStore, auditLog *audit.Audit
 //  1. The delegator is an agent (P0-6, D1).
 //  2. Required fields (delegate_to, scope) are present.
 //  3. Delegation depth has not exceeded [maxDelegDepth].
-//  4. Requested scope is a subset of the delegator's scope.
-//  5. Requested scope holds no reserved (admin: or app:) permission (P0-6).
-//  6. Delegate agent exists in the store.
+//  4. The target is not the delegator itself or anyone earlier in its
+//     chain (P0-7, D2).
+//  5. Requested scope is a subset of the delegator's scope.
+//  6. Requested scope holds no reserved (admin: or app:) permission (P0-6).
+//  7. Delegate agent exists in the store.
+//  8. The delegator's token has time left (P0-7, D1).
 //
 // On success it appends a new [token.DelegRecord] to the chain, issues
-// a JWT for the delegate, and records an audit event.
+// a JWT for the delegate that ends no later than the delegator's token
+// (P0-7, D1), and records an audit event.
 func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*DelegResp, error) {
 	// Only agents delegate (P0-6, D1; docs/roles.md:242). An operator or app
 	// token that could delegate would mint an agent-owned token carrying
@@ -139,6 +178,21 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	currentDepth := len(delegatorClaims.DelegChain)
 	if currentDepth >= maxDelegDepth {
 		return nil, ErrDepthExceeded
+	}
+
+	// Not to itself, not back along the chain (P0-7, D2). A copy of one's own
+	// access is a spare key that outlives a cancel of the original, and
+	// A -> B -> A makes the same copy. Checked before any lookup, against the
+	// caller and every earlier holder recorded in the signed chain.
+	if delegatesBack(delegatorClaims, req.DelegateTo) {
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventScopeViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation refused | caller=%q | target=%q | an agent cannot delegate to itself or back along its chain",
+					delegatorClaims.Sub, req.DelegateTo),
+				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
+		}
+		return nil, ErrDelegateInChain
 	}
 
 	// Check scope attenuation — delegated scope MUST be subset of delegator's scope
@@ -199,6 +253,18 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		ttl = 60
 	}
 
+	// A delegated token never ends later than the token that made it
+	// (P0-7, D1): a longer request, or the default, is shortened and
+	// expires_in says the real lifetime. The cap is the giver's exp itself,
+	// passed to Issue, so it holds at every depth (each giver's exp is
+	// already capped by its own source) and a clock second cannot slip it.
+	// No time left is refused here; behind ValMw an expired token never
+	// gets this far, so this is a second check, not the main one.
+	if delegatorClaims.Exp <= time.Now().Unix() {
+		s.recordExpiredDelegator(delegatorClaims, req.DelegateTo)
+		return nil, ErrDelegatorExpired
+	}
+
 	// Issue delegated token
 	issResp, err := s.tknSvc.Issue(token.IssueReq{
 		Sub:        req.DelegateTo,
@@ -209,7 +275,13 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		TTL:        ttl,
 		DelegChain: chain,
 		ChainHash:  chainHash,
+		NotAfter:   delegatorClaims.Exp,
 	})
+	if errors.Is(err, token.ErrNotAfterPassed) {
+		// The giver's last second ran out between the check above and Issue.
+		s.recordExpiredDelegator(delegatorClaims, req.DelegateTo)
+		return nil, ErrDelegatorExpired
+	}
 	if err != nil {
 		return nil, fmt.Errorf("issue delegated token: %w", err)
 	}
