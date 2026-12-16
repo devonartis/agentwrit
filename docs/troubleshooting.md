@@ -43,7 +43,9 @@ flowchart TD
     A3 --> A3EXP["token expired"]
     A3 --> A3REV["token revoked"]
     A3 --> A3CLAMP["token TTL exceeded<br/>MaxTTL ceiling"]
+    A3 --> A3KP["invalid_key_proof<br/>(also on release, delegate)"]
 
+    A3KP --> A3KPF["Fix: Fresh DPoP proof signed<br/>with the registered key"]
     A3EXP --> A3EXPF["Fix: Renew at 80% TTL<br/>or re-acquire"]
     A3REV --> A3REVF["Fix: Re-acquire fresh<br/>token via /v1/register"]
     A3CLAMP --> A3CLAMPF["Fix: Check AA_MAX_TTL,<br/>request shorter TTL"]
@@ -79,8 +81,8 @@ flowchart TD
     class Start,A1,A2,A3,A4,F1 question
     class S400,S401,S403,S500 status
     class S429,R1 rate
-    class B1,A1R,A1N,A1A,A2LT,A2NC,A2SIG,A2KEY,A3EXP,A3REV,A3CLAMP,A4CREDS,A4WEAK,F1SV,F1IS,F1REV,G1 error
-    class B1F,A2LTF,A2NCF,A2SIGF,A2KEYF,A3EXPF,A3REVF,A3CLAMPF,A4CREDSF,A4WEAKF,F1SVF,F1ISF,F1REVF,R1F,G1F fix
+    class B1,A1R,A1N,A1A,A2LT,A2NC,A2SIG,A2KEY,A3EXP,A3REV,A3CLAMP,A3KP,A4CREDS,A4WEAK,F1SV,F1IS,F1REV,G1 error
+    class B1F,A2LTF,A2NCF,A2SIGF,A2KEYF,A3EXPF,A3REVF,A3CLAMPF,A3KPF,A4CREDSF,A4WEAKF,F1SVF,F1ISF,F1REVF,R1F,G1F fix
 ```
 
 ---
@@ -293,6 +295,27 @@ If the token is already expired, re-acquire a fresh one via registration.
 
 ---
 
+### 401 at /v1/token/renew, /v1/token/release or /v1/delegate: "proof of the agent's key is missing or invalid"
+
+The response has `error_code` `invalid_key_proof` and the header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`.
+
+**Cause:** Your agent token names the key you registered with (`cnf.jkt`), and these three calls need a fresh proof signed with that key in a `DPoP` header ([API: Key proof](api.md#key-proof-dpop-header)). The proof was missing or did not pass. Common reasons:
+- **No `DPoP` header**, for example a client or SDK that predates key binding (the published Python SDK 0.3.0 does not send it yet).
+- **Wrong key**: signed with a key other than the one the agent registered with, or a delegated token signed with the giver's key instead of the receiver's. A delegated token names the key of the agent it was given to.
+- **Reused proof**: each proof works once (the broker remembers used proofs per process, until restart). Build a new one for every call, including retries.
+- **Wrong route**: `htm` must be `POST` and the path of `htu` must be the path you call (`/v1/token/renew`, `/v1/token/release` or `/v1/delegate`). Host and port are not compared.
+- **Wrong token**: `ath` must be the base64url SHA-256 of the exact Bearer token sent with it. After a renewal, prove the new token.
+- **Clock**: `iat` must be at most 30 seconds old and at most 5 seconds ahead of the broker's clock. Keep clocks in sync (NTP).
+- **Format**: header `typ` `dpop+jwt`, `alg` `EdDSA`, `jwk` with `kty` `OKP`, `crv` `Ed25519`, a 32-byte `x` and no `d`; all parts base64url without padding.
+
+**Fix:** Keep the private key from registration and send a fresh proof on every call (helpers in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof)). The token is not cancelled by a refused proof; once the proof is right, retry. The operator sees each refusal in the audit trail as `key_proof_failed`, with the route and the reason (`missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`).
+
+An agent token issued before the broker had key binding has no `cnf`: it cannot be renewed (401 "token renewal failed"), but it is released or delegated without a proof until it expires. Register again to get a key-bound token.
+
+To cancel an agent token as the operator, use `awrit revoke --level token --target <jti>`; `awrit token release` cannot release a key-bound token.
+
+---
+
 ## RFC 7807 Error Format
 
 All broker error responses use the [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) `application/problem+json` content type. This provides a standardized, machine-readable error structure.
@@ -333,6 +356,7 @@ All broker error responses use the [RFC 7807](https://www.rfc-editor.org/rfc/rfc
 | `invalid_scope_format` | 400 | Scope not in `action:resource:identifier` format |
 | `invalid_ttl` | 400 | TTL negative or exceeds maximum |
 | `unauthorized` | 401 | Missing/invalid Bearer token, bad credentials, invalid launch token |
+| `invalid_key_proof` | 401 | Key proof (`DPoP` header) missing or invalid on renew, release or delegate |
 | `scope_violation` | 403 | Requested scope exceeds allowed scope |
 | `insufficient_scope` | 403 | Token lacks required scope for this endpoint |
 | `not_found` | 404 | Agent or resource not found |

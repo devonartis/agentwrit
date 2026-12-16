@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking) — renewing, releasing or handing on an agent token needs the agent's own key (2026-12-16)
+
+- Agent tokens now name the key the agent registered with: `cnf.jkt`, the RFC 7638 thumbprint of the agent's Ed25519 public key. `POST /v1/token/validate` shows it in the claims. A delegated token names the receiving agent's key, not the giver's. Operator and app tokens carry no `cnf`.
+- `POST /v1/token/renew`, `POST /v1/token/release` and `POST /v1/delegate` now need, beside the unchanged `Authorization: Bearer` header, a proof signed with that key in a `DPoP` header (RFC 9449 format, Ed25519 only). Before, the token alone was enough, so a copy of an agent's token could renew it, release it or hand it on. Now a copied token cannot be renewed, released or handed on without the agent's key, except agent tokens issued before this change (see "Breaking on upgrade" below).
+- A missing or invalid proof is refused with `401` (`error_code` `invalid_key_proof`, detail "proof of the agent's key is missing or invalid") and the header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. The token is not cancelled or changed.
+- A proof works once, for one token, on one route (method and path), for 30 seconds (and at most 5 seconds ahead of the broker's clock). The path is compared, not the host, so a broker behind a proxy works.
+- Limits: used proofs are remembered in memory, per broker process; the list is cleared at a restart and not shared between broker instances. The proof does not cover the request body (on delegate, the receiver and scope in the body are not signed). A proof obtained together with its token can be used once within its 30 seconds, so never log the `DPoP` header. See `docs/api.md`, "Key proof limits".
+- Each refusal is recorded in the audit trail as the new event `key_proof_failed` (outcome `denied`), with the route and a one-word reason; it never holds the token, the proof or the key. The broker now has 27 audit event types (was 26).
+- **Breaking for clients:** an agent must keep the private key it registered with and send a fresh proof on these three calls. The published Python SDK 0.3.0 does not send it yet, so its `renew()`, `release()` and `delegate()` are refused until the SDK is updated.
+- **Breaking on upgrade:** agent tokens issued before this change name no key. They cannot be renewed (`401` "token renewal failed"; register again), but they can still be released or delegated without a proof until they expire.
+- **Breaking for operators:** `awrit token release` cannot release a key-bound agent token (it holds no agent key). Use `awrit revoke --level token --target <jti>` instead.
+- Clocks of agents and broker must agree within about 30 seconds.
+- `POST /v1/register` now refuses a small set of degenerate Ed25519 public keys that cannot back a real key binding, with the same `401` "invalid Ed25519 public key" as any other bad key. Keys made by a normal Ed25519 key generator are never affected.
+
 ### Security (breaking) — a launch token cannot ask for an agent token longer than its app's `token_ttl` (2026-12-16)
 
 - `POST /v1/app/launch-tokens` now refuses a `max_ttl` above the app's `token_ttl` with `400` (`invalid_request`, "max_ttl must be between 1 and T seconds (the app's token_ttl)"). Before, the two were never compared, so an app set to 60-second tokens could give its agents day-long ones. Nothing is shortened silently: the request is refused, nothing is created, and the refusal is recorded as `launch_token_denied`, outcome `denied`.

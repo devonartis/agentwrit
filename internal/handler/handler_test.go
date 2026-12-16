@@ -89,9 +89,10 @@ func newTestBroker(t *testing.T) *testBroker {
 	challengeHdl := handler.NewChallengeHdl(sqlStore)
 	regHdl := handler.NewRegHdl(idSvc)
 	valHdl := handler.NewValHdl(tknSvc, revSvc)
-	renewHdl := handler.NewRenewHdl(tknSvc, auditLog)
+	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now) // P0-2, as main.go
+	renewHdl := handler.NewRenewHdl(tknSvc, auditLog, keyProof)
 	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog)
-	delegHdl := handler.NewDelegHdl(delegSvc)
+	delegHdl := handler.NewDelegHdl(delegSvc, keyProof)
 	auditHdl := handler.NewAuditHdl(auditLog)
 	healthHdl := handler.NewHealthHdl("test", auditLog, sqlStore)
 	metricsHdl := handler.NewMetricsHdl()
@@ -434,9 +435,11 @@ func TestFullRegistrationFlow(t *testing.T) {
 		t.Errorf("expected valid=true, got %v", valResp["valid"])
 	}
 
-	// Step 7: Renew the agent token (requires Bearer auth).
+	// Step 7: Renew the agent token (requires Bearer auth and a proof of
+	// the registered key, P0-2).
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
+	withProof(renewReq, agentPriv, agentToken)
 	renewRR := b.do(renewReq)
 	if renewRR.Code != http.StatusOK {
 		t.Fatalf("renew failed: %d %s", renewRR.Code, renewRR.Body.String())
@@ -692,6 +695,7 @@ func TestDelegateHTTP_Success(t *testing.T) {
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
 	delegReq.Header.Set("Authorization", "Bearer "+agent1Token)
+	withProof(delegReq, priv1, agent1Token) // P0-2: agent 1 proves its key
 	delegRR := b.do(delegReq)
 	if delegRR.Code != http.StatusOK {
 		t.Fatalf("delegate: %d %s", delegRR.Code, delegRR.Body.String())
@@ -1043,6 +1047,7 @@ func TestDelegateHTTP_OverScope(t *testing.T) {
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
 	delegReq.Header.Set("Authorization", "Bearer "+agent1Token)
+	withProof(delegReq, fixtureAgentPriv, agent1Token) // P0-2
 	delegRR := b.do(delegReq)
 
 	if delegRR.Code != http.StatusForbidden {
@@ -1080,6 +1085,7 @@ func TestDelegateHTTP_OverDepth(t *testing.T) {
 		})
 		delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
 		delegReq.Header.Set("Authorization", "Bearer "+currentToken)
+		withProof(delegReq, fixtureAgentPriv, currentToken) // P0-2
 		delegRR := b.do(delegReq)
 		if delegRR.Code != http.StatusOK {
 			t.Fatalf("delegation %d->%d failed: %d %s", i, i+1, delegRR.Code, delegRR.Body.String())
@@ -1097,6 +1103,7 @@ func TestDelegateHTTP_OverDepth(t *testing.T) {
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
 	delegReq.Header.Set("Authorization", "Bearer "+currentToken)
+	withProof(delegReq, fixtureAgentPriv, currentToken) // P0-2
 	delegRR := b.do(delegReq)
 
 	if delegRR.Code != http.StatusForbidden {
@@ -1215,6 +1222,7 @@ func TestRevocation_ChainLevel_DeniesAccess(t *testing.T) {
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
 	delegReq.Header.Set("Authorization", "Bearer "+agent1Token)
+	withProof(delegReq, fixtureAgentPriv, agent1Token) // P0-2
 	delegRR := b.do(delegReq)
 	if delegRR.Code != http.StatusOK {
 		t.Fatalf("delegate: %d %s", delegRR.Code, delegRR.Body.String())
@@ -1333,7 +1341,11 @@ func registerAgentHTTP(t *testing.T, b *testBroker, _ string, scope []string) (a
 
 	lt := createLaunchToken(t, b)
 	nonce := getNonce(t, b)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	// Every agent registered here uses the fixture key, so a test can sign
+	// a proof (P0-2) for any agent's token, delegated ones included, with
+	// fixtureAgentPriv.
+	priv := fixtureAgentPriv
+	pub := priv.Public().(ed25519.PublicKey)
 	nonceBytes, _ := hex.DecodeString(nonce)
 	sig := ed25519.Sign(priv, nonceBytes)
 
@@ -1470,6 +1482,8 @@ func TestRenew_DirectErrorMessageIsGeneric(t *testing.T) {
 		TaskId:       "task-1",
 		OrchId:       "orch-1",
 		StartSession: true,
+		// Bound, with a proof below, so the request reaches Renew (P0-2).
+		Cnf: fixtureCnf(),
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -1482,7 +1496,7 @@ func TestRenew_DirectErrorMessageIsGeneric(t *testing.T) {
 
 	// Construct RenewHdl directly — bypassing ValMw so we reach RenewHdl's
 	// own error handling (not ValMw's).
-	hdl := handler.NewRenewHdl(tknSvc, nil)
+	hdl := handler.NewRenewHdl(tknSvc, nil, fixtureKeyProof())
 
 	// Verify the token with a fresh svc (no failing revoker) to get valid claims.
 	// ValMw normally injects claims into context; we replicate that here directly.
@@ -1494,6 +1508,7 @@ func TestRenew_DirectErrorMessageIsGeneric(t *testing.T) {
 
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	req.Header.Set("Authorization", "Bearer "+issueResp.AccessToken)
+	withProof(req, fixtureAgentPriv, issueResp.AccessToken)
 	ctx := authz.ContextWithClaims(context.Background(), claims)
 	req = req.WithContext(ctx)
 

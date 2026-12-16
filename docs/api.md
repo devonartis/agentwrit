@@ -208,12 +208,15 @@ Verify a token and return its claims. Also checks revocation status.
     "task_id": "task-001",
     "orch_id": "my-orchestrator",
     "sid": "9f2c4e7a1b3d5f6081a2b3c4d5e6f708",
-    "session_exp": 1707603300
+    "session_exp": 1707603300,
+    "cnf": {"jkt": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"}
   }
 }
 ```
 
 `sid` and `session_exp` appear on agent tokens only. `sid` names the agent's session (set at registration, the same on every renewal). `session_exp` is the session's hard end (Unix seconds, registration time + `AA_MAX_SESSION_TTL`): no token of the session is valid after it. Operator, app and delegated tokens carry neither.
+
+`cnf.jkt` names the agent's own key: the RFC 7638 thumbprint (base64url SHA-256) of the Ed25519 public key the agent registered with. It appears on agent tokens only, including delegated ones, where it names the receiving agent's key, not the giver's. Renew, release and delegate need a proof signed with this key (see [Key proof](#key-proof-dpop-header)). Operator and app tokens carry no `cnf`; agent tokens issued before this field existed carry none either.
 
 **Response 200 (invalid or revoked):**
 
@@ -349,6 +352,72 @@ curl -X POST http://localhost:8080/v1/register \
 
 ---
 
+#### Key proof (DPoP header)
+
+An agent token names the agent's own key (`cnf.jkt`, see [POST /v1/token/validate](#post-v1tokenvalidate)). Renewing it, releasing it or handing it on (`POST /v1/token/renew`, `POST /v1/token/release`, `POST /v1/delegate`) needs, beside the unchanged `Authorization: Bearer` header, a fresh proof signed with that key in a `DPoP` header. A copied token cannot be renewed, released or handed on without the key, within the [limits](#key-proof-limits) below. The proof is an RFC 9449 DPoP proof using Ed25519 only.
+
+The agent keeps the Ed25519 private key it registered with. For each call it builds a compact JWS `header.payload.signature`, each part base64url without padding:
+
+| Part | Content |
+|---|---|
+| Header | `{"typ":"dpop+jwt","alg":"EdDSA","jwk":{"kty":"OKP","crv":"Ed25519","x":"<base64url public key>"}}` |
+| Payload | `{"jti":"<random, 16-128 characters>","htm":"POST","htu":"<full URL of the call>","iat":<now, Unix seconds>,"ath":"<base64url SHA-256 of the access token>"}` |
+| Signature | Ed25519 signature of the ASCII bytes `header.payload` |
+
+The broker accepts a proof only if: there is exactly one `DPoP` header of at most 8192 bytes; `typ` is `dpop+jwt` and `alg` is `EdDSA`; the `jwk` is an Ed25519 public key (no `d`, and not one of a few degenerate keys the broker refuses) whose RFC 7638 thumbprint equals the token's `cnf.jkt`; the signature is valid; `htm` is the request method and the path of `htu` is the request path (host, port, query and fragment are not compared, so a broker behind a proxy works); `iat` is at most 30 seconds old and at most 5 seconds ahead of the broker's clock; `ath` matches the Bearer token; and the proof has not been used before. A proof works once (per broker process; forgotten at restart), for one token, on one route, for 30 seconds.
+
+Every failure answers `401` with the header `WWW-Authenticate: DPoP error="invalid_dpop_proof"` and this body; the token is not cancelled or changed:
+
+```json
+{
+  "type": "urn:agentwrit:error:unauthorized",
+  "title": "Unauthorized",
+  "status": 401,
+  "detail": "proof of the agent's key is missing or invalid",
+  "instance": "/v1/token/renew",
+  "error_code": "invalid_key_proof",
+  "request_id": "..."
+}
+```
+
+The reason is recorded in the audit trail as `key_proof_failed`. Tokens without `cnf` (operator and app tokens, and agent tokens issued before key binding) need no proof on release and delegate; such an agent token cannot be renewed.
+
+##### Key proof limits
+
+Key binding stops a copied token from being renewed, released or handed on. It has these limits:
+
+- **Tokens from before the upgrade.** An agent token issued before key binding names no key. Until it expires it can still be released or delegated without a proof; it cannot be renewed.
+- **One broker process.** The list of used proofs is kept in memory. It is cleared when the broker restarts and is not shared between several broker processes, so "works once" holds within one running broker.
+- **The body is not signed.** The proof covers the method, the path and the token, not the request body. On `POST /v1/delegate`, the receiving agent and scope in the body are not part of the proof.
+- **Proof and token together.** The proof protects against someone who has only the token. Anyone who obtains an unused proof together with its token can use that proof once within its 30 seconds. Do not log the `DPoP` header, and send it only over TLS.
+
+Building a proof in Python (`cryptography` package):
+
+```python
+import base64, hashlib, json, secrets, time
+from cryptography.hazmat.primitives import serialization
+
+def b64url(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+def dpop_proof(private_key, method: str, url: str, access_token: str) -> str:
+    """private_key: the Ed25519PrivateKey the agent registered with."""
+    x = private_key.public_key().public_bytes(
+        serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    header = {"typ": "dpop+jwt", "alg": "EdDSA",
+              "jwk": {"kty": "OKP", "crv": "Ed25519", "x": b64url(x)}}
+    payload = {"jti": secrets.token_hex(16), "htm": method, "htu": url,
+               "iat": int(time.time()),
+               "ath": b64url(hashlib.sha256(access_token.encode()).digest())}
+    signing_input = (b64url(json.dumps(header).encode()) + "." +
+                     b64url(json.dumps(payload).encode()))
+    return signing_input + "." + b64url(private_key.sign(signing_input.encode()))
+```
+
+The examples below use `dpop_proof`, or `$DPOP` for a proof built this way.
+
+---
+
 #### POST /v1/token/renew
 
 Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL. The MaxTTL ceiling still applies. The predecessor token is revoked, and that revocation saved, before the replacement is issued. If the revocation cannot be saved, nothing changes: the broker answers 503, the presented token stays valid, and the caller can retry. If the revocation is saved but issuing the replacement then fails, the old token is no longer valid and the agent must register again.
@@ -357,7 +426,7 @@ Only agent tokens can be renewed. Operator (admin) and app tokens are refused wi
 
 Renewal stops at the session end. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (default 3600). The renewed token keeps the same `sid` and `session_exp` and never ends after `session_exp`: near the end, `expires_in` is shorter than the original lifetime. Once the presented token already ends at `session_exp`, renewal is refused with 403 and the token keeps working until then. To continue, the agent's app creates a new launch token and the agent registers again, which starts a new session.
 
-**Auth:** Bearer token (validated by `ValMw`)
+**Auth:** Bearer token (validated by `ValMw`) and a [key proof](#key-proof-dpop-header) in the `DPoP` header, signed with the agent's registered key. The renewed token names the same key.
 
 **Request body:** None (token is read from Authorization header)
 
@@ -372,7 +441,8 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 
 | Status | Type | Condition |
 |---|---|---|
-| 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again). Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again), or an agent token issued before key binding (it has no `cnf`; same: not revoked, the agent registers again). Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 401 | `unauthorized`, `error_code` `invalid_key_proof` | The key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. Not revoked; the agent sends a correct proof. |
 | 403 | `forbidden` | The agent's session has reached its end: the presented token already ends at `session_exp`. Detail: `"session limit reached; register again"`. No new token is issued and the presented token is not revoked; it works until `session_exp`. Get a new launch token from the app and register again. |
 | 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
 | 403 | `forbidden` | The agent token holds an `admin:` or `app:` scope (only possible for a token issued before that was refused). Detail: `"admin and app permissions cannot be renewed"`. Not revoked; it expires on its own. |
@@ -380,8 +450,10 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 | 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
 
 ```bash
+# DPOP: a proof for POST http://localhost:8080/v1/token/renew and this token
 curl -X POST http://localhost:8080/v1/token/renew \
-  -H "Authorization: Bearer eyJ..."
+  -H "Authorization: Bearer eyJ..." \
+  -H "DPoP: $DPOP"
 ```
 
 ```json
@@ -395,9 +467,9 @@ curl -X POST http://localhost:8080/v1/token/renew \
 
 #### POST /v1/delegate
 
-Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated.
+Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated. The new token names the receiving agent's registered key (`cnf.jkt`), not the giver's: only the receiver can renew, release or hand it on.
 
-**Auth:** Bearer token (validated by `ValMw`)
+**Auth:** Bearer token (validated by `ValMw`) and, for an agent token that names a key, a [key proof](#key-proof-dpop-header) in the `DPoP` header, checked before the body is read.
 
 ```mermaid
 sequenceDiagram
@@ -405,13 +477,14 @@ sequenceDiagram
     participant BR as Broker
     participant B as Agent B (delegate)
 
-    A->>BR: POST /v1/delegate<br/>Bearer: agent-a-token<br/>{"delegate_to", "scope", "ttl"}
+    A->>BR: POST /v1/delegate<br/>Bearer: agent-a-token, DPoP: proof (A's key)<br/>{"delegate_to", "scope", "ttl"}
     BR->>BR: Verify Bearer (ValMw)
+    BR->>BR: Check key proof against cnf.jkt
     BR->>BR: Check depth < 5
     BR->>BR: ScopeIsSubset(requested, delegator)
     BR->>BR: Verify delegate agent exists
     BR->>BR: Sign DelegRecord, compute chain_hash
-    BR->>BR: Issue JWT (sub=agentB, attenuated scope)
+    BR->>BR: Issue JWT (sub=agentB, attenuated scope, cnf=B's key)
     BR-->>A: {"access_token", "delegation_chain"}
     A->>B: Deliver delegated token
 ```
@@ -447,16 +520,19 @@ Each `DelegRecord`:
 |---|---|---|
 | 400 | `invalid_request` | Missing `delegate_to` or `scope` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
+| 401 | `unauthorized`, `error_code` `invalid_key_proof` | The token names a key and the key proof is missing or invalid (checked before the body). Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. No token is issued. |
 | 403 | `forbidden` | The caller is not an agent (operator or app token). Detail: `"only agents can delegate"`. No token is issued; the attempt is audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | `delegate_to` is the caller itself or an agent already in the caller's delegation chain. Detail: `"an agent cannot delegate to itself or back along its chain"`. Audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. |
 | 403 | `scope_violation` | Requested scope exceeds delegator's scope, includes an `admin:` or `app:` scope, or depth limit (5) exceeded |
 | 404 | `not_found` | Delegate agent not registered |
-| 500 | `internal_error` | Delegation failed |
+| 500 | `internal_error` | Delegation failed (including a receiving agent whose stored key is not a usable Ed25519 key) |
 
 ```bash
+# DPOP: a proof for POST http://localhost:8080/v1/delegate, signed with the delegator's key
 curl -X POST http://localhost:8080/v1/delegate \
   -H "Authorization: Bearer <delegator-token>" \
+  -H "DPoP: $DPOP" \
   -H "Content-Type: application/json" \
   -d '{
     "delegate_to": "spiffe://agentwrit.local/agent/orch/task/instance2",
@@ -628,7 +704,7 @@ Each `AuditEvent`:
 |---|---|---|
 | `id` | string | Sequential ID (`evt-000001`) |
 | `timestamp` | string | RFC3339 timestamp |
-| `event_type` | string | One of 26 event types |
+| `event_type` | string | One of 27 event types |
 | `agent_id` | string | Agent SPIFFE ID (if applicable) |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
@@ -641,7 +717,7 @@ Each `AuditEvent`:
 | `hash` | string | SHA-256 hex hash of this event |
 | `prev_hash` | string | SHA-256 hex hash of the previous event |
 
-The 26 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
+The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
 | Event Type | Description |
 |---|---|
@@ -650,6 +726,7 @@ The 26 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
+| `key_proof_failed` | Renew, release or delegate of a token that names a key was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
 | `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
 
 **Error responses:**
@@ -901,7 +978,7 @@ curl -X POST http://localhost:8080/v1/app/auth \
 
 Agent self-revocation. An authenticated agent surrenders its credential by revoking its own token's JTI. This is a task-completion signal — the agent is done and no longer needs its token.
 
-**Auth:** Bearer token (any valid token — no admin scope required)
+**Auth:** Bearer token (any valid token — no admin scope required). An agent token that names a key (`cnf.jkt`) also needs a [key proof](#key-proof-dpop-header) in the `DPoP` header, signed with that key, so a copied token cannot be used to cancel the agent's work. Operator and app tokens, and agent tokens issued before key binding, are released without a proof.
 
 **Request body:** None (the Bearer token in the Authorization header identifies the token to release)
 
@@ -912,6 +989,7 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 | Status | Type | Condition |
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
+| 401 | `unauthorized`, `error_code` `invalid_key_proof` | The token names a key and the key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. The token is not released. |
 | 403 | `insufficient_scope` | Token already revoked |
 | 503 | `service_unavailable` | The release could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is still valid; release it again until you get 204. |
 
@@ -920,8 +998,10 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 **Audit event:** `token_released` with the agent's SPIFFE ID and JTI.
 
 ```bash
+# DPOP: a proof for POST http://localhost:8080/v1/token/release and this token
 curl -X POST http://localhost:8080/v1/token/release \
-  -H "Authorization: Bearer eyJ..."
+  -H "Authorization: Bearer eyJ..." \
+  -H "DPoP: $DPOP"
 ```
 
 ---
@@ -1030,11 +1110,14 @@ All tokens issued by AgentWrit use EdDSA (Ed25519) signing with compact JWT seri
 | `Nbf` | `nbf` | int64 | Not-before timestamp (Unix seconds) |
 | `Iat` | `iat` | int64 | Issued-at timestamp (Unix seconds) |
 | `Jti` | `jti` | string | Unique token ID (32 hex chars from 16 random bytes) |
+| `Sid` | `sid` | string | Agent session ID, set at registration and kept on renewal (agent tokens only; optional) |
+| `SessionExp` | `session_exp` | int64 | Session hard end (Unix seconds); no token of the session is valid after it (agent tokens only; optional) |
 | `Scope` | `scope` | string[] | Granted scopes |
 | `TaskId` | `task_id` | string | Task identifier (optional) |
 | `OrchId` | `orch_id` | string | Orchestration identifier (optional) |
 | `DelegChain` | `delegation_chain` | DelegRecord[] | Delegation provenance chain (optional) |
 | `ChainHash` | `chain_hash` | string | SHA-256 hex hash of delegation chain (optional) |
+| `Cnf` | `cnf` | object | `{"jkt": "<thumbprint>"}`: RFC 7638 thumbprint of the key the token is bound to (agent tokens only, including delegated ones, where it names the receiver's key; optional) |
 
 ### Token Format
 
@@ -1051,7 +1134,7 @@ base64url({"alg":"EdDSA","typ":"JWT"}).base64url(claims).base64url(ed25519_signa
 | Error Type | Status | Description |
 |---|---|---|
 | `invalid_request` | 400 | Malformed JSON, missing required fields, invalid scope format, invalid TTL |
-| `unauthorized` | 401 | Bad credentials, invalid/expired/consumed token or launch token |
+| `unauthorized` | 401 | Bad credentials, invalid/expired/consumed token or launch token. With `error_code` `invalid_key_proof` and header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`: the [key proof](#key-proof-dpop-header) on renew, release or delegate is missing or invalid |
 | `scope_violation` | 403 | Requested scope exceeds allowed scope |
 | `insufficient_scope` | 403 | Bearer token lacks required scope for endpoint |
 | `not_found` | 404 | Agent or resource not found |

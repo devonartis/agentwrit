@@ -65,7 +65,8 @@ Token Issuance (called by Register, Renew, admin auth, app auth):
     1. TTL resolution: req.TTL > 0 ? req.TTL : cfg.DefaultTTL (300s)
     2. MaxTTL clamping: if cfg.MaxTTL > 0 && ttl > cfg.MaxTTL → ttl = cfg.MaxTTL
     3. Generate JTI: 16 random bytes → 32-char hex string
-    4. Build TknClaims: iss, sub, aud, exp, nbf, iat, jti, scope, task_id, orch_id, sid, delegation_chain, chain_hash
+    4. Build TknClaims: iss, sub, aud, exp, nbf, iat, jti, scope, task_id, orch_id, sid, session_exp, cnf, delegation_chain, chain_hash
+       (cnf.jkt names the agent's key: set by Register for the registering agent, by Delegate for the receiver)
     5. Sign: EdDSA (Ed25519) over base64url(header).base64url(claims)
     6. JWT header includes kid (RFC 7638 JWK Thumbprint of signing public key)
     ← Returns {access_token, expires_in, token_type, claims}
@@ -81,11 +82,13 @@ Token Verification (called on every authenticated request):
     ← Returns TknClaims or error
 
 Token Renewal:
+  → internal/handler/renew_hdl.go: owner checks, then the key proof
+    (no cnf → 401 "token renewal failed"; bad proof → 401 invalid_key_proof)
   → internal/token/tkn_svc.go:Renew()
     1. Verify(tokenStr) — full verification pipeline
     2. revoker.RevokeByJTI(claims.Jti) — revoke predecessor BEFORE issuing new token
     3. Compute originalTTL = claims.Exp - claims.Iat (preserve launch-time TTL)
-    4. Issue(TTL: originalTTL) — new token with same sub, scope, task, orch, delegation chain, TTL
+    4. Issue(TTL: originalTTL) — new token with same sub, scope, task, orch, delegation chain, cnf, TTL
        MaxTTL clamp still applies in Issue()
     ← Returns new IssueResp
 ```
@@ -97,7 +100,7 @@ Token Renewal:
 | `internal/token/tkn_svc.go:105` | `Issue()` — token creation with TTL clamping |
 | `internal/token/tkn_svc.go:158` | `Verify()` — 6-step verification pipeline |
 | `internal/token/tkn_svc.go:218` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
-| `internal/token/tkn_svc.go:59` | `computeKid()` — RFC 7638 JWK Thumbprint |
+| `internal/token/tkn_svc.go:118` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
 | `internal/token/tkn_claims.go:61` | `Validate()` — claim-level checks (exp, nbf, iss, sub, jti) |
 | `internal/token/revoker.go` | `Revoker` interface — breaks circular dependency |
 | `internal/cfg/cfg.go:63` | `MaxTTL` field — `AA_MAX_TTL` env var (default 86400) |
@@ -199,6 +202,7 @@ Predecessor revocation on renewal:
 Agent self-revocation:
   → internal/handler/release_hdl.go:ServeHTTP()
     POST /v1/token/release — agent revokes its own JTI (task completion signal)
+    A token with cnf first passes the key proof (internal/handler/key_proof_hdl.go → authz.KeyProofChecker)
 
 JTI pruning (background):
   → cmd/broker/main.go (goroutine, 60s ticker)
@@ -214,7 +218,7 @@ JTI pruning (background):
 | `internal/revoke/rev_svc.go:67` | `IsRevoked()` — checks all 4 levels |
 | `internal/revoke/rev_svc.go:133` | `RevokeByJTI()` — implements `token.Revoker` interface |
 | `internal/token/revoker.go` | `Revoker` interface — `RevokeByJTI()` + `IsRevoked()` |
-| `internal/handler/release_hdl.go` | `POST /v1/token/release` — self-revocation |
+| `internal/handler/release_hdl.go` | `POST /v1/token/release` — self-revocation (with key proof for a token with `cnf`) |
 | `internal/handler/revoke_hdl.go` | `POST /v1/revoke` — admin revocation |
 
 ---
@@ -241,7 +245,7 @@ Querying events:
     ← Returns paginated AuditEvent array
 ```
 
-### 26 Event Types
+### 27 Event Types
 
 | Category | Events |
 |----------|--------|
@@ -249,7 +253,7 @@ Querying events:
 | Launch tokens | `launch_token_issued`, `launch_token_denied`, `launch_token_reused` |
 | Registration | `agent_registered`, `registration_policy_violation` |
 | Token lifecycle | `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed` |
-| Enforcement | `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation` |
+| Enforcement | `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `key_proof_failed` |
 | Delegation | `delegation_created` |
 | Resource access | `resource_accessed` |
 | App lifecycle | `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited` |
@@ -260,7 +264,7 @@ Querying events:
 | File | What it does |
 |------|-------------|
 | `internal/audit/audit_log.go:168` | `Record()` — append event with hash chain |
-| `internal/audit/audit_log.go:29-60` | 26 event type constants |
+| `internal/audit/audit_log.go:32-61` | 27 event type constants |
 | `internal/audit/audit_log.go:65` | `AuditEvent` struct — 14 fields including hash chain |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
 
@@ -325,6 +329,8 @@ Built as a Go API and covered by unit tests, but **not wired into the running br
 ```
 POST /v1/delegate
   → internal/handler/deleg_hdl.go:ServeHTTP()
+    Key proof first, before the body is read, for a token with cnf
+    (internal/handler/key_proof_hdl.go → internal/authz/key_proof.go:KeyProofChecker.Check)
     → internal/deleg/deleg_svc.go:Delegate()
       1. Verify caller's token
       2. Check delegation depth (max 5 hops)
@@ -333,7 +339,8 @@ POST /v1/delegate
          Signed with broker's Ed25519 key
       5. Append to delegation_chain
       6. Compute chain_hash: SHA-256 of JSON-serialized chain
-      7. Issue new token with narrowed scope + updated chain + chain_hash
+      7. Issue new token with narrowed scope + updated chain + chain_hash,
+         and cnf.jkt = thumbprint of the receiving agent's registered key
       ← Returns {access_token, expires_in, delegation_chain}
 ```
 
@@ -343,10 +350,13 @@ POST /v1/delegate
 |------|-------------|
 | `internal/deleg/deleg_svc.go:82` | `Delegate()` — scope attenuation + chain building |
 | `internal/token/tkn_claims.go:47` | `DelegRecord` struct — chain entry |
-| `internal/handler/deleg_hdl.go` | `POST /v1/delegate` — HTTP handler |
+| `internal/handler/deleg_hdl.go` | `POST /v1/delegate` — HTTP handler; checks the key proof before the body |
+| `internal/authz/key_proof.go` | `KeyProofChecker` — checks the `DPoP` key proof on renew, release and delegate |
+| `internal/handler/key_proof_hdl.go` | `requireKeyProof()` — runs the check and writes the 401 `invalid_key_proof` refusal |
 
 ### Security Properties
 
+- Delegation needs a key proof signed with the giver's registered key; the new token names the receiver's key
 - Scope can never expand (same or narrower, never wider)
 - Max delegation depth: 5 hops
 - Each chain entry is signed with the broker's Ed25519 key
@@ -418,7 +428,7 @@ Error responses:
 Here's what happens when an agent makes an authenticated API call, showing every component that fires:
 
 ```
-Agent → POST /v1/delegate (with Bearer token, requesting scope narrowing)
+Agent → POST /v1/delegate (with Bearer token and key proof, requesting scope narrowing)
 
 Component 8: LoggingMiddleware records request start (obs)
 Component 8: RequestIDMiddleware assigns X-Request-ID (problemdetails)
@@ -429,8 +439,9 @@ Component 2: TknSvc.Verify() runs 6-step pipeline (format, alg, kid, sig, claims
 Component 4: Revoker.IsRevoked() checks 4 levels (inside Verify)
 Component 3: ValMw checks audience
 Component 3: Claims injected into context
+Component 1: KeyProofChecker.Check() verifies the DPoP proof against cnf.jkt (before the body is read)
 Component 7: DelegSvc.Delegate() checks depth, enforces scope attenuation, builds chain
-Component 2: TknSvc.Issue() creates new token with narrowed scope
+Component 2: TknSvc.Issue() creates new token with narrowed scope, bound to the receiver's key
 Component 5: AuditLog.Record("delegation_created", ...) with hash chain
 Component 8: LoggingMiddleware records response (status, latency)
 Component 8: Prometheus metrics updated (request_duration, tokens_issued)

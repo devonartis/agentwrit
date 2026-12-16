@@ -63,6 +63,11 @@ type IssueReq struct {
 	// comes from the signed token, never from the current config: a restart
 	// or a changed AA_MAX_SESSION_TTL cannot move it.
 	SessionExp int64
+	// Cnf, when set, binds the token to an agent key (P0-2): copied into
+	// the cnf claim as given. Set by IdSvc.Register (the key just verified),
+	// DelegSvc.Delegate (the receiving agent's stored key) and Renew (the
+	// presented token's value). Nil for operator and app tokens.
+	Cnf *Cnf
 }
 
 // ErrNotAfterPassed is returned by [TknSvc.Issue] when NotAfter is already
@@ -102,8 +107,15 @@ type jwtHeader struct {
 	Kid string `json:"kid,omitempty"`
 }
 
-// computeKid returns the RFC 7638 JWK Thumbprint of an Ed25519 public key.
-func computeKid(pub ed25519.PublicKey) string {
+// Thumbprint returns the RFC 7638 JWK Thumbprint of an Ed25519 public key:
+// base64url (no padding) SHA-256 of {"crv":"Ed25519","kty":"OKP","x":"..."}.
+//
+// Used for two different keys: the broker's own signing key (the JWT kid
+// header, NewTknSvc) and an agent's registered key (cnf.jkt, P0-2), which
+// IdSvc and DelegSvc put in agent tokens and authz.KeyProofChecker compares
+// against the key in a proof. One computation, so a client that can work
+// out one can work out the other.
+func Thumbprint(pub ed25519.PublicKey) string {
 	x := base64.RawURLEncoding.EncodeToString(pub)
 	canonical := `{"crv":"Ed25519","kty":"OKP","x":"` + x + `"}`
 	h := sha256.Sum256([]byte(canonical))
@@ -147,7 +159,7 @@ func (s *TknSvc) SetRevoker(r Revoker) {
 // verification (Verify) of all tokens. The kid (Key ID) is computed as
 // the RFC 7638 JWK Thumbprint of the public key.
 func NewTknSvc(signingKey ed25519.PrivateKey, pubKey ed25519.PublicKey, c cfg.Cfg) *TknSvc {
-	kid := computeKid(pubKey)
+	kid := Thumbprint(pubKey)
 	return &TknSvc{
 		signingKey: signingKey,
 		pubKey:     pubKey,
@@ -218,6 +230,7 @@ func (s *TknSvc) Issue(req IssueReq) (*IssueResp, error) {
 		OrchId:     req.OrchId,
 		DelegChain: req.DelegChain,
 		ChainHash:  req.ChainHash,
+		Cnf:        req.Cnf,
 	}
 
 	tokenStr, err := s.sign(claims)
@@ -379,6 +392,9 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 		TTL:        originalTTL,
 		DelegChain: claims.DelegChain,
 		ChainHash:  claims.ChainHash,
+		// P0-2: the renewed token stays bound to the same key. RenewHdl has
+		// already checked a proof made with it before calling Renew.
+		Cnf: claims.Cnf,
 	})
 	// Only reachable if the session's last second ticked over between Verify
 	// and Issue; the predecessor is already revoked by then (same known gap

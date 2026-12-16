@@ -47,7 +47,7 @@ func TestDelegHdl_OnlyAgents(t *testing.T) {
 			if err := st.SaveAgent(store.AgentRecord{AgentID: delegate, PublicKey: []byte("k"), Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
 				t.Fatalf("save agent: %v", err)
 			}
-			hdl := handler.NewDelegHdl(deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv))
+			hdl := handler.NewDelegHdl(deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv), fixtureKeyProof())
 
 			body, _ := json.Marshal(deleg.DelegReq{DelegateTo: delegate, Scope: tc.scope, TTL: 60})
 			req := httptest.NewRequest("POST", "/v1/delegate", strings.NewReader(string(body)))
@@ -89,7 +89,7 @@ func TestDelegHdl_NotToItself(t *testing.T) {
 	if err := st.SaveAgent(store.AgentRecord{AgentID: self, PublicKey: []byte("k"), Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
 		t.Fatalf("save agent: %v", err)
 	}
-	hdl := handler.NewDelegHdl(deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv))
+	hdl := handler.NewDelegHdl(deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv), fixtureKeyProof())
 
 	body, _ := json.Marshal(deleg.DelegReq{DelegateTo: self, Scope: []string{"read:data:*"}, TTL: 30})
 	req := httptest.NewRequest("POST", "/v1/delegate", strings.NewReader(string(body)))

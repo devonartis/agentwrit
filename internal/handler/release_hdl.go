@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/devonartis/agentwrit/internal/audit"
@@ -16,20 +17,31 @@ import (
 // presents its Bearer token and the handler revokes the token's JTI,
 // effectively surrendering the credential. This is a self-revocation —
 // no admin scope required.
+//
+// P0-2: releasing an agent token bound to a key needs proof of that key, so
+// a copied token cannot be used to cancel the real agent's work. Tokens
+// without cnf (operator, app, and agent tokens issued before P0-2) are
+// released as before (D4).
 type ReleaseHdl struct {
 	revSvc   *revoke.RevSvc
 	auditLog *audit.AuditLog
+	keyProof KeyProof
 }
 
-// NewReleaseHdl creates a new token release handler.
-func NewReleaseHdl(revSvc *revoke.RevSvc, auditLog *audit.AuditLog) *ReleaseHdl {
-	return &ReleaseHdl{revSvc: revSvc, auditLog: auditLog}
+// NewReleaseHdl creates a new token release handler. keyProof checks the
+// proof of the agent's key (P0-2); nil refuses every bound token.
+func NewReleaseHdl(revSvc *revoke.RevSvc, auditLog *audit.AuditLog, keyProof KeyProof) *ReleaseHdl {
+	return &ReleaseHdl{revSvc: revSvc, auditLog: auditLog, keyProof: keyProof}
 }
 
 func (h *ReleaseHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	claims := authz.ClaimsFromContext(r.Context())
 	if claims == nil {
 		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "missing authentication", r.URL.Path)
+		return
+	}
+
+	if err := requireKeyProof(w, r, h.keyProof, claims); err != nil && !errors.Is(err, authz.ErrNoKeyBinding) {
 		return
 	}
 

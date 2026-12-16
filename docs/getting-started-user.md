@@ -285,8 +285,16 @@ output = {
 }
 print(json.dumps(output, indent=2))
 
-# Save for the next step
+# Keep the private key: the agent's token will name this key, and renewing,
+# releasing or delegating later needs a proof signed with it. Saved readable
+# by you only; never commit or share this file.
 import os
+from cryptography.hazmat.primitives.serialization import PrivateFormat, NoEncryption
+fd = os.open('agent-key.pem', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+with os.fdopen(fd, 'wb') as f:
+    f.write(private_key.private_bytes(Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()))
+
+# Save for the next step
 print(f"\nExport these for step 5:", file=os.sys.stderr)
 print(f"PUBLIC_KEY={pub_b64}", file=os.sys.stderr)
 print(f"SIGNATURE={sig_b64}", file=os.sys.stderr)
@@ -298,6 +306,8 @@ Save the output values:
 PUBLIC_KEY="<base64-encoded-public-key>"
 SIGNATURE="<base64-encoded-signature>"
 ```
+
+The private key is now in `agent-key.pem`. The token you get in step 5 names this key: renewing, releasing or delegating that token needs a proof signed with it (see [API: Key proof](api.md#key-proof-dpop-header) and [Common Tasks](common-tasks.md#build-a-key-proof)), so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Delete the file when you are done with the agent.
 
 ### Step 5: Agent Registration
 

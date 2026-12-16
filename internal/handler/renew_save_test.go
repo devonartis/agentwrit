@@ -48,7 +48,7 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 	valMw := authz.NewValMw(tknSvc, revSvc, auditLog, "")
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog)))
+	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())))
 
 	resp, err := tknSvc.Issue(token.IssueReq{
 		Sub:    "spiffe://test.local/agent/orch-1/task-1/abc",
@@ -58,6 +58,8 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 		TTL:    300,
 		// Only a token with a session can be renewed (P0-3).
 		StartSession: true,
+		// Bound to the fixture key; renewReq sends a proof with it (P0-2).
+		Cnf: fixtureCnf(),
 	})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
@@ -68,6 +70,7 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 func renewReq(h http.Handler, tok string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	req.Header.Set("Authorization", "Bearer "+tok)
+	withProof(req, fixtureAgentPriv, tok)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
