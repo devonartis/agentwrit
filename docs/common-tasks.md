@@ -1317,7 +1317,7 @@ except requests.exceptions.RequestException as e:
 |--------|---------|--------|
 | 400 | Invalid policy (e.g., empty allowed_scope) | Verify `allowed_scope` is not empty and contains valid scope strings |
 | 401 | App token invalid or expired | Sign in again with `POST /v1/app/auth` and get a fresh app token |
-| 403 | Policy violates constraints | Check that `allowed_scope` is inside the app's scope ceiling and `max_ttl` is not excessive (max: 900s) |
+| 403 | Policy violates constraints | Check that `allowed_scope` is inside the app's scope ceiling and holds no `admin:` or `app:` scope |
 
 ---
 
