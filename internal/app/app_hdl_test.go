@@ -600,3 +600,43 @@ func TestHandleUpdateApp_TTLOutOfBounds(t *testing.T) {
 		t.Fatalf("expected 400, got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+// TestHandleApps_ReservedScope_400 pins the P0-6 contract for the operator's
+// app routes: a reserved permission in the limit is 400 invalid_request with
+// the agreed wording, on register and on update.
+func TestHandleApps_ReservedScope_400(t *testing.T) {
+	mux, appSvc := newTestAppMux(t)
+	tok := getAdminToken(t, mux)
+	reg, err := appSvc.RegisterApp("plain-app", []string{"read:data:*"}, "admin", 0)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   map[string]any
+	}{
+		{"register", http.MethodPost, "/v1/admin/apps", map[string]any{"name": "bad-app", "scopes": []string{"admin:revoke:*"}}},
+		{"update", http.MethodPut, "/v1/admin/apps/" + reg.AppID, map[string]any{"scopes": []string{"read:data:*", "admin:revoke:*"}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := authReq(t, mux, tc.method, tc.path, tc.body, tok)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400; body %s", rec.Code, rec.Body.String())
+			}
+			var p struct {
+				Type   string `json:"type"`
+				Detail string `json:"detail"`
+			}
+			if err := json.NewDecoder(rec.Body).Decode(&p); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if !strings.HasSuffix(p.Type, "invalid_request") || p.Detail != "admin and app permissions cannot be in an app's limit" {
+				t.Errorf("type %q detail %q, want invalid_request and the agreed wording", p.Type, p.Detail)
+			}
+		})
+	}
+}
