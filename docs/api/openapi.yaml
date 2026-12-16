@@ -350,8 +350,8 @@ paths:
         registration. Requires Bearer token with app:launch-tokens:* scope (obtained
         via POST /v1/app/auth). The requested scopes must be a subset of the app's
         scope ceiling — attempts to exceed the ceiling are rejected with 403.
-        Only app tokens may call it (the operator's own route, POST /v1/admin/launch-tokens,
-        was removed in December 2026 and answers 404), and admin: or app: scopes can never
+        Only app tokens may call it (the operator's own launch-token route was removed
+        in December 2026 and answers 404), and admin: or app: scopes can never
         be put in a launch token (403 forbidden), even if a stored ceiling holds one.
       operationId: createLaunchTokenApp
       security:
