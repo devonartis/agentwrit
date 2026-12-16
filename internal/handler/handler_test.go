@@ -882,8 +882,8 @@ func TestRegister_LaunchTokenReplay(t *testing.T) {
 
 // TestRegister_LaunchTokenReplayAnswerUnchangedAndAudited pins NEW-BP-A8 at
 // the route: the caller's answer to a reused launch token is exactly what it
-// was before (401, same detail, private #48 not made worse), and the reuse is
-// in the audit log as launch_token_reused/denied.
+// was before (401, same type and detail), and the reuse is in the audit log
+// as launch_token_reused/denied.
 func TestRegister_LaunchTokenReplayAnswerUnchangedAndAudited(t *testing.T) {
 	b := newTestBroker(t)
 	lt := createLaunchToken(t, b)
@@ -914,6 +914,9 @@ func TestRegister_LaunchTokenReplayAnswerUnchangedAndAudited(t *testing.T) {
 	var prob map[string]any
 	if err := json.Unmarshal(rr.Body.Bytes(), &prob); err != nil {
 		t.Fatalf("decode problem: %v", err)
+	}
+	if prob["type"] != "urn:agentwrit:error:unauthorized" {
+		t.Errorf("type = %v, want urn:agentwrit:error:unauthorized", prob["type"])
 	}
 	if prob["detail"] != "launch token: launch token already consumed" {
 		t.Errorf("detail = %v, want the unchanged text", prob["detail"])

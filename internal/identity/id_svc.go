@@ -141,8 +141,9 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	ltRec, err := s.store.GetLaunchToken(req.LaunchToken)
 	if err != nil {
 		// A used token answers ErrTokenConsumed, or ErrTokenExpired once its
-		// lifetime is over; both are a reuse (NEW-BP-A8). Unknown tokens are
-		// not looked up or logged: sending one needs no secret (N7).
+		// lifetime is over; both are a reuse (NEW-BP-A8). Unknown strings are
+		// not logged: sending one needs no secret, so logging it would let
+		// anyone add entries.
 		if errors.Is(err, store.ErrTokenConsumed) || errors.Is(err, store.ErrTokenExpired) {
 			s.auditLaunchTokenReuse(req.LaunchToken)
 		}
@@ -302,38 +303,57 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	}, nil
 }
 
+// launchTokenReuseLogEvery is how often a reuse of one launch token may be
+// written to the audit log after its first reuse (see auditLaunchTokenReuse).
+const launchTokenReuseLogEvery = 60 * time.Second
+
 // auditLaunchTokenReuse records launch_token_reused/denied when the refused
 // launch token was one that had already been used (NEW-BP-A8, blueprint v1.4
 // C1: "Any attempt to reuse the launch token is rejected and logged as a
 // security event"). Called from Register's two refusal points for a used
 // token: the first lookup, and the consume step a race loser fails at.
 //
-// The caller (anyone who holds a copy of the token, presumed not the intended
-// agent) gets the same answer as before; this only writes the log. What goes
-// in, and why:
-//   - the app the token belonged to and when it was first used, both read
-//     from the store, so the operator can find the agent_registered entry of
-//     the agent that used it legitimately;
-//   - never the token value (it is a secret) and no caller text (orch_id,
-//     task_id): those are attacker-chosen, and a used record stays in memory,
-//     so caller text would make one stolen token an unbounded way to write
-//     large entries (private #41, hunt-app N7).
+// Who reaches this: anyone holding a copy of a used launch token, on
+// POST /v1/register, with no other credential. The reuse check runs before
+// the nonce and signature checks, so the attempt is logged even when the rest
+// of the request is junk. The caller is presumed not to be the intended agent.
 //
-// A token that is not stored as used (never used, or unknown) writes nothing.
+// Boundaries:
+//   - The caller's answer (status and text) is deliberately unchanged; this
+//     only writes the log.
+//   - The entry holds the app the token belonged to and when it was first
+//     used, both read from the store, so the operator can find the
+//     agent_registered entry of the agent that used it legitimately. Never
+//     the token value (it is a secret) and no caller text (orch_id, task_id):
+//     those values are chosen by the caller, and leaving them out keeps every
+//     entry small and fixed in shape.
+//   - Limit: the first reuse of a token is always logged; after that at most
+//     one entry per token per launchTokenReuseLogEvery, carrying
+//     suppressed=<n>, the reuses not logged since the previous entry
+//     (SqlStore.RecordLaunchTokenReuse). A used token stays in memory until
+//     the broker restarts, so without the limit one copy could add entries
+//     without end. A restart also ends reuse detection: the token is then
+//     unknown.
+//   - A token that expired without being used writes nothing: that is not a
+//     reuse, and it is most often an agent that started too late. An unknown
+//     string writes nothing either.
+//   - The consume step does not recheck expiry; this helper does not change
+//     that.
 func (s *IdSvc) auditLaunchTokenReuse(launchToken string) {
 	if s.auditLog == nil {
 		return
 	}
-	appID, usedAt, ok := s.store.LookupConsumedLaunchToken(launchToken)
-	if !ok {
+	r, ok := s.store.RecordLaunchTokenReuse(launchToken, time.Now(), launchTokenReuseLogEvery)
+	if !ok || !r.Log {
 		return
 	}
+	appID := r.AppID
 	if appID == "" {
 		appID = "none"
 	}
 	s.auditLog.Record(audit.EventLaunchTokenReused, "", "", "",
-		fmt.Sprintf("launch token reuse refused app_id=%s first_used_at=%s",
-			appID, usedAt.UTC().Format(time.RFC3339)),
+		fmt.Sprintf("launch token reuse refused app_id=%s first_used_at=%s suppressed=%d",
+			appID, r.FirstUsedAt.UTC().Format(time.RFC3339), r.Suppressed),
 		audit.WithOutcome("denied"))
 }
 

@@ -258,9 +258,9 @@ Querying events:
 
 | File | What it does |
 |------|-------------|
-| `internal/audit/audit_log.go:164` | `Record()` — append event with hash chain |
+| `internal/audit/audit_log.go:168` | `Record()` — append event with hash chain |
 | `internal/audit/audit_log.go:29-60` | 26 event type constants |
-| `internal/audit/audit_log.go:62` | `AuditEvent` struct — 14 fields including hash chain |
+| `internal/audit/audit_log.go:65` | `AuditEvent` struct — 14 fields including hash chain |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
 
 ### Tamper Evidence
