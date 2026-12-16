@@ -1812,6 +1812,7 @@ except Exception as e:
 | `delegation_created` | Token delegated from one agent to another |
 | `agent_registered` | New agent registered with broker |
 | `launch_token_issued` | Launch token created by operator |
+| `launch_token_reused` | A used launch token was presented again (outcome `denied`; detail names the app); a likely leaked launch token |
 | `admin_auth` | Admin authentication occurred |
 
 **Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute `SHA256(prev_hash | id | timestamp | event_type | agent_id | task_id | orch_id | detail)` for each event and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.

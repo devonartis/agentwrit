@@ -185,6 +185,85 @@ func TestConsumeLaunchToken_NotFound(t *testing.T) {
 	}
 }
 
+// TestLookupConsumedLaunchToken pins NEW-BP-A8: registration asks the store
+// whether a refused launch token was one that had already been used, and for
+// which app, so the reuse can be audited. Only a stored, consumed record
+// answers ok, whether or not it has also expired since.
+func TestLookupConsumedLaunchToken(t *testing.T) {
+	now := time.Now().UTC()
+	usedAt := now.Add(-10 * time.Second)
+
+	tests := []struct {
+		name       string
+		rec        *LaunchTokenRecord
+		lookup     string
+		wantOK     bool
+		wantAppID  string
+		wantUsedAt time.Time
+	}{
+		{name: "unknown token", lookup: "never-saved", wantOK: false},
+		{
+			name:   "saved, not consumed",
+			rec:    &LaunchTokenRecord{Token: "fresh", AppID: "app-a", ExpiresAt: now.Add(30 * time.Second)},
+			lookup: "fresh", wantOK: false,
+		},
+		{
+			name:   "consumed, still inside its lifetime",
+			rec:    &LaunchTokenRecord{Token: "used", AppID: "app-a", ExpiresAt: now.Add(30 * time.Second), ConsumedAt: &usedAt},
+			lookup: "used", wantOK: true, wantAppID: "app-a", wantUsedAt: usedAt,
+		},
+		{
+			name:   "consumed, then expired",
+			rec:    &LaunchTokenRecord{Token: "used-late", AppID: "app-b", ExpiresAt: now.Add(-1 * time.Second), ConsumedAt: &usedAt},
+			lookup: "used-late", wantOK: true, wantAppID: "app-b", wantUsedAt: usedAt,
+		},
+		{
+			name:   "expired, never consumed",
+			rec:    &LaunchTokenRecord{Token: "unused-late", AppID: "app-c", ExpiresAt: now.Add(-1 * time.Second)},
+			lookup: "unused-late", wantOK: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			st := NewSqlStore()
+			if tc.rec != nil {
+				_ = st.SaveLaunchToken(*tc.rec) //nolint:errcheck // test setup
+			}
+			appID, consumedAt, ok := st.LookupConsumedLaunchToken(tc.lookup)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			if !ok {
+				return
+			}
+			if appID != tc.wantAppID {
+				t.Errorf("appID = %q, want %q", appID, tc.wantAppID)
+			}
+			if !consumedAt.Equal(tc.wantUsedAt) {
+				t.Errorf("consumedAt = %v, want %v", consumedAt, tc.wantUsedAt)
+			}
+		})
+	}
+}
+
+// TestLookupConsumedLaunchToken_AfterConsume checks the real consume path sets
+// what the lookup reports.
+func TestLookupConsumedLaunchToken_AfterConsume(t *testing.T) {
+	st := NewSqlStore()
+	_ = st.SaveLaunchToken(LaunchTokenRecord{Token: "lt", AppID: "app-x", ExpiresAt: time.Now().Add(30 * time.Second)}) //nolint:errcheck // test setup
+	before := time.Now()
+	if err := st.ConsumeLaunchToken("lt"); err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	appID, consumedAt, ok := st.LookupConsumedLaunchToken("lt")
+	if !ok || appID != "app-x" {
+		t.Fatalf("lookup = (%q, %v, %v), want app-x, ok", appID, consumedAt, ok)
+	}
+	if consumedAt.Before(before) || consumedAt.After(time.Now()) {
+		t.Errorf("consumedAt %v outside the consume window", consumedAt)
+	}
+}
+
 func TestSaveLaunchToken_PreservesAppID(t *testing.T) {
 	st := NewSqlStore()
 

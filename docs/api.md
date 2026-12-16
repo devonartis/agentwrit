@@ -318,7 +318,7 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Malformed JSON or missing required fields |
-| 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key |
+| 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key. A launch token that was already used, presented again before or after it expired, is also recorded in the audit trail as `launch_token_reused` |
 | 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
 | 500 | `internal_error` | Unexpected failure |
 
@@ -620,7 +620,7 @@ Each `AuditEvent`:
 |---|---|---|
 | `id` | string | Sequential ID (`evt-000001`) |
 | `timestamp` | string | RFC3339 timestamp |
-| `event_type` | string | One of 25 event types |
+| `event_type` | string | One of 26 event types |
 | `agent_id` | string | Agent SPIFFE ID (if applicable) |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
@@ -633,7 +633,7 @@ Each `AuditEvent`:
 | `hash` | string | SHA-256 hex hash of this event |
 | `prev_hash` | string | SHA-256 hex hash of the previous event |
 
-The 25 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
+The 26 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
 | Event Type | Description |
 |---|---|
@@ -642,6 +642,7 @@ The 25 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
+| `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=…`); it never holds the launch token or text sent by the caller. A launch token that was never valid, or that expired unused, is not recorded |
 
 **Error responses:**
 

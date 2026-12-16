@@ -203,6 +203,26 @@ func (s *SqlStore) GetLaunchToken(token string) (*LaunchTokenRecord, error) {
 	return rec, nil
 }
 
+// LookupConsumedLaunchToken reports whether token is a stored launch token
+// that has already been used, and if so which app it belonged to and when it
+// was used. Expiry is ignored on purpose: a used token presented after its
+// lifetime gets ErrTokenExpired from GetLaunchToken but is still a reuse.
+//
+// Called by identity.IdSvc.Register only after a registration was refused, to
+// audit the reuse (NEW-BP-A8). Read under the lock because ConsumeLaunchToken
+// writes ConsumedAt on the same record. It never returns the record, so the
+// caller cannot use a refused token's scope or lifetime by mistake.
+func (s *SqlStore) LookupConsumedLaunchToken(token string) (appID string, consumedAt time.Time, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	rec, found := s.launchTokens[token]
+	if !found || rec.ConsumedAt == nil {
+		return "", time.Time{}, false
+	}
+	return rec.AppID, *rec.ConsumedAt, true
+}
+
 // ConsumeLaunchToken sets the ConsumedAt timestamp on a launch token,
 // preventing it from being used again. It returns [ErrTokenNotFound] if
 // the token does not exist or [ErrTokenConsumed] if already consumed.

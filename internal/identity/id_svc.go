@@ -140,6 +140,12 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// Validate launch token
 	ltRec, err := s.store.GetLaunchToken(req.LaunchToken)
 	if err != nil {
+		// A used token answers ErrTokenConsumed, or ErrTokenExpired once its
+		// lifetime is over; both are a reuse (NEW-BP-A8). Unknown tokens are
+		// not looked up or logged: sending one needs no secret (N7).
+		if errors.Is(err, store.ErrTokenConsumed) || errors.Is(err, store.ErrTokenExpired) {
+			s.auditLaunchTokenReuse(req.LaunchToken)
+		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("launch token: %w", err)
 	}
@@ -214,6 +220,10 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// claims to be reusable is honored either. If two registrations race with
 	// one launch token, the store lets only one consume it; the other fails here.
 	if err := s.store.ConsumeLaunchToken(req.LaunchToken); err != nil {
+		// The loser of a race with one launch token: also a reuse (NEW-BP-A8).
+		if errors.Is(err, store.ErrTokenConsumed) {
+			s.auditLaunchTokenReuse(req.LaunchToken)
+		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("consume launch token: %w", err)
 	}
@@ -290,6 +300,41 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		AccessToken: issResp.AccessToken,
 		ExpiresIn:   issResp.ExpiresIn,
 	}, nil
+}
+
+// auditLaunchTokenReuse records launch_token_reused/denied when the refused
+// launch token was one that had already been used (NEW-BP-A8, blueprint v1.4
+// C1: "Any attempt to reuse the launch token is rejected and logged as a
+// security event"). Called from Register's two refusal points for a used
+// token: the first lookup, and the consume step a race loser fails at.
+//
+// The caller (anyone who holds a copy of the token, presumed not the intended
+// agent) gets the same answer as before; this only writes the log. What goes
+// in, and why:
+//   - the app the token belonged to and when it was first used, both read
+//     from the store, so the operator can find the agent_registered entry of
+//     the agent that used it legitimately;
+//   - never the token value (it is a secret) and no caller text (orch_id,
+//     task_id): those are attacker-chosen, and a used record stays in memory,
+//     so caller text would make one stolen token an unbounded way to write
+//     large entries (private #41, hunt-app N7).
+//
+// A token that is not stored as used (never used, or unknown) writes nothing.
+func (s *IdSvc) auditLaunchTokenReuse(launchToken string) {
+	if s.auditLog == nil {
+		return
+	}
+	appID, usedAt, ok := s.store.LookupConsumedLaunchToken(launchToken)
+	if !ok {
+		return
+	}
+	if appID == "" {
+		appID = "none"
+	}
+	s.auditLog.Record(audit.EventLaunchTokenReused, "", "", "",
+		fmt.Sprintf("launch token reuse refused app_id=%s first_used_at=%s",
+			appID, usedAt.UTC().Format(time.RFC3339)),
+		audit.WithOutcome("denied"))
 }
 
 // GenerateSigningKeyPair generates a new Ed25519 key pair suitable for
