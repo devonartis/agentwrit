@@ -675,6 +675,7 @@ func TestCreateLaunchToken_AppTokenTTLCeiling(t *testing.T) {
 		{"one over", 60, `,"max_ttl":61`, http.StatusBadRequest, detail60, 0},
 		{"at the limit", 60, `,"max_ttl":60`, http.StatusCreated, "", 60},
 		{"omitted is cut", 60, ``, http.StatusCreated, "", 60},
+		{"null is the same as omitted", 60, `,"max_ttl":null`, http.StatusCreated, "", 60},
 		{"zero", 60, `,"max_ttl":0`, http.StatusBadRequest, detail60, 0},
 		{"limit lowered after the app signed in", 120, `,"max_ttl":900`, http.StatusBadRequest, detail120, 0},
 		{"app with no lifetime stored", 0, ``, http.StatusBadRequest, detailUnset, 0},
@@ -705,6 +706,16 @@ func TestCreateLaunchToken_AppTokenTTLCeiling(t *testing.T) {
 				}
 				if resp.Policy.MaxTTL != tc.wantMaxTTL {
 					t.Errorf("policy.max_ttl = %d, want %d", resp.Policy.MaxTTL, tc.wantMaxTTL)
+				}
+				want := fmt.Sprintf("max_ttl=%d ", tc.wantMaxTTL)
+				audited := false
+				for _, e := range al.Events() {
+					if e.EventType == audit.EventLaunchTokenIssued && strings.Contains(e.Detail, want) {
+						audited = true
+					}
+				}
+				if !audited {
+					t.Errorf("no launch_token_issued entry with %q", want)
 				}
 				return
 			}

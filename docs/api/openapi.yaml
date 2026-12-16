@@ -363,7 +363,9 @@ paths:
         in December 2026 and answers 404), and admin: or app: scopes can never
         be put in a launch token (403 forbidden), even if a stored ceiling holds one.
         A launch token lives at most 30 seconds and works once: a ttl outside 1 to 30,
-        or single_use false, is refused with 400 invalid_request.
+        or single_use false, is refused with 400 invalid_request. So is a max_ttl below
+        1 or above the app's token_ttl ("max_ttl must be between 1 and T seconds (the
+        app's token_ttl)"), and every request from an app that has no token_ttl stored.
       operationId: createLaunchTokenApp
       security:
         - bearerAuth: ["app:launch-tokens:*"]

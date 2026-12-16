@@ -517,6 +517,8 @@ Or token is issued but with a shorter `expires_in` than requested.
 
 For agent tokens there is a second cap: no agent token ends after its session end, `AA_MAX_SESSION_TTL` seconds after registration (default 3600). A launch token with `max_ttl` above that gives a first token that ends at the session end, and renewed tokens near the end are shorter too. Raising `AA_MAX_TTL` alone does not change this; raise `AA_MAX_SESSION_TTL` (at most 2592000, 30 days) if agents legitimately need longer sessions.
 
+A launch token's `max_ttl` also cannot be above the app's `token_ttl`, so a longer agent token needs that limit raised too (`awrit app update --id <app-id> --token-ttl N`, at most 86400).
+
 **Fix:**
 
 1. **If you want longer-lived tokens, increase the ceiling:**
