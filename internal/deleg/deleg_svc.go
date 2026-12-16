@@ -57,7 +57,26 @@ var (
 	// ErrDelegatorExpired is returned when the delegating token has no time
 	// left to hand on (P0-7). DelegHdl answers 403 with this text.
 	ErrDelegatorExpired = errors.New("the delegating token has expired")
+
+	// ErrDelegateInChain is returned when the target is the caller or an
+	// agent already in the caller's delegation chain (P0-7, D2). DelegHdl
+	// answers 403 with this text.
+	ErrDelegateInChain = errors.New("an agent cannot delegate to itself or back along its chain")
 )
+
+// delegatesBack reports whether target is the delegating agent itself or
+// any agent that earlier handed this access on (P0-7, D2).
+func delegatesBack(c *token.TknClaims, target string) bool {
+	if target == c.Sub {
+		return true
+	}
+	for _, rec := range c.DelegChain {
+		if rec.Agent == target {
+			return true
+		}
+	}
+	return false
+}
 
 // recordExpiredDelegator audits a delegation refused because the giver had
 // no time left (P0-7), against the giver.
@@ -154,6 +173,21 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	currentDepth := len(delegatorClaims.DelegChain)
 	if currentDepth >= maxDelegDepth {
 		return nil, ErrDepthExceeded
+	}
+
+	// Not to itself, not back along the chain (P0-7, D2). A copy of one's own
+	// access is a spare key that outlives a cancel of the original, and
+	// A -> B -> A makes the same copy. Checked before any lookup, against the
+	// caller and every earlier holder recorded in the signed chain.
+	if delegatesBack(delegatorClaims, req.DelegateTo) {
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventScopeViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation refused | caller=%q | target=%q | an agent cannot delegate to itself or back along its chain",
+					delegatorClaims.Sub, req.DelegateTo),
+				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
+		}
+		return nil, ErrDelegateInChain
 	}
 
 	// Check scope attenuation — delegated scope MUST be subset of delegator's scope

@@ -676,3 +676,55 @@ func TestDelegate_Lifetime(t *testing.T) {
 		}
 	})
 }
+
+// TestDelegate_NotToItselfOrBackAlongChain pins P0-7 D2 (AC-05, AC-06, AC-09):
+// an agent cannot hand access to itself or to anyone already in its chain;
+// the refusal is audited against the caller. A fresh agent further on is fine.
+func TestDelegate_NotToItselfOrBackAlongChain(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local"})
+	st := store.NewSqlStore()
+	al := audit.NewAuditLog(nil)
+	delegSvc := NewDelegSvc(tknSvc, st, al, priv)
+	a, b, c := "spiffe://test/agent/o/t/a", "spiffe://test/agent/o/t/b", "spiffe://test/agent/o/t/c"
+	registerAgent(t, st, a)
+	registerAgent(t, st, b)
+	registerAgent(t, st, c)
+	ga, _ := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 300})
+
+	// To itself.
+	resp, err := delegSvc.Delegate(ga.Claims, DelegReq{DelegateTo: a, Scope: []string{"read:data:*"}, TTL: 30})
+	if !errors.Is(err, ErrDelegateInChain) || resp != nil {
+		t.Fatalf("a->a: err = %v resp = %v, want ErrDelegateInChain and no token", err, resp)
+	}
+	found := 0
+	for _, e := range al.Events() {
+		if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == a {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Errorf("want one scope_violation/denied entry for a, got %d", found)
+	}
+
+	// Back along the chain: a -> b, then b (with the delegated token) -> a.
+	rb, err := delegSvc.Delegate(ga.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 60})
+	if err != nil {
+		t.Fatalf("a->b: %v", err)
+	}
+	cb, _ := tknSvc.Verify(rb.AccessToken)
+	if _, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: a, Scope: []string{"read:data:*"}, TTL: 30}); !errors.Is(err, ErrDelegateInChain) {
+		t.Fatalf("b->a: err = %v, want ErrDelegateInChain", err)
+	}
+	// b to itself with the delegated token.
+	if _, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 30}); !errors.Is(err, ErrDelegateInChain) {
+		t.Fatalf("b->b: err = %v, want ErrDelegateInChain", err)
+	}
+	// Forward to a fresh agent is unchanged.
+	if _, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: c, Scope: []string{"read:data:*"}, TTL: 30}); err != nil {
+		t.Fatalf("b->c: %v", err)
+	}
+}
