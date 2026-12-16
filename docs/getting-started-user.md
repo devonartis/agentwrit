@@ -1,6 +1,6 @@
 # Your First Five Minutes
 
-Get a local AgentWrit broker running and issue your first agent token. By the end, you'll have walked through the full registration flow — admin authentication, launch token creation, challenge-response identity, and token issuance.
+Get a local AgentWrit broker running and issue your first agent token. By the end, you'll have walked through the full registration flow — admin authentication, app registration and launch token creation, challenge-response identity, and token issuance.
 
 **Prerequisites:** Docker, curl, and basic terminal familiarity. About 15 minutes.
 
@@ -19,7 +19,7 @@ AgentWrit serves three different personas. Which one are you?
 | If you are... | Read this | Why |
 |---------------|-----------|----|
 | **Building or integrating an AI agent** in Python, TypeScript, Go, or another language | [Getting Started: Developer](getting-started-developer.md) | Developers focus on requesting tokens and using them in agent code. |
-| **Deploying and operating AgentWrit** in production (setting up brokers, configuring scopes) | [Getting Started: Operator](getting-started-operator.md) | Operators manage the full deployment: broker security, launch token creation, and monitoring. |
+| **Deploying and operating AgentWrit** in production (setting up brokers, configuring scopes) | [Getting Started: Operator](getting-started-operator.md) | Operators manage the full deployment: broker security, app registration, and monitoring. |
 | **Just trying AgentWrit locally** to understand how it works end-to-end | **This guide** | You'll run a local setup with Docker Compose, then walk through the agent registration flow to see how it works. |
 
 ---
@@ -112,14 +112,14 @@ AgentWrit provides a single registration flow to get tokens. Here's the big pict
 
 ![Registration flow overview](diagrams/getting-started-auth-flow-sketch.png)
 
-The flow has two phases: the **operator bootstrap** (steps 1–2) where the admin authenticates and creates a launch token, and the **agent registration** (steps 3–6) where the agent proves its identity and gets a scoped JWT. You'll walk through each step below.
+The flow has two phases: the **operator bootstrap** (steps 1–2) where the admin authenticates and registers an app, and the app creates a launch token, and the **agent registration** (steps 3–6) where the agent proves its identity and gets a scoped JWT. You'll walk through each step below.
 
 ```mermaid
 flowchart LR
     subgraph You["What You'll Do"]
         direction TB
         S1["1️⃣ Authenticate<br/>as admin"]
-        S2["2️⃣ Create<br/>launch token"]
+        S2["2️⃣ App creates<br/>launch token"]
         S3["3️⃣ Get nonce<br/>challenge"]
         S4["4️⃣ Sign nonce<br/>with Ed25519"]
         S5["5️⃣ Register<br/>with broker"]
@@ -170,12 +170,36 @@ echo "Admin token saved: $ADMIN_TOKEN"
 
 ### Step 2: Launch Token Creation
 
-A launch token is a one-time credential that authorizes your agent to register with the broker. It includes the scopes the agent is allowed to request.
+A launch token is a one-time credential that authorizes your agent to register with the broker. It includes the scopes the agent is allowed to request. Only a registered app can create one, and only inside the scope ceiling the operator gave the app. So this step has three parts: register an app, sign in as the app, create the launch token.
+
+Register an app (the operator does this once; the ceiling must include the scopes your agent will need):
 
 ```bash
-curl -s -X POST http://localhost:8080/v1/admin/launch-tokens \
+curl -s -X POST http://localhost:8080/v1/admin/apps \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -d '{"name": "my-app", "scopes": ["read:data:*"]}'
+```
+
+The response holds `client_id` and `client_secret`. The secret is shown only once. Save both:
+```bash
+CLIENT_ID="paste-client_id-here"
+CLIENT_SECRET="paste-client_secret-here"
+```
+
+Sign in as the app:
+```bash
+APP_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/auth \
+  -H "Content-Type: application/json" \
+  -d "{\"client_id\": \"$CLIENT_ID\", \"client_secret\": \"$CLIENT_SECRET\"}" \
+  | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
+```
+
+Create the launch token as the app:
+```bash
+curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $APP_TOKEN" \
   -d '{
     "agent_name": "my-agent",
     "allowed_scope": ["read:data:*"],

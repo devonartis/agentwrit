@@ -13,6 +13,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -290,7 +291,50 @@ func getAdminToken(t *testing.T, b *testBroker) string {
 	return resp["access_token"].(string)
 }
 
-func createLaunchToken(t *testing.T, b *testBroker, adminToken string) string {
+// testAppToken stores an app whose ceiling covers what these tests ask for and
+// returns a token for it, as POST /v1/app/auth would. Launch tokens come only
+// from a registered app (RM-ADMIN-LT).
+func testAppToken(t *testing.T, b *testBroker) string {
+	t.Helper()
+	// App records need a database; the test broker otherwise runs without one
+	// (TestHealth_DBConnectedAndAuditCount relies on that), so open it here.
+	if !b.store.HasDB() {
+		if err := b.store.InitDB(filepath.Join(t.TempDir(), "broker.db")); err != nil {
+			t.Fatalf("init db: %v", err)
+		}
+		t.Cleanup(func() { b.store.Close() })
+	}
+	appID := "app-test-" + strings.ReplaceAll(t.Name(), "/", "-")
+	if _, err := b.store.GetAppByID(appID); err != nil {
+		now := time.Now().UTC()
+		if err := b.store.SaveApp(store.AppRecord{
+			AppID:            appID,
+			Name:             appID,
+			ClientID:         "cli-" + appID,
+			ClientSecretHash: "unused",
+			ScopeCeiling:     []string{"read:data:*", "write:data:*"},
+			Status:           "active",
+			CreatedAt:        now,
+			UpdatedAt:        now,
+			CreatedBy:        "admin",
+		}); err != nil {
+			t.Fatalf("save app: %v", err)
+		}
+	}
+	resp, err := b.tknSvc.Issue(token.IssueReq{
+		Sub:   "app:" + appID,
+		Scope: []string{"app:launch-tokens:*", "app:agents:*", "app:audit:read"},
+		TTL:   300,
+	})
+	if err != nil {
+		t.Fatalf("issue app token: %v", err)
+	}
+	return resp.AccessToken
+}
+
+// createLaunchToken creates a launch token the way production does: a
+// registered app calls POST /v1/app/launch-tokens inside its ceiling.
+func createLaunchToken(t *testing.T, b *testBroker) string {
 	t.Helper()
 	body := jsonBody(t, map[string]any{
 		"agent_name":    "test-agent",
@@ -298,8 +342,8 @@ func createLaunchToken(t *testing.T, b *testBroker, adminToken string) string {
 		"max_ttl":       300,
 		"ttl":           60,
 	})
-	req := httptest.NewRequest("POST", "/v1/admin/launch-tokens", body)
-	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req := httptest.NewRequest("POST", "/v1/app/launch-tokens", body)
+	req.Header.Set("Authorization", "Bearer "+testAppToken(t, b))
 	rr := b.do(req)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create launch token failed: %d %s", rr.Code, rr.Body.String())
@@ -328,7 +372,7 @@ func TestFullRegistrationFlow(t *testing.T) {
 	adminToken := getAdminToken(t, b)
 
 	// Step 2: Create launch token.
-	launchToken := createLaunchToken(t, b, adminToken)
+	launchToken := createLaunchToken(t, b)
 
 	// Step 3: Challenge.
 	nonce := getNonce(t, b)
@@ -535,10 +579,9 @@ func TestDelegateHTTP_Success(t *testing.T) {
 	b := newTestBroker(t)
 
 	// Register two agents via the full flow.
-	adminToken := getAdminToken(t, b)
 
 	// Register agent 1 (delegator).
-	lt1 := createLaunchToken(t, b, adminToken)
+	lt1 := createLaunchToken(t, b)
 	nonce1 := getNonce(t, b)
 	pub1, priv1, _ := ed25519.GenerateKey(rand.Reader)
 	nonceBytes1, _ := hex.DecodeString(nonce1)
@@ -562,7 +605,7 @@ func TestDelegateHTTP_Success(t *testing.T) {
 	agent1Token := regResp1["access_token"].(string)
 
 	// Register agent 2 (delegate).
-	lt2 := createLaunchToken(t, b, adminToken)
+	lt2 := createLaunchToken(t, b)
 	nonce2 := getNonce(t, b)
 	pub2, priv2, _ := ed25519.GenerateKey(rand.Reader)
 	nonceBytes2, _ := hex.DecodeString(nonce2)
@@ -631,8 +674,7 @@ func TestMetrics(t *testing.T) {
 func TestRegister_BadNonce(t *testing.T) {
 	b := newTestBroker(t)
 
-	adminToken := getAdminToken(t, b)
-	lt := createLaunchToken(t, b, adminToken)
+	lt := createLaunchToken(t, b)
 
 	pub, _, _ := ed25519.GenerateKey(rand.Reader)
 	regBody := jsonBody(t, map[string]any{
@@ -746,10 +788,9 @@ func TestAudit_QueryParams(t *testing.T) {
 
 func TestRegister_NonceReplay(t *testing.T) {
 	b := newTestBroker(t)
-	adminToken := getAdminToken(t, b)
 
 	// Get a nonce and register an agent successfully.
-	lt1 := createLaunchToken(t, b, adminToken)
+	lt1 := createLaunchToken(t, b)
 	nonce := getNonce(t, b)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	nonceBytes, _ := hex.DecodeString(nonce)
@@ -771,7 +812,7 @@ func TestRegister_NonceReplay(t *testing.T) {
 	}
 
 	// Replay the same nonce with a new launch token.
-	lt2 := createLaunchToken(t, b, adminToken)
+	lt2 := createLaunchToken(t, b)
 	pub2, priv2, _ := ed25519.GenerateKey(rand.Reader)
 	sig2 := ed25519.Sign(priv2, nonceBytes)
 	regBody2 := jsonBody(t, map[string]any{
@@ -795,10 +836,9 @@ func TestRegister_NonceReplay(t *testing.T) {
 
 func TestRegister_LaunchTokenReplay(t *testing.T) {
 	b := newTestBroker(t)
-	adminToken := getAdminToken(t, b)
 
 	// Create a single-use launch token and register with it.
-	lt := createLaunchToken(t, b, adminToken)
+	lt := createLaunchToken(t, b)
 	nonce1 := getNonce(t, b)
 	pub1, priv1, _ := ed25519.GenerateKey(rand.Reader)
 	nonceBytes1, _ := hex.DecodeString(nonce1)
@@ -1137,7 +1177,6 @@ func TestMetrics_AfterExercisedFlows(t *testing.T) {
 
 func TestRegister_ScopeEscalation(t *testing.T) {
 	b := newTestBroker(t)
-	adminToken := getAdminToken(t, b)
 
 	// Create a launch token that only allows read:data:*
 	body := jsonBody(t, map[string]any{
@@ -1146,8 +1185,8 @@ func TestRegister_ScopeEscalation(t *testing.T) {
 		"max_ttl":       300,
 		"ttl":           60,
 	})
-	req := httptest.NewRequest("POST", "/v1/admin/launch-tokens", body)
-	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req := httptest.NewRequest("POST", "/v1/app/launch-tokens", body)
+	req.Header.Set("Authorization", "Bearer "+testAppToken(t, b))
 	rr := b.do(req)
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("create launch token: %d %s", rr.Code, rr.Body.String())
@@ -1181,10 +1220,10 @@ func TestRegister_ScopeEscalation(t *testing.T) {
 
 // --- Helper: register an agent through the full HTTP flow ---
 
-func registerAgentHTTP(t *testing.T, b *testBroker, adminToken string, scope []string) (agentToken, agentID string) {
+func registerAgentHTTP(t *testing.T, b *testBroker, _ string, scope []string) (agentToken, agentID string) {
 	t.Helper()
 
-	lt := createLaunchToken(t, b, adminToken)
+	lt := createLaunchToken(t, b)
 	nonce := getNonce(t, b)
 	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
 	nonceBytes, _ := hex.DecodeString(nonce)

@@ -9,18 +9,18 @@ Build an AI agent that authenticates with AgentWrit. This guide walks you throug
 Before you write any code, here is what already happened:
 
 1. **Your operator deployed a broker** -- the security service that issues identity tokens
-2. **You received the broker URL and a launch token** -- the operator gave you: "Here is the broker URL. Use this launch token to register your agent."
+2. **You received the broker URL and a launch token** -- your operator's app (or your own app) created it and gave you: "Here is the broker URL. Use this launch token to register your agent."
 3. **You follow the registration flow** -- you generate keys, get a nonce, sign it, register with the broker, and exchange for a scoped JWT.
 
 The registration flow gives you full control over your keys. You manage the cryptographic operations explicitly:
-- **Operator** creates a launch token with allowed scopes
+- **App** (registered by the operator) creates a launch token with allowed scopes
 - **Developer** uses the launch token to register and get tokens
 - **Developer** holds their own Ed25519 keys
 
 ## What You Need
 
 - Broker URL from your operator (e.g., `https://broker.internal.company.com`)
-- A launch token from your operator
+- A launch token from your app (the operator registers the app; the app creates the launch token)
 - Your allowed scopes from your operator (e.g., `read:data:*`, `write:data:*`)
 - One of:
   - Python 3.8+ with `requests` and `cryptography`

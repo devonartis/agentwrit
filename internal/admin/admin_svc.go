@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Internal-Use-1.0.0
 
-// Package admin handles the operator side of the broker — authenticating
-// with the admin secret and managing launch tokens. The operator is the
-// human or automation that bootstraps the system: they register apps,
-// create launch tokens for testing/dev, and have oversight over revocation
-// and audit.
+// Package admin handles operator sign-in with the admin secret and the
+// launch-token store. The operator is the human or automation that
+// bootstraps the system: they register apps (package app) and have oversight
+// over revocation and audit. The operator does not create launch tokens; that
+// route was removed because it skipped every app's ceiling (RM-ADMIN-LT,
+// TD-013).
 //
-// Launch tokens are how agents get their first credential. An app (or
-// admin, for dev/testing) creates a launch token with a scope ceiling and
-// max TTL. The agent presents this token during registration to receive
+// Launch tokens are how agents get their first credential. A registered app
+// creates one, inside the scope ceiling the operator set for it, with a max
+// TTL. The agent presents this token during registration to receive
 // its short-lived JWT. The launch token is the trust anchor — it defines
 // the upper bound of what the agent can do.
 package admin
@@ -53,7 +54,7 @@ var (
 )
 
 // CreateLaunchTokenReq is the JSON request body for
-// POST /v1/admin/launch-tokens. AgentName and AllowedScope are required;
+// POST /v1/app/launch-tokens. AgentName and AllowedScope are required;
 // all other fields have sensible defaults.
 type CreateLaunchTokenReq struct {
 	AgentName    string   `json:"agent_name"`
@@ -156,10 +157,10 @@ func (s *AdminSvc) Authenticate(secret string) (*token.IssueResp, error) {
 }
 
 // CreateLaunchToken generates a launch token bound to a policy (scope
-// ceiling, max TTL, single-use). Both admin and apps call this — admin
-// directly for dev/testing, apps in production for their agents. When
-// appID is non-empty, the token is associated with the creating app so
-// the full chain (App → Launch Token → Agent) is traceable in audit.
+// ceiling, max TTL, single-use). Called only by AdminHdl.handleCreateLaunchToken
+// for a registered app (the operator route and the dev seed launch token were
+// removed, RM-ADMIN-LT). appID ties the token to the creating app so the full
+// chain (App → Launch Token → Agent) is traceable in audit.
 // Scope ceiling enforcement for app callers happens in the handler layer
 // (AdminHdl.handleCreateLaunchToken), not here — this function trusts
 // its callers to have already validated scopes.

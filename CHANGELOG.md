@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed (breaking) — the operator can no longer create launch tokens; only apps do (2026-12-16)
+
+- `POST /v1/admin/launch-tokens` is removed and now answers `404` for every caller and method. It created launch tokens that no app's scope ceiling checked, and agents registered with them belonged to no app. Launch tokens are now created only through `POST /v1/app/launch-tokens`, by a registered app, always inside the ceiling the operator set for that app.
+- The developer seed (`AA_SEED_TOKENS=true`) no longer prints `SEED_LAUNCH_TOKEN`; it prints `SEED_ADMIN_TOKEN` only.
+- Unchanged: the operator token keeps its three scopes (`admin:launch-tokens:*` now guards only app registration and management, despite its name), the app route's answers, and every app-management, cancel, audit, registration, renewal and delegation route. Launch tokens created by the operator before the upgrade live only in memory and are gone after the restart.
+- A token that holds `app:launch-tokens:*` but does not belong to an app is refused on `POST /v1/app/launch-tokens` (`403`). The route's permission check already refused it; the handler now also answers `403` (`forbidden`, "launch tokens can only be created by an app") and records `launch_token_denied`, outcome `denied`, if it is ever reached that way.
+- **Breaking:** to invite an agent, register an app (`awrit app register --name … --scopes …`), sign in as the app (`POST /v1/app/auth`), and create the launch token with `POST /v1/app/launch-tokens`. The published Python SDK already does this. This change only removes the operator's route; launch-token rules for apps are unchanged.
+
 ### Security — a delegated token never outlives its source (2026-12-16)
 
 - `POST /v1/delegate` now gives a delegated token no more than the delegating token has left. A longer `ttl` (or the 60-second default) is shortened, and `expires_in` states the real lifetime. Before, a delegation could ask for up to 24 hours regardless of the delegating token, so a short-lived agent could create long-lived access.

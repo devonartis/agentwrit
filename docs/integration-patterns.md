@@ -40,6 +40,7 @@ uv pip install requests cryptography
 All examples assume environment variables:
 - `AGENTWRIT_BROKER_URL`: Broker endpoint (e.g., `https://broker.internal:8080`)
 - `AA_ADMIN_SECRET`: Operator admin credential (for app registration and emergency examples)
+- `APP_CLIENT_ID` and `APP_CLIENT_SECRET`: the credentials of an app the operator registered (used by examples where an app creates launch tokens)
 
 ---
 
@@ -72,7 +73,7 @@ sequenceDiagram
     participant REV as Reviewer Agent
     participant DB as Data Sources
 
-    Orch->>Broker: 1. Get launch token<br/>for Research Agent
+    Orch->>Broker: 1. Create launch token (as an app)<br/>for Research Agent
     Broker-->>Orch: launch_token
 
     RA->>Broker: 2. POST /v1/register<br/>with launch_token
@@ -1752,7 +1753,8 @@ from cryptography.hazmat.backends import default_backend
 from typing import Dict, Any, Optional
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://broker.internal:8080")
-ADMIN_SECRET = os.environ.get("AA_ADMIN_SECRET")
+APP_CLIENT_ID = os.environ.get("APP_CLIENT_ID")
+APP_CLIENT_SECRET = os.environ.get("APP_CLIENT_SECRET")
 TASK_ID = "byok-task-2026-0215"
 
 
@@ -1799,37 +1801,39 @@ class Ed25519KeyManager:
         return base64.b64encode(signature).decode("utf-8")
 
 
-class OperatorLaunchTokenIssuer:
-    """Operator issues single-use launch tokens for BYOK agents."""
+class AppLaunchTokenIssuer:
+    """A registered app issues single-use launch tokens for BYOK agents."""
 
-    def __init__(self, broker_url: str, admin_secret: str):
+    def __init__(self, broker_url: str, client_id: str, client_secret: str):
         self.broker = broker_url
-        self.admin_secret = admin_secret
-        self.admin_token = None
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.app_token = None
 
     def authenticate(self) -> bool:
-        """Authenticate as operator."""
+        """Sign in as the app."""
         try:
-            resp = requests.post(f"{self.broker}/v1/admin/auth", json={
-                "secret": self.admin_secret
+            resp = requests.post(f"{self.broker}/v1/app/auth", json={
+                "client_id": self.client_id,
+                "client_secret": self.client_secret
             }, timeout=10)
             resp.raise_for_status()
             data = resp.json()
-            self.admin_token = data["access_token"]
-            print("[Operator] Authenticated with broker")
+            self.app_token = data["access_token"]
+            print("[App] Authenticated with broker")
             return True
         except Exception as e:
-            print(f"[Operator] Authentication failed: {e}")
+            print(f"[App] Authentication failed: {e}")
             return False
 
     def issue_launch_token(self, agent_name: str, allowed_scope: str) -> Optional[str]:
-        """Issue a single-use launch token for an agent."""
-        if not self.admin_token:
-            print("[Operator] Not authenticated")
+        """Issue a single-use launch token for an agent, inside the app's scope ceiling."""
+        if not self.app_token:
+            print("[App] Not authenticated")
             return None
 
         try:
-            headers = {"Authorization": f"Bearer {self.admin_token}"}
+            headers = {"Authorization": f"Bearer {self.app_token}"}
             resp = requests.post(f"{self.broker}/v1/app/launch-tokens", json={
                 "agent_name": agent_name,
                 "allowed_scope": allowed_scope.split(","),
@@ -1841,12 +1845,12 @@ class OperatorLaunchTokenIssuer:
 
             data = resp.json()
             token = data["launch_token"]
-            print(f"[Operator] Issued launch token for {agent_name}")
-            print(f"[Operator] Launch token: {token[:16]}...")
-            print(f"[Operator] Expires at: {data.get('expires_at', 'unknown')}")
+            print(f"[App] Issued launch token for {agent_name}")
+            print(f"[App] Launch token: {token[:16]}...")
+            print(f"[App] Expires at: {data.get('expires_at', 'unknown')}")
             return token
         except Exception as e:
-            print(f"[Operator] Launch token issuance failed: {e}")
+            print(f"[App] Launch token issuance failed: {e}")
             return None
 
 
@@ -1936,14 +1940,14 @@ def run_byok_flow():
     """Demonstrate BYOK registration flow."""
     print("=== BYOK (Bring Your Own Key) Registration ===\n")
 
-    if not ADMIN_SECRET:
-        print("ERROR: AA_ADMIN_SECRET not set")
-        print("Operator needs admin credentials to issue launch tokens")
+    if not APP_CLIENT_ID or not APP_CLIENT_SECRET:
+        print("ERROR: APP_CLIENT_ID and APP_CLIENT_SECRET not set")
+        print("The app needs the credentials the operator got when registering it")
         return False
 
-    # Operator phase: Issue launch token
-    print("=== Operator Phase: Issue Launch Token ===\n")
-    issuer = OperatorLaunchTokenIssuer(BROKER, ADMIN_SECRET)
+    # App phase: Issue launch token
+    print("=== App Phase: Issue Launch Token ===\n")
+    issuer = AppLaunchTokenIssuer(BROKER, APP_CLIENT_ID, APP_CLIENT_SECRET)
     if not issuer.authenticate():
         return False
 

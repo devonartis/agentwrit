@@ -17,7 +17,6 @@ Step-by-step instructions for AgentWrit workflows, organized by role.
 | Authenticate as Admin | `POST /v1/admin/auth` | Operator | Broker |
 | Register App | `POST /v1/admin/apps` | Operator | Broker |
 | List Apps | `GET /v1/admin/apps` | Operator | Broker |
-| Create Launch Token (admin) | `POST /v1/admin/launch-tokens` | Operator | Broker |
 | App Authentication | `POST /v1/app/auth` | Developer | Broker |
 | Create Launch Token (app) | `POST /v1/app/launch-tokens` | Developer | Broker |
 | Revoke Tokens | `POST /v1/revoke` | Operator | Broker |
@@ -38,7 +37,7 @@ Step-by-step instructions for AgentWrit workflows, organized by role.
 
 ### Register an Agent
 
-Register an agent with the broker using a launch token. The launch token is provided by your operator and grants permission to register a single agent.
+Register an agent with the broker using a launch token. The launch token is created by an app (registered by your operator) and grants permission to register a single agent.
 
 **What's happening:** The registration flow is challenge-response based. You request a challenge nonce from the broker, generate an Ed25519 key pair, sign the hex-decoded nonce bytes with your private key, and submit the signature plus your base64-encoded public key. The broker validates the Ed25519 signature and issues your agent an access token.
 
@@ -119,8 +118,8 @@ except requests.exceptions.HTTPError as e:
 | Status | Meaning | Action |
 |--------|---------|--------|
 | 400 | Invalid request (malformed JSON, missing fields, invalid signature) | Check payload syntax; ensure signature is correct |
-| 401 | Launch token invalid or expired | Request a fresh launch token from your operator |
-| 403 | Requested scope exceeds launch token policy | Ask your operator for a wider `allowed_scope`, or narrow `requested_scope` |
+| 401 | Launch token invalid or expired | Create a fresh launch token from your app |
+| 403 | Requested scope exceeds launch token policy | Ask your operator to widen the app's ceiling and have the app create a wider launch token, or narrow `requested_scope` |
 
 ---
 
@@ -1059,7 +1058,7 @@ try {
 
 > **Persona:** Platform Operator managing AgentWrit deployments.
 >
-> These tasks cover administrative operations: authentication, launch token management, revocation, audit, and monitoring. All examples use curl or similar.
+> These tasks cover administrative operations: authentication, app management, revocation, audit, and monitoring. All examples use curl or similar.
 >
 > **Prerequisite:** [Getting Started: Operator](getting-started-operator.md), Broker running, `AA_ADMIN_SECRET` set.
 
@@ -1159,7 +1158,7 @@ except requests.exceptions.RequestException as e:
     print(f"Authentication failed: {e}")
 ```
 
-**Admin token scopes:** `admin:launch-tokens:*`, `admin:revoke:*`, `admin:audit:*`
+**Admin token scopes:** `admin:launch-tokens:*`, `admin:revoke:*`, `admin:audit:*` (`admin:launch-tokens:*` now guards only app registration and management, despite its name)
 
 **Rate limit:** 5 requests/second, burst 10, per IP address. Exceeding returns 429 with `Retry-After: 1`.
 
@@ -1177,6 +1176,8 @@ except requests.exceptions.RequestException as e:
 
 Launch tokens are the "secret zero" that bootstraps agent identity. Design the launch token policy carefully—it defines the maximum scope and TTL that any agent using this token can receive.
 
+**Who does this:** Only a registered app creates launch tokens, with `POST /v1/app/launch-tokens`. The operator registers the app (see [Register and Manage Apps](#register-and-manage-apps)); the operator route `POST /v1/admin/launch-tokens` was removed and answers 404. The app can only create launch tokens inside its scope ceiling.
+
 **What's happening:** When you create a launch token, the broker generates a single-use (or multi-use) bootstrap credential. Agents use this token to register and receive their SPIFFE identity. The policy attached to the launch token is enforced during agent registration, preventing agents from requesting excessive scopes.
 
 **Bash/curl example:**
@@ -1187,16 +1188,17 @@ set -e
 
 BROKER="http://localhost:8080"
 
-# Acquire admin token first
-ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
+# CLIENT_ID and CLIENT_SECRET come from registering the app
+# Sign in as the app first
+APP_TOKEN=$(curl -s -X POST "$BROKER/v1/app/auth" \
   -H "Content-Type: application/json" \
-  -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
+  -d "{\"client_id\": \"$CLIENT_ID\", \"client_secret\": \"$CLIENT_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
 # Create launch token
-RESPONSE=$(curl -s -X POST "$BROKER/v1/admin/launch-tokens" \
+RESPONSE=$(curl -s -X POST "$BROKER/v1/app/launch-tokens" \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Authorization: Bearer $APP_TOKEN" \
   -d '{
     "agent_name": "data-processor",
     "allowed_scope": ["read:data:*"],
@@ -1235,12 +1237,12 @@ from datetime import datetime
 
 BROKER = "http://localhost:8080"
 
-def create_launch_token(broker, admin_token, agent_name, allowed_scope, max_ttl, single_use=True, ttl=30):
+def create_launch_token(broker, app_token, agent_name, allowed_scope, max_ttl, single_use=True, ttl=30):
     """Create a launch token for agent registration."""
     resp = requests.post(
-        f"{broker}/v1/admin/launch-tokens",
+        f"{broker}/v1/app/launch-tokens",
         headers={
-            "Authorization": f"Bearer {admin_token}",
+            "Authorization": f"Bearer {app_token}",
             "Content-Type": "application/json",
         },
         json={
@@ -1255,7 +1257,7 @@ def create_launch_token(broker, admin_token, agent_name, allowed_scope, max_ttl,
     if resp.status_code == 400:
         raise ValueError(f"Invalid request: {resp.json().get('detail')}")
     if resp.status_code == 401:
-        raise ValueError("Admin token invalid or expired")
+        raise ValueError("App token invalid or expired")
 
     resp.raise_for_status()
     return resp.json()
@@ -1264,7 +1266,7 @@ def create_launch_token(broker, admin_token, agent_name, allowed_scope, max_ttl,
 try:
     result = create_launch_token(
         BROKER,
-        admin_token="<admin_token>",
+        app_token="<app_token>",
         agent_name="data-processor",
         allowed_scope=["read:data:*"],
         max_ttl=300,
@@ -1314,8 +1316,8 @@ except requests.exceptions.RequestException as e:
 | Status | Meaning | Action |
 |--------|---------|--------|
 | 400 | Invalid policy (e.g., empty allowed_scope) | Verify `allowed_scope` is not empty and contains valid scope strings |
-| 401 | Admin token invalid or expired | Re-authenticate and get a fresh admin token |
-| 403 | Policy violates constraints | Check that `max_ttl` is not excessive (max: 900s) |
+| 401 | App token invalid or expired | Sign in again with `POST /v1/app/auth` and get a fresh app token |
+| 403 | Policy violates constraints | Check that `allowed_scope` is inside the app's scope ceiling and holds no `admin:` or `app:` scope |
 
 ---
 
@@ -1872,7 +1874,7 @@ APP_TOKEN=$(curl -s -X POST "$BROKER/v1/app/auth" \
 echo "App token acquired: ${APP_TOKEN:0:40}..."
 
 # Step 2: Use the app token to create launch tokens
-curl -s -X POST "$BROKER/v1/admin/launch-tokens" \
+curl -s -X POST "$BROKER/v1/app/launch-tokens" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $APP_TOKEN" \
   -d '{

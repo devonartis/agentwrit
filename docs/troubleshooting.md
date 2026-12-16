@@ -34,7 +34,7 @@ flowchart TD
     A2 --> A2SIG["signature<br/>verification failed"]
     A2 --> A2KEY["invalid public key"]
 
-    A2LT --> A2LTF["Fix: Get new launch<br/>token from operator"]
+    A2LT --> A2LTF["Fix: Get new launch<br/>token from your app"]
     A2NC --> A2NCF["Fix: Get fresh nonce,<br/>register within 30s"]
     A2SIG --> A2SIGF["Fix: Sign bytes.fromhex(nonce)<br/>not nonce text"]
     A2KEY --> A2KEYF["Fix: Use Encoding.Raw,<br/>PublicFormat.Raw"]
@@ -137,17 +137,27 @@ pub_b64 = base64.b64encode(pub_raw).decode()
 - The launch token was already consumed (it is single-use by default).
 - The launch token string was copied incorrectly.
 
-**Fix:** Request a new launch token from your operator via the admin API:
+**Fix:** Create a new launch token from your app. Only a registered app can create one; the operator route `POST /v1/admin/launch-tokens` was removed and answers 404. If you do not have an app yet, the operator registers one first:
 
 ```bash
-# Operator authenticates
+# Operator authenticates and registers an app (once)
 ADMIN_TOKEN=$(curl -s -X POST http://localhost:8080/v1/admin/auth \
   -H "Content-Type: application/json" \
   -d '{"secret":"'"$AA_ADMIN_SECRET"'"}' | jq -r '.access_token')
 
-# Operator creates a launch token for your agent
-LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/admin/launch-tokens \
+APP=$(curl -s -X POST http://localhost:8080/v1/admin/apps \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"my-app","scopes":["read:data:*"]}')
+
+# The app signs in
+APP_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/auth \
+  -H "Content-Type: application/json" \
+  -d "{\"client_id\":\"$(echo "$APP" | jq -r '.client_id')\",\"client_secret\":\"$(echo "$APP" | jq -r '.client_secret')\"}" | jq -r '.access_token')
+
+# The app creates a launch token for your agent
+LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
+  -H "Authorization: Bearer $APP_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"agent_name":"my-agent","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}' | jq -r '.launch_token')
 
@@ -203,7 +213,7 @@ scope = ["read:orders:*"]          # different resource
 scope = ["read:data:*", "admin:*"] # includes unauthorized scope
 ```
 
-If you need broader permissions, ask your operator to create a launch token with a wider `allowed_scope`.
+If you need broader permissions, ask your operator to widen the app's scope ceiling, then have the app create a launch token with a wider `allowed_scope`.
 
 ---
 
@@ -218,7 +228,7 @@ If you need broader permissions, ask your operator to create a launch token with
 **Fix:** You cannot unrevoke a token. Re-acquire a fresh token by re-registering:
 
 ```python
-# Get a fresh nonce and launch token from your operator
+# Get a fresh nonce and a new launch token from your app
 challenge = requests.get(f"{BROKER}/v1/challenge")
 nonce_hex = challenge.json()["nonce"]
 
@@ -520,7 +530,7 @@ go build -o bin/broker ./cmd/broker && ./bin/broker
 
 3. **If you want shorter-lived tokens (recommended for security), set a smaller `max_ttl` on the launch token.**
 
-   The agent token's lifetime comes from the launch token's `max_ttl` (set by the operator/app when creating the launch token), clamped by `AA_MAX_TTL`. The `/v1/register` request has no TTL field — it only takes `launch_token`, `nonce`, `public_key`, `signature`, `orch_id`, `task_id`, and `requested_scope`. To cap a token at 5 minutes, create the launch token with `"max_ttl": 300`.
+   The agent token's lifetime comes from the launch token's `max_ttl` (set by the app when creating the launch token), clamped by `AA_MAX_TTL`. The `/v1/register` request has no TTL field — it only takes `launch_token`, `nonce`, `public_key`, `signature`, `orch_id`, `task_id`, and `requested_scope`. To cap a token at 5 minutes, create the launch token with `"max_ttl": 300`.
 
 4. **For Docker Compose, add the env var to the broker service:**
 
@@ -738,7 +748,7 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 | `agentwrit_tokens_revoked_total` | `level` | Revocations by level: `token`, `agent`, `task`, `chain` |
 | `agentwrit_registrations_total` | `status` | Agent registrations: `success` or `failure` |
 | `agentwrit_admin_auth_total` | `status` | Admin auth attempts: `success` or `failure` |
-| `agentwrit_launch_tokens_created_total` | — | Launch tokens created via admin API |
+| `agentwrit_launch_tokens_created_total` | — | Launch tokens created by apps |
 | `agentwrit_clock_skew_total` | — | Clock skew events detected (token `nbf` in the future) |
 | `agentwrit_audit_events_total` | `event_type` | Audit events recorded, by type |
 | `agentwrit_db_errors_total` | `operation` | Database operation errors |

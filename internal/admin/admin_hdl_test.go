@@ -142,7 +142,7 @@ func TestHandleAuth_MalformedJSON(t *testing.T) {
 	}
 }
 
-// --- POST /v1/admin/launch-tokens ---
+// --- Launch tokens: only apps create them (RM-ADMIN-LT) ---
 
 func getAdminToken(t *testing.T, mux *http.ServeMux) string {
 	t.Helper()
@@ -157,64 +157,13 @@ func getAdminToken(t *testing.T, mux *http.ServeMux) string {
 	return resp.AccessToken
 }
 
-func TestHandleCreateLaunchToken_Success(t *testing.T) {
-	mux, _, _ := newTestMux(t)
-	adminToken := getAdminToken(t, mux)
-
-	body, _ := json.Marshal(CreateLaunchTokenReq{
-		AgentName:    "data-reader",
-		AllowedScope: []string{"read:Customers:*"},
-		MaxTTL:       300,
-		TTL:          30,
-	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/admin/launch-tokens", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
-	rec := httptest.NewRecorder()
-
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	var resp CreateLaunchTokenResp
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode response: %v", err)
-	}
-	if resp.LaunchToken == "" {
-		t.Error("expected non-empty launch_token")
-	}
-	if resp.ExpiresAt == "" {
-		t.Error("expected non-empty expires_at")
-	}
-	if len(resp.Policy.AllowedScope) != 1 {
-		t.Errorf("expected 1 scope in policy, got %d", len(resp.Policy.AllowedScope))
-	}
-}
-
-func TestHandleCreateLaunchToken_NoAuth(t *testing.T) {
-	mux, _, _ := newTestMux(t)
-
-	body, _ := json.Marshal(CreateLaunchTokenReq{
-		AgentName:    "data-reader",
-		AllowedScope: []string{"read:Customers:*"},
-	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/admin/launch-tokens", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401, got %d: %s", rec.Code, rec.Body.String())
-	}
-}
-
-func TestHandleCreateLaunchToken_WrongScope(t *testing.T) {
+// TestOperatorLaunchTokenRoute_Removed pins RM-ADMIN-LT spec §3 rows 1-2:
+// the operator's route is gone, so every caller and every method gets the
+// router's own 404 and nothing is created. Before the change an operator token
+// got 201 and a launch token that no app limit had checked (TD-013).
+func TestOperatorLaunchTokenRoute_Removed(t *testing.T) {
 	mux, _, tknSvc := newTestMux(t)
-
-	// Issue a token with agent-level scope (not admin).
+	adminToken := getAdminToken(t, mux)
 	agentResp, err := tknSvc.Issue(token.IssueReq{
 		Sub:   "spiffe://test.local/agent/orch/task/inst",
 		Scope: []string{"read:Customers:*"},
@@ -223,59 +172,77 @@ func TestHandleCreateLaunchToken_WrongScope(t *testing.T) {
 	if err != nil {
 		t.Fatalf("issue agent token: %v", err)
 	}
+	body := `{"agent_name":"data-reader","allowed_scope":["read:Customers:*"],"max_ttl":300,"ttl":30}`
 
-	body, _ := json.Marshal(CreateLaunchTokenReq{
-		AgentName:    "data-reader",
-		AllowedScope: []string{"read:Customers:*"},
-	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/admin/launch-tokens", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+agentResp.AccessToken)
-	rec := httptest.NewRecorder()
+	cases := []struct {
+		name   string
+		method string
+		token  string
+	}{
+		{"operator token, POST", http.MethodPost, adminToken},
+		{"agent token, POST", http.MethodPost, agentResp.AccessToken},
+		{"no token, POST", http.MethodPost, ""},
+		{"operator token, GET", http.MethodGet, adminToken},
+		{"operator token, DELETE", http.MethodDelete, adminToken},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/v1/admin/launch-tokens", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
 
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("expected 404, got %d: %s", rec.Code, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "launch_token") {
+				t.Errorf("404 answer carries a launch token: %s", rec.Body.String())
+			}
+		})
 	}
 }
 
-func TestHandleCreateLaunchToken_MissingAgentName(t *testing.T) {
-	mux, _, _ := newTestMux(t)
+// TestAppLaunchTokenRoute_CallerChecks covers who may reach the one remaining
+// route, POST /v1/app/launch-tokens, before any launch token is made.
+func TestAppLaunchTokenRoute_CallerChecks(t *testing.T) {
+	mux, _, tknSvc := newTestMux(t)
 	adminToken := getAdminToken(t, mux)
-
-	body, _ := json.Marshal(CreateLaunchTokenReq{
-		AllowedScope: []string{"read:Customers:*"},
+	agentResp, err := tknSvc.Issue(token.IssueReq{
+		Sub:   "spiffe://test.local/agent/orch/task/inst",
+		Scope: []string{"read:Customers:*"},
+		TTL:   300,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/admin/launch-tokens", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
-	rec := httptest.NewRecorder()
-
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	if err != nil {
+		t.Fatalf("issue agent token: %v", err)
 	}
-}
+	body := `{"agent_name":"data-reader","allowed_scope":["read:Customers:*"]}`
 
-func TestHandleCreateLaunchToken_EmptyScope(t *testing.T) {
-	mux, _, _ := newTestMux(t)
-	adminToken := getAdminToken(t, mux)
+	cases := []struct {
+		name     string
+		token    string
+		wantCode int
+	}{
+		{"no token", "", http.StatusUnauthorized},
+		{"agent token without the permission", agentResp.AccessToken, http.StatusForbidden},
+		{"operator token (spec §3: unchanged 403)", adminToken, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			if tc.token != "" {
+				req.Header.Set("Authorization", "Bearer "+tc.token)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
 
-	body, _ := json.Marshal(CreateLaunchTokenReq{
-		AgentName:    "agent-x",
-		AllowedScope: []string{},
-	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/admin/launch-tokens", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
-	rec := httptest.NewRecorder()
-
-	mux.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+			if rec.Code != tc.wantCode {
+				t.Fatalf("expected %d, got %d: %s", tc.wantCode, rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 
@@ -363,6 +330,12 @@ func TestCreateLaunchToken_AppCallerWithinCeiling(t *testing.T) {
 	if resp.LaunchToken == "" {
 		t.Error("expected non-empty launch_token")
 	}
+	if resp.ExpiresAt == "" {
+		t.Error("expected non-empty expires_at")
+	}
+	if len(resp.Policy.AllowedScope) != 1 || resp.Policy.AllowedScope[0] != "read:weather:current" {
+		t.Errorf("unexpected policy scope: %v", resp.Policy.AllowedScope)
+	}
 }
 
 func TestCreateLaunchToken_AppCallerExceedsCeiling(t *testing.T) {
@@ -426,73 +399,132 @@ func TestCreateLaunchToken_AppCallerTokenCarriesAppID(t *testing.T) {
 	}
 }
 
-func TestCreateLaunchToken_AdminCallerNoCeilingCheck(t *testing.T) {
-	mux, adminSvc, _, _, _ := newAppTestMux(t)
-	adminToken := getAdminToken(t, mux)
-
-	body, _ := json.Marshal(CreateLaunchTokenReq{
-		AgentName:    "unrestricted-agent",
-		AllowedScope: []string{"write:data:all", "read:everything:*"},
-		TTL:          30,
+// TestCreateLaunchToken_NonAppCallerRefused pins RM-ADMIN-LT spec §3's "only
+// apps" row: a token that holds app:launch-tokens:* but whose subject is not
+// an app is refused with 403 and audited, so the app route cannot stand in for
+// the removed operator route. Through the real route the first refusal comes
+// from authz.ValMw.RequireScope's caller-kind lock (P0-6), which runs before
+// the handler's own check (see TestHandleCreateLaunchToken_GuardWithoutMiddleware).
+// Since P0-6 no agent can be given an app: permission at all, so the test
+// forges such a token directly.
+func TestCreateLaunchToken_NonAppCallerRefused(t *testing.T) {
+	mux, _, tknSvc, _, al := newAppTestMux(t)
+	sub := "spiffe://test.local/agent/orch/task/inst"
+	forged, err := tknSvc.Issue(token.IssueReq{
+		Sub:   sub,
+		Scope: []string{"app:launch-tokens:*"},
+		TTL:   300,
 	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/admin/launch-tokens", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+
+	body := `{"agent_name":"by-agent","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("Authorization", "Bearer "+forged.AccessToken)
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
 	}
-
-	var resp CreateLaunchTokenResp
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
+	var p struct {
+		Type   string `json:"type"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-
-	// Admin-created tokens should have empty AppID.
-	tokenRec, err := adminSvc.ValidateLaunchToken(resp.LaunchToken)
-	if err != nil {
-		t.Fatalf("validate launch token: %v", err)
+	if !strings.HasSuffix(p.Type, "insufficient_scope") {
+		t.Errorf("type %q, want insufficient_scope", p.Type)
 	}
-	if tokenRec.AppID != "" {
-		t.Errorf("expected empty AppID for admin caller, got %q", tokenRec.AppID)
+	if strings.Contains(rec.Body.String(), "launch_token\"") {
+		t.Errorf("refusal carries a launch token: %s", rec.Body.String())
+	}
+	found := 0
+	for _, e := range al.Events() {
+		if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == sub &&
+			strings.Contains(e.Detail, "reason=caller_kind") {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Errorf("want one scope_violation/denied caller_kind entry for %s, got %d", sub, found)
 	}
 }
 
-func TestCreateLaunchToken_AdminCallerStillWorks(t *testing.T) {
-	// Regression: existing admin flow must remain unchanged.
-	mux, _, _, _, _ := newAppTestMux(t)
-	adminToken := getAdminToken(t, mux)
+// TestHandleCreateLaunchToken_GuardWithoutMiddleware pins the handler's own
+// "only an app" check (RM-ADMIN-LT spec §3 row 6, §4): called with a non-app
+// subject and no middleware in front (as if the handler were ever mounted on
+// another route), it refuses with 403 forbidden and a launch_token_denied
+// audit entry, before reading the body. Nothing is created.
+func TestHandleCreateLaunchToken_GuardWithoutMiddleware(t *testing.T) {
+	for _, sub := range []string{"admin", "spiffe://test.local/agent/orch/task/inst"} {
+		t.Run(sub, func(t *testing.T) {
+			_, adminSvc, tknSvc, st, al := newAppTestMux(t)
+			hdl := NewAdminHdl(adminSvc, authz.NewValMw(tknSvc, nil, al, ""), al, nil, st)
 
-	body, _ := json.Marshal(CreateLaunchTokenReq{
-		AgentName:    "data-reader",
-		AllowedScope: []string{"read:Customers:*"},
-		MaxTTL:       300,
-		TTL:          30,
-	})
-	req := httptest.NewRequest(http.MethodPost, "/v1/admin/launch-tokens", bytes.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+adminToken)
-	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, req)
+			body := `{"agent_name":"by-non-app","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
+			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
+			req = req.WithContext(authz.ContextWithClaims(req.Context(), &token.TknClaims{
+				Sub:   sub,
+				Scope: []string{"app:launch-tokens:*"},
+			}))
+			rec := httptest.NewRecorder()
+			hdl.handleCreateLaunchToken(rec, req)
 
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("expected 403, got %d: %s", rec.Code, rec.Body.String())
+			}
+			var p struct {
+				Type   string `json:"type"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != "launch tokens can only be created by an app" {
+				t.Errorf("type %q detail %q, want forbidden and the spec wording", p.Type, p.Detail)
+			}
+			found := 0
+			for _, e := range al.Events() {
+				if e.EventType == audit.EventLaunchTokenDenied && e.Outcome == "denied" && e.AgentID == sub {
+					found++
+				}
+			}
+			if found != 1 {
+				t.Errorf("want one launch_token_denied/denied entry for %s, got %d", sub, found)
+			}
+		})
 	}
+}
 
-	var resp CreateLaunchTokenResp
-	if err := json.NewDecoder(rec.Body).Decode(&resp); err != nil {
-		t.Fatalf("decode: %v", err)
+// TestCreateLaunchToken_AppRequestValidation keeps the request checks that used
+// to be proven on the operator route, now on the app route.
+func TestCreateLaunchToken_AppRequestValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"missing agent name", `{"allowed_scope":["read:weather:current"]}`},
+		{"empty scope", `{"agent_name":"agent-x","allowed_scope":[]}`},
+		{"malformed JSON", `not-json`},
 	}
-	if resp.LaunchToken == "" {
-		t.Error("expected non-empty launch_token")
-	}
-	if resp.ExpiresAt == "" {
-		t.Error("expected non-empty expires_at")
-	}
-	if len(resp.Policy.AllowedScope) != 1 || resp.Policy.AllowedScope[0] != "read:Customers:*" {
-		t.Errorf("unexpected policy scope: %v", resp.Policy.AllowedScope)
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _, tknSvc, st, _ := newAppTestMux(t)
+			appToken := seedApp(t, tknSvc, st, fmt.Sprintf("app-validate-%d", i), []string{"read:weather:*"})
+			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+appToken)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 
@@ -544,7 +576,6 @@ func TestCreateLaunchToken_ReservedScope(t *testing.T) {
 	}{
 		{"pre-upgrade app with a reserved limit uses it", "/v1/app/launch-tokens", "app", []string{"admin:revoke:*"}, []string{"admin:revoke:*"}, http.StatusForbidden},
 		{"app asks for app:launch-tokens:*", "/v1/app/launch-tokens", "app", []string{"read:data:*", "app:launch-tokens:*"}, []string{"app:launch-tokens:*"}, http.StatusForbidden},
-		{"operator asks for admin:audit:*", "/v1/admin/launch-tokens", "admin", nil, []string{"admin:audit:*"}, http.StatusForbidden},
 		{"app inside a plain limit (unchanged)", "/v1/app/launch-tokens", "app", []string{"read:data:*"}, []string{"read:data:*"}, http.StatusCreated},
 	}
 	for i, tc := range cases {

@@ -535,8 +535,8 @@ Traditional approaches provision a long-lived API key or certificate that agents
 
 AgentWrit solves this with **single-use launch tokens**:
 
-1. An operator authenticates with the broker using `AA_ADMIN_SECRET`
-2. The operator creates a launch token with a specific scope ceiling and short TTL
+1. An operator authenticates with the broker using `AA_ADMIN_SECRET` and registers an app with a scope ceiling
+2. The app signs in and creates a launch token inside that ceiling, with a short TTL
 3. The launch token is delivered to the agent (or its orchestrator)
 4. The agent uses the launch token exactly once during registration
 5. The launch token is consumed and can never be reused
@@ -544,18 +544,25 @@ AgentWrit solves this with **single-use launch tokens**:
 ```mermaid
 sequenceDiagram
     participant Admin as Operator
+    participant App
     participant Broker
     participant Agent
 
     Admin->>Broker: POST /v1/admin/auth<br/>{ secret }
     Broker-->>Admin: { access_token: "admin-jwt" }
 
-    Admin->>Broker: POST /v1/admin/launch-tokens<br/>{ agent_name, allowed_scope,<br/>max_ttl: 300, single_use: true, ttl: 30 }
-    Broker-->>Admin: { launch_token: "64-char-hex",<br/>expires_at: "30 seconds from now" }
+    Admin->>Broker: POST /v1/admin/apps<br/>{ name, scopes }
+    Broker-->>Admin: { client_id, client_secret }
 
-    Note over Admin: Deliver launch token<br/>to agent or orchestrator
+    App->>Broker: POST /v1/app/auth<br/>{ client_id, client_secret }
+    Broker-->>App: { access_token: "app-jwt" }
 
-    Admin->>Agent: launch_token
+    App->>Broker: POST /v1/app/launch-tokens<br/>{ agent_name, allowed_scope,<br/>max_ttl: 300, single_use: true, ttl: 30 }
+    Broker-->>App: { launch_token: "64-char-hex",<br/>expires_at: "30 seconds from now" }
+
+    Note over App: Deliver launch token<br/>to agent or orchestrator
+
+    App->>Agent: launch_token
 
     Agent->>Broker: GET /v1/challenge
     Broker-->>Agent: { nonce }
@@ -567,7 +574,7 @@ sequenceDiagram
     Note over Agent: Agent now has an ephemeral<br/>identity and scoped token.<br/>No long-lived secret needed.
 ```
 
-The diagram above shows the **operator bootstrap path** (`POST /v1/admin/launch-tokens`). In production, **apps create launch tokens for their own agents** via `POST /v1/app/launch-tokens` — the operator only registers the app once. See the [API Reference](api.md#end-to-end-authentication-flows) for both paths.
+**Apps create launch tokens for their own agents** via `POST /v1/app/launch-tokens` — the operator only registers the app once. The operator has no route of its own for launch tokens (`POST /v1/admin/launch-tokens` was removed in December 2026). See the [API Reference](api.md#end-to-end-authentication-flows) for the full flow.
 
 The launch token has several properties that limit risk:
 

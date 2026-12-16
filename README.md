@@ -74,21 +74,33 @@ ADMIN_TOKEN=$(curl -s -X POST http://localhost:8080/v1/admin/auth \
   -H "Content-Type: application/json" \
   -d "{\"secret\":\"$AA_ADMIN_SECRET\"}" | jq -r '.access_token')
 
-# 5. Create a launch token (one-time agent registration credential)
-LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/admin/launch-tokens \
+# 5. Register an app (the operator sets its scope ceiling once)
+APP=$(curl -s -X POST http://localhost:8080/v1/admin/apps \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name": "demo-app", "scopes": ["read:data:*"]}')
+CLIENT_ID=$(echo "$APP" | jq -r '.client_id')
+CLIENT_SECRET=$(echo "$APP" | jq -r '.client_secret')
+
+# 6. The app signs in
+APP_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/auth \
+  -H "Content-Type: application/json" \
+  -d "{\"client_id\":\"$CLIENT_ID\",\"client_secret\":\"$CLIENT_SECRET\"}" | jq -r '.access_token')
+
+# 7. The app creates a launch token (one-time agent registration credential)
+LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
+  -H "Authorization: Bearer $APP_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
     "agent_name": "demo-agent",
-    "orch_id": "quickstart",
     "allowed_scope": ["read:data:*"],
-    "ttl_seconds": 300
+    "ttl": 300
   }' | jq -r '.launch_token')
 
 echo "Launch token: ${LAUNCH_TOKEN:0:20}..."
 ```
 
-You now have a launch token. The agent presents this once to register and get its own scoped JWT.
+You now have a launch token. Only a registered app can create one, and only inside the scope ceiling the operator gave that app. The agent presents the launch token once to register and get its own scoped JWT.
 
 **Next steps from here:**
 
@@ -111,8 +123,8 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.3](https://github.com
 
 > **Detailed diagrams:** [Token Lifecycle](docs/diagrams/token-lifecycle.svg) · [Security Topology](docs/diagrams/security-topology.svg)
 
-1. **Operator** creates a launch token with an allowed scope ceiling
-2. **App** hands the launch token to the agent for a specific task
+1. **Operator** registers an app with a scope ceiling
+2. **App** signs in, creates a launch token inside that ceiling, and hands it to the agent for a specific task
 3. **Agent** registers with the broker (Ed25519 challenge-response), gets a short-lived JWT
 4. **Agent** uses the JWT as a Bearer token against resource servers
 5. **Agent** releases the token when done — or the broker revokes it at any of 4 levels
@@ -128,7 +140,7 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.3](https://github.com
 | Audit | Tamper-evident hash-chain event log | [`internal/audit`](internal/audit) |
 | Delegation | Scope-attenuated child tokens | [`internal/deleg`](internal/deleg) |
 | App | App registration and client credentials | [`internal/app`](internal/app) |
-| Admin | Admin auth (bcrypt), launch tokens | [`internal/admin`](internal/admin) |
+| Admin | Admin auth (bcrypt), app management | [`internal/admin`](internal/admin) |
 | Observability | Structured logging, Prometheus `/v1/metrics` | [`internal/obs`](internal/obs) |
 | Store | SQLite persistence | [`internal/store`](internal/store) |
 
@@ -182,7 +194,7 @@ agent.release()
 
 ## API at a glance
 
-19 endpoints. Full schemas and examples in the [API Reference →](docs/api.md).
+18 endpoints. Full schemas and examples in the [API Reference →](docs/api.md).
 
 | | Method | Path | Who uses it |
 |---|---|---|---|
@@ -197,8 +209,7 @@ agent.release()
 | **Token** | `POST` | `/v1/token/renew` | Agent — renew before expiry |
 | | `POST` | `/v1/token/release` | Agent — signal task completion |
 | | `POST` | `/v1/delegate` | Agent — scope-attenuated child token |
-| **Admin** | `POST` | `/v1/admin/launch-tokens` | Operator — create agent launch tokens |
-| | `POST` | `/v1/admin/apps` | Operator — register an app |
+| **Admin** | `POST` | `/v1/admin/apps` | Operator — register an app |
 | | `GET` | `/v1/admin/apps` | Operator — list apps |
 | | `GET` | `/v1/admin/apps/{id}` | Operator — get app details |
 | | `PUT` | `/v1/admin/apps/{id}` | Operator — update app scopes/TTL |

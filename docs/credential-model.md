@@ -63,7 +63,7 @@ This check (`authz.ScopeIsSubset`) runs at every trust boundary in the system:
 
 | Scope pattern | Carried by | Purpose |
 |--------------|-----------|---------|
-| `admin:launch-tokens:*` | Admin JWT | Manage apps, create launch tokens (dev/test) |
+| `admin:launch-tokens:*` | Admin JWT | Manage apps (the name is historical; the operator no longer creates launch tokens) |
 | `admin:revoke:*` | Admin JWT | Revoke credentials at any of 4 levels |
 | `admin:audit:*` | Admin JWT | Query the audit trail |
 | `app:launch-tokens:*` | App JWT | Create launch tokens for agents (within ceiling) |
@@ -101,8 +101,7 @@ graph TD
 
     AS -->|"authenticate"| AJ
     AJ -->|"register app"| APJ
-    AJ -->|"create launch token<br/>(dev/testing)"| LT
-    APJ -->|"create launch token<br/>(production)"| LT
+    APJ -->|"create launch token"| LT
     LT -->|"register agent<br/>(challenge-response)"| AGJ
     AGJ -->|"delegate<br/>(scope attenuation)"| DJ
 
@@ -120,7 +119,7 @@ graph TD
 
 **What it is:** A shared secret configured at broker startup. Either plaintext (hashed to bcrypt on load) or a pre-computed bcrypt hash in the config file.
 
-**Why it exists:** The system needs a root of trust. Someone must be able to bootstrap the broker — register the first app, create the first launch token, set up the permission structure. The admin secret is that starting point.
+**Why it exists:** The system needs a root of trust. Someone must be able to bootstrap the broker — register the first app and set up the permission structure (the app then creates launch tokens). The admin secret is that starting point.
 
 **What it can do:** One thing only — exchange itself for an Admin JWT via `POST /v1/admin/auth`. It cannot directly create tokens, revoke anything, or touch any other endpoint.
 
@@ -146,7 +145,6 @@ graph TD
 
 | Scope | Endpoints | What you can do |
 |-------|-----------|----------------|
-| `admin:launch-tokens:*` | `POST /v1/admin/launch-tokens` | Create launch tokens (no scope ceiling — this is the TD-013 design question) |
 | `admin:launch-tokens:*` | `POST/GET/PUT/DELETE /v1/admin/apps/*` | Full app lifecycle — register, list, inspect, update ceiling, deregister |
 | `admin:revoke:*` | `POST /v1/revoke` | Kill switch at 4 levels: token, agent, task, chain |
 | `admin:audit:*` | `GET /v1/audit/events` | Query the tamper-evident audit trail with filters |
@@ -155,7 +153,7 @@ graph TD
 
 **How it dies:** Expiry, or explicit revocation by another admin session.
 
-> **TD-013 — Open design question:** `admin:launch-tokens:*` currently lets admin create launch tokens with ANY scopes and no ceiling. In production, apps create launch tokens (with ceiling enforcement). Admin creation bypasses this — useful for dev/testing, potentially a privilege gap in production. Options: remove admin creation, restrict to dev mode, or require an app_id parameter.
+> **TD-013 — Closed (December 2026):** `admin:launch-tokens:*` used to let the admin create launch tokens with ANY scopes and no ceiling. Option A was chosen and done: the operator route `POST /v1/admin/launch-tokens` was removed, so the operator can no longer create launch tokens at all. The scope keeps its name but now guards only the app-management routes.
 
 ---
 
@@ -200,7 +198,7 @@ graph TB
     style LT2 fill:#8b0000,color:#fff
 ```
 
-This is enforced in `AdminHdl.handleCreateLaunchToken` — when the caller's subject starts with `app:`, the handler looks up the app record and checks `authz.ScopeIsSubset(requested, appRec.ScopeCeiling)`. If it fails, the request is denied and an audit event (`scope_ceiling_exceeded`) is recorded.
+This is enforced in `AdminHdl.handleCreateLaunchToken` — every caller is an app, so the handler always looks up the app record and checks `authz.ScopeIsSubset(requested, appRec.ScopeCeiling)`. If it fails, the request is denied and an audit event (`scope_ceiling_exceeded`) is recorded.
 
 **Lifetime:** Per-app TTL (default 1800s / 30 min, configurable between 60s and 24h at registration). Not renewable. If the app is deregistered, its credentials stop working immediately.
 
@@ -221,12 +219,11 @@ This is enforced in `AdminHdl.handleCreateLaunchToken` — when the caller's sub
 | `max_ttl` | Maximum JWT lifetime the agent can get (seconds) |
 | `single_use` | If true, consumed after one successful registration |
 | `expires_at` | When this token becomes invalid (default: 30 seconds from creation) |
-| `created_by` | JWT subject of whoever created it (`admin` or `app:{id}`) |
-| `app_id` | Originating app's ID (empty for admin-created tokens) |
+| `created_by` | JWT subject of the app that created it (`app:{id}`) |
+| `app_id` | Originating app's ID |
 
 **Who creates it:**
-- **Production path:** An authenticated app via `POST /v1/app/launch-tokens` — scope ceiling enforced
-- **Dev/testing path:** An admin via `POST /v1/admin/launch-tokens` — no ceiling (TD-013)
+- An authenticated app via `POST /v1/app/launch-tokens` — scope ceiling enforced. This is the only way: the operator route `POST /v1/admin/launch-tokens` was removed in December 2026 (TD-013).
 
 **How the agent uses it:**
 
@@ -423,10 +420,6 @@ flowchart TB
         DELEG["🔗 Delegated JWT<br/><i>scope ≤ delegator · max depth 5</i>"]
     end
 
-    subgraph Bootstrap Path
-        LAUNCH_B["🎫 Launch Token<br/><i>Dev/testing · NO ceiling — TD-013</i>"]
-        AGENT_B["🤖 Agent JWT<br/><i>No app traceability</i>"]
-    end
 
     SECRET --> ADMIN
     ADMIN --> APP_REG
@@ -434,18 +427,14 @@ flowchart TB
     APP_JWT --> LAUNCH_P
     LAUNCH_P --> AGENT_P
     AGENT_P --> DELEG
-    ADMIN --> LAUNCH_B
-    LAUNCH_B --> AGENT_B
 
     classDef root fill:#1a1a2e,stroke:#e94560,color:#fff,stroke-width:2px
     classDef admin fill:#16213e,stroke:#0f3460,color:#fff
     classDef prod fill:#0f3460,stroke:#53a8b6,color:#fff
-    classDef boot fill:#533483,stroke:#e94560,color:#fff
 
     class SECRET root
     class ADMIN admin
     class APP_REG,APP_JWT,LAUNCH_P,AGENT_P,DELEG prod
-    class LAUNCH_B,AGENT_B boot
 ```
 
 At every arrow, the scope can never expand — same or narrower, never wider. Every credential is audited, every credential has a defined lifetime, and every credential can be killed by the operator. That's the design.
@@ -478,7 +467,6 @@ At every arrow, the scope can never expand — same or narrower, never wider. Ev
 
 | Endpoint | Required scope | Purpose |
 |----------|---------------|---------|
-| `POST /v1/admin/launch-tokens` | `admin:launch-tokens:*` | Create launch tokens (dev/testing) |
 | `POST/GET/PUT/DELETE /v1/admin/apps/*` | `admin:launch-tokens:*` | Full app lifecycle |
 | `POST /v1/revoke` | `admin:revoke:*` | Revoke at 4 levels |
 | `GET /v1/audit/events` | `admin:audit:*` | Query audit trail |

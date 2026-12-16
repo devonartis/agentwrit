@@ -70,9 +70,30 @@ if [ -z "$ADMIN_TOKEN" ] || [ "$ADMIN_TOKEN" = "null" ]; then
 fi
 echo "  Admin token: ${ADMIN_TOKEN:0:20}..."
 
-# Create launch token
-LT_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/admin/launch-tokens" \
+# Register an app and sign in as it: launch tokens come only from a
+# registered app, inside its ceiling (RM-ADMIN-LT).
+APP_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/admin/apps" \
   -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"l2b-test-app-$(date +%s)\",\"scopes\":[\"read:data:*\"]}")
+APP_CLIENT_ID=$(echo "$APP_RESP" | jq -r .client_id)
+APP_CLIENT_SECRET=$(echo "$APP_RESP" | jq -r .client_secret)
+if [ -z "$APP_CLIENT_ID" ] || [ "$APP_CLIENT_ID" = "null" ]; then
+  echo "FATAL: Could not register app."
+  exit 1
+fi
+APP_AUTH_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/app/auth" \
+  -H "Content-Type: application/json" \
+  -d "$(jq -nc --arg id "$APP_CLIENT_ID" --arg s "$APP_CLIENT_SECRET" '{client_id:$id, client_secret:$s}')")
+APP_TOKEN=$(echo "$APP_AUTH_RESP" | jq -r .access_token)
+if [ -z "$APP_TOKEN" ] || [ "$APP_TOKEN" = "null" ]; then
+  echo "FATAL: Could not sign in as the app."
+  exit 1
+fi
+
+# Create launch token (as the app)
+LT_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/app/launch-tokens" \
+  -H "Authorization: Bearer ${APP_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"agent_name":"l2b-test-agent","allowed_scope":["read:data:*"],"max_ttl":300}')
 LAUNCH_TOKEN=$(echo "$LT_RESP" | jq -r .launch_token)
@@ -149,8 +170,8 @@ fi
 # ── S2: Generic error on revoked token (H3) ──
 section "S2: Validate generic error on revoked token (H3)"
 # Register a throw-away agent to revoke (challenge-response flow)
-LT2_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/admin/launch-tokens" \
-  -H "Authorization: Bearer ${ADMIN_TOKEN}" \
+LT2_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/app/launch-tokens" \
+  -H "Authorization: Bearer ${APP_TOKEN}" \
   -H "Content-Type: application/json" \
   -d '{"agent_name":"l2b-revoke-agent","allowed_scope":["read:data:*"],"max_ttl":300}')
 LT2=$(echo "$LT2_RESP" | jq -r .launch_token)
