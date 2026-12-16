@@ -76,7 +76,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if reserved, found := authz.FirstReservedScope(claims.Scope); found {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal refused for owner=%s: holds reserved permission %s", claims.Sub, reserved),
+				fmt.Sprintf("token renewal refused for owner=%s: holds reserved permission %q", claims.Sub, reserved),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: reserved permission")

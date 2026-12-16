@@ -165,7 +165,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	if reserved, found := authz.FirstReservedScope(req.RequestedScope); found {
 		if s.auditLog != nil {
 			s.auditLog.Record("registration_policy_violation", "", req.TaskID, req.OrchID,
-				fmt.Sprintf("scope violation: requested reserved permission %s", reserved),
+				fmt.Sprintf("scope violation: requested reserved permission %q", reserved),
 				audit.WithOutcome("denied"))
 		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()

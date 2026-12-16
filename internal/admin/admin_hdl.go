@@ -169,7 +169,7 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	if reserved, found := authz.FirstReservedScope(req.AllowedScope); found {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
-				fmt.Sprintf("launch token denied for agent=%s by=%s reason=reserved permission %s",
+				fmt.Sprintf("launch token denied for agent=%s by=%s reason=reserved permission %q",
 					req.AgentName, claims.Sub, reserved),
 				audit.WithOutcome("denied"))
 		}

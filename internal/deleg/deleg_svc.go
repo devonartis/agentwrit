@@ -160,7 +160,7 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		if s.auditLog != nil {
 			s.auditLog.Record(audit.EventDelegationAttenuationViolation,
 				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
-				fmt.Sprintf("delegation_attenuation_violation | delegator=%s | target=%s | reserved=%s",
+				fmt.Sprintf("delegation_attenuation_violation | delegator=%s | target=%s | reserved=%q",
 					delegatorClaims.Sub, req.DelegateTo, reserved),
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}

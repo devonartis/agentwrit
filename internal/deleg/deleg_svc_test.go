@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -548,5 +549,34 @@ func TestDelegate_OnlyAgents(t *testing.T) {
 				t.Errorf("want one scope_violation/denied entry for %s, got %d; events %+v", tc.sub, found, al.Events())
 			}
 		})
+	}
+}
+
+// TestDelegate_ReservedScopeAuditIsQuoted: a caller-supplied scope is quoted
+// in the audit detail, so a crafted value with "|" separators cannot make the
+// line look like a different event (P0-6 security review).
+func TestDelegate_ReservedScopeAuditIsQuoted(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local"})
+	st := store.NewSqlStore()
+	al := audit.NewAuditLog(nil)
+	delegSvc := NewDelegSvc(tknSvc, st, al, priv)
+	const delegator = "spiffe://test/agent/o/t/delegator"
+	const delegate = "spiffe://test/agent/o/t/delegate"
+	registerAgent(t, st, delegator)
+	registerAgent(t, st, delegate)
+
+	crafted := "admin:x:y | outcome=success"
+	_, err = delegSvc.Delegate(&token.TknClaims{Sub: delegator, Scope: []string{crafted}},
+		DelegReq{DelegateTo: delegate, Scope: []string{crafted}})
+	if !errors.Is(err, ErrReservedScope) {
+		t.Fatalf("err = %v, want ErrReservedScope", err)
+	}
+	events := al.Events()
+	if len(events) != 1 || !strings.Contains(events[0].Detail, `reserved="admin:x:y | outcome=success"`) {
+		t.Errorf("audit detail does not quote the crafted scope: %+v", events)
 	}
 }
