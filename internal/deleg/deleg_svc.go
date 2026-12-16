@@ -28,6 +28,7 @@ import (
 
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
+	"github.com/devonartis/agentwrit/internal/identity"
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
@@ -43,6 +44,15 @@ var (
 	ErrDepthExceeded    = errors.New("delegation depth limit exceeded")
 	ErrDelegateNotFound = errors.New("delegate agent not found")
 	ErrMissingField     = errors.New("missing required field")
+
+	// ErrDelegatorNotAgent is returned when the caller's token is not an
+	// agent's (P0-6, D1). DelegHdl answers 403 "only agents can delegate".
+	ErrDelegatorNotAgent = errors.New("only agents can delegate")
+
+	// ErrReservedScope is returned when an operator (admin:) or app (app:)
+	// permission would be delegated (P0-6). DelegHdl answers 403
+	// scope_violation with this text.
+	ErrReservedScope = errors.New("admin and app permissions cannot be given to agents")
 )
 
 // DelegReq is the JSON request body for POST /v1/delegate. DelegateTo
@@ -89,14 +99,35 @@ func NewDelegSvc(tknSvc *token.TknSvc, st *store.SqlStore, auditLog *audit.Audit
 // Delegate creates a scope-attenuated delegation token for the agent
 // specified in req.DelegateTo. It performs the following checks:
 //
-//  1. Required fields (delegate_to, scope) are present.
-//  2. Delegation depth has not exceeded [maxDelegDepth].
-//  3. Requested scope is a subset of the delegator's scope.
-//  4. Delegate agent exists in the store.
+//  1. The delegator is an agent (P0-6, D1).
+//  2. Required fields (delegate_to, scope) are present.
+//  3. Delegation depth has not exceeded [maxDelegDepth].
+//  4. Requested scope is a subset of the delegator's scope.
+//  5. Requested scope holds no reserved (admin: or app:) permission (P0-6).
+//  6. Delegate agent exists in the store.
 //
 // On success it appends a new [token.DelegRecord] to the chain, issues
 // a JWT for the delegate, and records an audit event.
 func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*DelegResp, error) {
+	// Only agents delegate (P0-6, D1; docs/roles.md:242). An operator or app
+	// token that could delegate would mint an agent-owned token carrying
+	// operator or app power: the 11 Nov escape (an app handing its own
+	// app:launch-tokens:* to its agent) and the 15 Dec path (an operator token
+	// handing admin:* to an agent, whose token then renews). An app already
+	// has a checked way to give access: a launch token inside its limit.
+	// "Agent" means a full agent id, the same test as renewal (P0-4). Checked
+	// first, so the caller's own permissions are never looked at.
+	if _, _, _, err := identity.ParseSpiffeId(delegatorClaims.Sub); err != nil {
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventScopeViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation refused | caller=%s | target=%s | only agents can delegate",
+					delegatorClaims.Sub, req.DelegateTo),
+				audit.WithOutcome("denied"))
+		}
+		return nil, ErrDelegatorNotAgent
+	}
+
 	if req.DelegateTo == "" {
 		return nil, fmt.Errorf("%w: delegate_to", ErrMissingField)
 	}
@@ -120,6 +151,20 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}
 		return nil, ErrScopeViolation
+	}
+
+	// An agent must never hold an operator or app permission (P0-6). After
+	// P0-6 no agent can get one, but a token issued before the upgrade can
+	// still carry one; it is not passed on.
+	if reserved, found := authz.FirstReservedScope(req.Scope); found {
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventDelegationAttenuationViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation_attenuation_violation | delegator=%s | target=%s | reserved=%q",
+					delegatorClaims.Sub, req.DelegateTo, reserved),
+				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
+		}
+		return nil, ErrReservedScope
 	}
 
 	// Verify delegate agent exists

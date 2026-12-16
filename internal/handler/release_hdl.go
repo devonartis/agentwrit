@@ -33,9 +33,14 @@ func (h *ReleaseHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Revoke own token by JTI. Idempotent — re-revoking is a no-op.
-	if _, err := h.revSvc.Revoke("token", claims.Jti); err != nil {
-		obs.Warn("RELEASE", "hdl", "revoke failed", "jti="+claims.Jti, "err="+err.Error())
+	// Revoke own token by JTI. Idempotent — re-revoking is a no-op. The save
+	// happens first: if it fails the token stays valid and the agent is told
+	// to retry (503), instead of being told "done" for a release that a
+	// restart would undo (P0-1). No success entry or metric on that path.
+	if err := h.revSvc.RevokeByJTI(claims.Jti); err != nil {
+		obs.Warn("RELEASE", "hdl", "release not saved", "jti="+claims.Jti, "err="+err.Error())
+		writeNotSaved(w, r)
+		return
 	}
 
 	if h.auditLog != nil {

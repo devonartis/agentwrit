@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — only agents delegate; agents never hold operator or app permissions (2026-12-16)
+
+- `POST /v1/delegate` now refuses operator and app tokens: `403` (`forbidden`, "only agents can delegate"), audited as `scope_violation`, outcome `denied`. Before, an app could hand its own `app:launch-tokens:*` to one of its agents and step outside the limit the operator set, and a stolen operator token could hand `admin:` scopes to an agent whose token then renewed forever.
+- Scopes whose action is exactly `admin` or `app` are reserved for operator and app tokens. They are refused in an app's scope ceiling (`POST`/`PUT /v1/admin/apps`: `400`, "admin and app permissions cannot be in an app's limit"), in launch tokens on both paths (`403`, "admin and app permissions cannot be given to agents"), at agent registration (`403 scope_violation`; the launch token is not used up) and in delegation (`403 scope_violation`). An app stored before this change with such a scope in its ceiling is not rewritten; it is refused when it tries to use it.
+- Routes that need an `admin:` scope now also require the caller to be the operator, and routes that need an `app:` scope require an app (`403 insufficient_scope` otherwise), so a token issued before this change that still carries such a scope opens none of them, and `POST /v1/token/renew` refuses to renew it (`403`, "admin and app permissions cannot be renewed"), so it expires on schedule.
+- **Breaking:** delegate only with agent tokens. If you named your own scopes `admin:…` or `app:…` (for example `app:orders:read`), rename them (for example `orders:app:read`) before upgrading; `application:…` and similar names are not affected. Agent-to-agent delegation is unchanged.
+
+### Security — Go toolchain 1.26.11 → 1.26.12 clears GO-2026-7049, GO-2026-7051, GO-2026-7052 (2026-12-16)
+
+- Bumped the `go.mod` toolchain `go1.26.11` → `go1.26.12` and the Dockerfile builder image `golang:1.26.11-alpine` → `golang:1.26.12-alpine` (digest-pinned). Clears three `net/http` standard-library vulnerabilities that `govulncheck` reports as reachable from the broker and `awrit`: excessive CPU on HTTP/2 trailers (GO-2026-7052), excessive CPU in IDNA processing (GO-2026-7051), and an HTTPS-proxy HTTP/2 connection pooled under the target authority (GO-2026-7049); all fixed in go1.26.12. The `go` language directive stays `1.25.0` (#102).
+
+### Security — only agent tokens can be renewed (2026-12-15)
+
+- `POST /v1/token/renew` now refuses every token whose owner is not an agent with `403` (`forbidden`, "only agent tokens can be renewed"). Before, operator (admin) and app tokens were renewed too, so a stolen operator or app token could be kept alive forever by renewing it before it expired.
+- The refused token is not cancelled, and no new token is issued. The audit log records `token_renewal_failed`, outcome `denied`, naming the owner. Agent tokens, including delegated ones, renew as before.
+- **Breaking for callers that renewed operator or app tokens:** sign in again (`POST /v1/admin/auth`, `POST /v1/app/auth`) when the token runs out. `awrit` and the Python SDK already do.
+
+### Security — Go toolchain 1.26.10 → 1.26.11 clears GO-2026-6859 (2026-12-06)
+
+- Bumped the `go.mod` toolchain `go1.26.10` → `go1.26.11` and the Dockerfile builder image `golang:1.26.10-alpine` → `golang:1.26.11-alpine` (digest-pinned). Clears GO-2026-6859 (an HTTP/1 server crash from a header race in `net/http`'s `MaxBytesReader`), which `govulncheck` reports as reachable from the broker; fixed in go1.26.11. The `go` language directive stays `1.25.0`.
+
+### Security — a cancellation that cannot be saved is no longer reported as done (2026-12-03)
+
+- `POST /v1/revoke`, `POST /v1/token/release` and `POST /v1/token/renew` now answer `503` (`service_unavailable`, "cancellation was not saved; retry") when the broker cannot write the cancellation to its database. Before, cancel answered 200 and release answered 204 while the cancellation existed only in memory, so a broker restart brought the token back; renew carried on and issued a new token.
+- Cancel still blocks the token in memory until the next restart, and a retry makes it permanent. Release and renew save first: if the save fails the presented token stays valid so the caller can retry. When the save works, the answers are unchanged (200, 204, 200).
+- **Breaking for callers that assumed these routes never fail:** handle 503 by retrying.
+- Not changed here: a lost audit entry when the database is locked, two simultaneous renewals, and a renewal whose new token fails to issue after the cancel was saved.
+
+### Fixed — pre-push refusal message gives steps that work (2026-11-04)
+
+- When `.githooks/pre-push` refused a push, it advised `git reset HEAD <path>` to "remove from commit". That only unstages a file and leaves it in the commit, so following it got the push refused again. The message now says: untrack the file with `git rm --cached <path>`, then amend the latest commit, or `git reset --soft HEAD~1` if that commit held only private files. For an older commit, it says to rewrite that commit before pushing (#95). Live story S11 in `tests/pre-push-guard/` proves the steps work as printed.
+
+### Fixed — pre-push hook now actually checks pushes (2026-11-04)
+
+- `.githooks/pre-push` (added in #92) read git's push input split on tabs, but git separates the fields with spaces. The commit fields were empty, the comparison failed silently, and every push was allowed, including force-added private files. It now reads the fields with git's default whitespace split (#93).
+- Added `tests/pre-push-guard/`: live stories and evidence for both git hooks. The run proves that private files are refused at commit (pre-commit) and at push (pre-push), and that `git add .` and `git commit -a` leave them out. It also documents two gaps that need follow-up: `--no-verify` skips both hooks, and a clone without `core.hooksPath = .githooks` has no protection.
+
+### Security — Go toolchain 1.26.9 → 1.26.10 clears GO-2026-6809 (2026-10-27)
+
+- Bumped `go.mod` toolchain `go1.26.9` → `go1.26.10` and the Dockerfile builder image `golang:1.26.9-alpine` → `golang:1.26.10-alpine` (digest-pinned). Clears GO-2026-6809 (`crypto/x509` did not distrust compromised intermediate certificates), reachable from the broker via `x509.Certificate.Verify`; fixed in go1.26.10. The `go` language directive stays `1.25.0`.
+
+### Security — Go toolchain 1.25 → 1.26.9 clears 9 stdlib advisories (2026-10-13)
+
+- Bumped `go.mod` toolchain `go1.25.11` → `go1.26.9`, the Dockerfile builder image `golang:1.25-alpine` → `golang:1.26.9-alpine` (digest-pinned). Clears 9 reachable Go stdlib advisories flagged by govulncheck in `net/http`, `net/textproto`, and `crypto/tls` (GO-2026-6603, -6605, -6607, -6608, -6610, -6611, -6612, -6613, -6617), all fixed in go1.26.9. Go 1.25 is out of upstream support (go1.25.14 was the last release), so there is no 1.25 patch. The `go` language directive stays `1.25.0`.
+- Cleared 3 HIGH findings from the container image scan (trivy): runtime base `alpine:3.21` re-pinned to the 3.21.8 digest with `apk --no-cache upgrade` added, bringing `libssl3`/`libcrypto3` to `3.3.7-r2` (CVE-2026-45447, CVE-2026-84782); `golang.org/x/crypto` `v0.52.0` → `v0.55.0` (CVE-2026-56854, x/crypto/ssh auth bypass — not reachable per govulncheck, but fixable findings block), pulling `golang.org/x/sys` `v0.45.0` → `v0.47.0`.
+
 ### Security — x/crypto + builder-image Go bump clears 20 HIGH image CVEs (2026-07-04)
 
 - Bumped `golang.org/x/crypto` `v0.48.0` → `v0.52.0` (pulls `golang.org/x/sys` `v0.41.0` → `v0.45.0`; `go.mod` `go` directive `1.24.0` → `1.25.0` per x/crypto's minimum), clearing 8 HIGH CVEs in `x/crypto/ssh` (CVE-2026-39827/-39828/-39829/-39830/-39832/-39835, CVE-2026-42508, CVE-2026-46595/-46597).

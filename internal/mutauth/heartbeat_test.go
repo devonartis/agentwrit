@@ -4,6 +4,7 @@ package mutauth
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -69,6 +70,34 @@ func TestHeartbeatAutoRevocation(t *testing.T) {
 	// Check agent-level revocation via IsRevoked with a claims struct
 	if !revSvc.IsRevoked(&token.TknClaims{Sub: agentID}) {
 		t.Fatal("agent should have been auto-revoked after missed heartbeats")
+	}
+}
+
+// failingRevStore fails every save, the way a locked database does.
+type failingRevStore struct{}
+
+func (failingRevStore) SaveRevocation(_, _ string) error { return errors.New("database is locked") }
+
+// Since P0-1, Revoke reports a save that failed instead of hiding it. The
+// heartbeat logs "auto-revoke failed", but the agent must still be blocked in
+// memory (the cancel marks memory first) until the save works on a later sweep.
+// This is a guard: it held before P0-1 too.
+func TestHeartbeatAutoRevocation_SaveFails_StillBlockedInMemory(t *testing.T) {
+	revSvc := revoke.NewRevSvc(failingRevStore{})
+	hb := NewHeartbeatMgr(revSvc)
+	hb.interval = 10 * time.Millisecond
+	hb.maxMiss = 2
+
+	agentID := "spiffe://test.local/agent/orch-1/task-1/inst-b"
+	hb.RecordHeartbeat(agentID, "active")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	hb.StartMonitor(ctx, 10*time.Millisecond)
+	time.Sleep(80 * time.Millisecond)
+	cancel()
+
+	if !revSvc.IsRevoked(&token.TknClaims{Sub: agentID}) {
+		t.Fatal("agent should be blocked in memory even when its cancel could not be saved")
 	}
 }
 

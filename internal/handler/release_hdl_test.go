@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -113,5 +114,71 @@ func TestReleaseHdl_AuditEventRecorded(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expected token_released audit event for agent-2")
+	}
+}
+
+func postRelease(hdl *ReleaseHdl, claims *token.TknClaims) *httptest.ResponseRecorder {
+	ctx := authz.ContextWithClaims(context.Background(), claims)
+	req := httptest.NewRequest("POST", "/v1/token/release", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	hdl.ServeHTTP(rec, req)
+	return rec
+}
+
+// A release that cannot be saved must not say "done" (204): the agent would
+// walk away believing its token is dead (D2, D3).
+func TestReleaseHdl_SaveFails_503(t *testing.T) {
+	store := &flakyRevStore{fail: true}
+	hdl := NewReleaseHdl(revoke.NewRevSvc(store), audit.NewAuditLog(nil))
+
+	rec := postRelease(hdl, &token.TknClaims{Jti: "jti-r1", Sub: "agent-1"})
+
+	requireNotSaved503(t, rec)
+}
+
+func TestReleaseHdl_SaveFails_TokenStaysValid(t *testing.T) {
+	store := &flakyRevStore{fail: true}
+	revSvc := revoke.NewRevSvc(store)
+	hdl := NewReleaseHdl(revSvc, audit.NewAuditLog(nil))
+	claims := &token.TknClaims{Jti: "jti-r2", Sub: "agent-1"}
+
+	postRelease(hdl, claims)
+
+	if revSvc.IsRevoked(claims) {
+		t.Fatal("token must stay valid when its release could not be saved, so the agent can retry (D2)")
+	}
+}
+
+func TestReleaseHdl_SaveFails_NoReleasedAudit(t *testing.T) {
+	store := &flakyRevStore{fail: true}
+	auditLog := audit.NewAuditLog(nil)
+	hdl := NewReleaseHdl(revoke.NewRevSvc(store), auditLog)
+
+	postRelease(hdl, &token.TknClaims{Jti: "jti-r3", Sub: "agent-1"})
+
+	if hasAuditEvent(auditLog, audit.EventTokenReleased) {
+		t.Fatal("a token_released entry was written for a release that was not saved")
+	}
+}
+
+func TestReleaseHdl_RetryAfterRecovery_204(t *testing.T) {
+	store := &flakyRevStore{fail: true}
+	revSvc := revoke.NewRevSvc(store)
+	auditLog := audit.NewAuditLog(nil)
+	hdl := NewReleaseHdl(revSvc, auditLog)
+	claims := &token.TknClaims{Jti: "jti-r4", Sub: "agent-1"}
+
+	postRelease(hdl, claims)
+	store.fail = false
+	rec := postRelease(hdl, claims)
+
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("retry status = %d, want 204", rec.Code)
+	}
+	if !revSvc.IsRevoked(claims) {
+		t.Error("token should be revoked after the retry")
+	}
+	if n := countAuditEvents(auditLog, audit.EventTokenReleased); n != 1 {
+		t.Errorf("token_released entries = %d, want 1", n)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -462,5 +463,44 @@ func TestRegister_AuditNoAppIDForAdminToken(t *testing.T) {
 				t.Errorf("admin-created token audit event should NOT contain app_id=, got: %s", e.Detail)
 			}
 		}
+	}
+}
+
+// TestRegister_ReservedScope pins P0-6 (AC-06 and the contract): an agent can
+// never register with an operator (admin:) or app (app:) permission, even
+// when a launch token made before P0-6 allows it, and the refused attempt does
+// not use up the launch token.
+func TestRegister_ReservedScope(t *testing.T) {
+	idSvc, sqlStore, auditLog := setupIdSvc(t)
+	lt := createLaunchToken(t, sqlStore, []string{"read:data:*", "admin:revoke:*"})
+
+	register := func(scope []string) error {
+		nonce := sqlStore.CreateNonce()
+		_, agentPriv, _ := ed25519.GenerateKey(rand.Reader)
+		pubB64, sigB64 := signNonce(t, nonce, agentPriv)
+		_, err := idSvc.Register(RegisterReq{
+			LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
+			OrchID: "orch-1", TaskID: "task-1", RequestedScope: scope,
+		})
+		return err
+	}
+
+	if err := register([]string{"admin:revoke:*"}); !errors.Is(err, ErrReservedScope) {
+		t.Fatalf("reserved request: err = %v, want ErrReservedScope", err)
+	}
+	if _, err := sqlStore.GetLaunchToken(lt); err != nil {
+		t.Fatal("launch token must not be used up by a refused registration")
+	}
+	found := false
+	for _, e := range auditLog.Events() {
+		if e.EventType == "registration_policy_violation" && e.Outcome == "denied" {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("want a registration_policy_violation/denied audit entry")
+	}
+	if err := register([]string{"read:data:*"}); err != nil {
+		t.Errorf("the same launch token for an allowed request: %v", err)
 	}
 }

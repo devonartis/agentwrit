@@ -4,13 +4,16 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
+	"github.com/devonartis/agentwrit/internal/identity"
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/problemdetails"
+	"github.com/devonartis/agentwrit/internal/revoke"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -46,19 +49,69 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Extract claims from context (set by ValMw) for audit trail
 	claims := authz.ClaimsFromContext(r.Context())
 
-	resp, err := h.tknSvc.Renew(tokenStr)
-	if err != nil {
+	// Renewal is for agents only (P0-4). Operators and apps sign in again
+	// with their secret when a token runs out; letting them renew meant a
+	// stolen operator or app token could be kept alive forever (D1). The
+	// rule names who MAY renew, so any new kind of token is refused until
+	// someone allows it. Delegated tokens pass: their owner is the receiving
+	// agent's id. The refusal comes before Renew, so the presented token is
+	// not revoked and a thief cannot lock the real owner out (D2).
+	if claims == nil || !isAgentSub(claims.Sub) {
 		if h.auditLog != nil && claims != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal failed for agent=%s: %s", claims.Sub, err.Error()),
+				fmt.Sprintf("token renewal refused for owner=%s: only agent tokens can be renewed", claims.Sub),
+				audit.WithOutcome("denied"))
+		}
+		obs.Warn("RENEW", "hdl", "token renewal refused: not an agent token")
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "only agent tokens can be renewed", r.URL.Path)
+		return
+	}
+
+	// An agent token that holds an operator (admin:) or app (app:) permission
+	// can only have been issued before P0-6. It is not renewed, so such a
+	// permission dies with the token instead of being carried forward; inside
+	// the broker it opens nothing (authz callerKindMatches), but an outside
+	// service reading /v1/token/validate would keep seeing it. Refused before
+	// Renew, so the token is not revoked (same reason as above).
+	if reserved, found := authz.FirstReservedScope(claims.Scope); found {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
+				fmt.Sprintf("token renewal refused for owner=%s: holds reserved permission %q", claims.Sub, reserved),
+				audit.WithOutcome("denied"))
+		}
+		obs.Warn("RENEW", "hdl", "token renewal refused: reserved permission")
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "admin and app permissions cannot be renewed", r.URL.Path)
+		return
+	}
+
+	resp, err := h.tknSvc.Renew(tokenStr)
+	if err != nil {
+		notSaved := errors.Is(err, revoke.ErrNotSaved)
+		if h.auditLog != nil {
+			// A save failure wraps the store's own message (database name,
+			// file path); operators read this entry through the audit route,
+			// so it gets a fixed wording. The full error stays in the log.
+			reason := err.Error()
+			if notSaved {
+				reason = "cancellation of the old token was not saved"
+			}
+			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
+				fmt.Sprintf("token renewal failed for agent=%s: %s", claims.Sub, reason),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal failed", "err="+err.Error())
+		// The cancel of the old token could not be saved, so nothing was
+		// changed and the caller's token is still valid: tell it to retry
+		// rather than "failed", which reads as a dead token (P0-1).
+		if notSaved {
+			writeNotSaved(w, r)
+			return
+		}
 		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "token renewal failed", r.URL.Path)
 		return
 	}
 
-	if h.auditLog != nil && claims != nil {
+	if h.auditLog != nil {
 		h.auditLog.Record(audit.EventTokenRenewed, claims.Sub, claims.TaskId, claims.OrchId,
 			fmt.Sprintf("token renewed for agent=%s new_jti=%s", claims.Sub, resp.Claims.Jti),
 			audit.WithOutcome("success"))
@@ -74,4 +127,13 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(rr); err != nil {
 		obs.Warn("RENEW", "hdl", "failed to encode response", "err="+err.Error())
 	}
+}
+
+// isAgentSub reports whether a token owner is an agent: a full AgentWrit
+// agent id, spiffe://<domain>/agent/<orch>/<task>/<instance>. Operator
+// tokens ("admin") and app tokens ("app:<id>") fail, as does any partial
+// agent-looking id, so the renewal check fails closed (P0-4).
+func isAgentSub(sub string) bool {
+	_, _, _, err := identity.ParseSpiffeId(sub)
+	return err == nil
 }

@@ -3,6 +3,7 @@
 package revoke
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -10,12 +11,17 @@ import (
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
-// mockRevStore implements RevocationStore for testing.
+// mockRevStore implements RevocationStore for testing. Set err to make the
+// save fail the way a locked database does; nothing is stored while it is set.
 type mockRevStore struct {
 	saved []struct{ Level, Target string }
+	err   error
 }
 
 func (m *mockRevStore) SaveRevocation(level, target string) error {
+	if m.err != nil {
+		return m.err
+	}
 	m.saved = append(m.saved, struct{ Level, Target string }{level, target})
 	return nil
 }
@@ -235,5 +241,105 @@ func TestIsRevoked_EmptyDelegChainSkipsChainCheck(t *testing.T) {
 
 	if svc.IsRevoked(claims) {
 		t.Fatal("non-delegated token should not match chain revocation even if JTI matches target")
+	}
+}
+
+// A cancel that cannot be saved must say so. The token is still blocked in
+// memory so an operator's emergency cancel has some effect until the next
+// restart (D1); the caller is told it is not permanent.
+func TestRevoke_SaveFails_ReturnsErrNotSaved(t *testing.T) {
+	cases := []struct {
+		level, target string
+		claims        *token.TknClaims
+	}{
+		{"token", "jti-1", &token.TknClaims{Jti: "jti-1"}},
+		{"agent", "agent-1", &token.TknClaims{Sub: "agent-1"}},
+		{"task", "task-1", &token.TknClaims{TaskId: "task-1"}},
+		{"chain", "root-1", &token.TknClaims{DelegChain: []token.DelegRecord{{Agent: "root-1"}}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.level, func(t *testing.T) {
+			ms := &mockRevStore{err: errors.New("database is locked")}
+			svc := NewRevSvc(ms)
+
+			n, err := svc.Revoke(tc.level, tc.target)
+
+			if n != 0 {
+				t.Errorf("count = %d, want 0", n)
+			}
+			if !errors.Is(err, ErrNotSaved) {
+				t.Fatalf("err = %v, want ErrNotSaved", err)
+			}
+			if !svc.IsRevoked(tc.claims) {
+				t.Error("token should stay blocked in memory when the save fails (D1)")
+			}
+		})
+	}
+}
+
+func TestRevoke_SaveFails_RetrySucceeds(t *testing.T) {
+	ms := &mockRevStore{err: errors.New("database is locked")}
+	svc := NewRevSvc(ms)
+	if _, err := svc.Revoke("token", "jti-1"); !errors.Is(err, ErrNotSaved) {
+		t.Fatalf("first call err = %v, want ErrNotSaved", err)
+	}
+
+	ms.err = nil
+	n, err := svc.Revoke("token", "jti-1")
+
+	if err != nil || n != 1 {
+		t.Fatalf("retry = (%d, %v), want (1, nil)", n, err)
+	}
+	if len(ms.saved) != 1 || ms.saved[0].Level != "token" || ms.saved[0].Target != "jti-1" {
+		t.Fatalf("store holds %+v, want the one token entry", ms.saved)
+	}
+}
+
+// Release and renewal save first and mark memory only after the save works
+// (D2), so the caller can retry with a token that is still valid.
+func TestRevokeByJTI_SaveFails_LeavesTokenValid(t *testing.T) {
+	ms := &mockRevStore{err: errors.New("database is locked")}
+	svc := NewRevSvc(ms)
+
+	err := svc.RevokeByJTI("jti-x")
+
+	if !errors.Is(err, ErrNotSaved) {
+		t.Fatalf("err = %v, want ErrNotSaved", err)
+	}
+	if svc.IsRevoked(&token.TknClaims{Jti: "jti-x"}) {
+		t.Error("token must stay valid when its cancel could not be saved (D2)")
+	}
+	if len(ms.saved) != 0 {
+		t.Errorf("store holds %+v, want nothing", ms.saved)
+	}
+}
+
+func TestRevokeByJTI_SaveWorks_MarksRevoked(t *testing.T) {
+	ms := &mockRevStore{}
+	svc := NewRevSvc(ms)
+
+	if err := svc.RevokeByJTI("jti-y"); err != nil {
+		t.Fatal(err)
+	}
+
+	if !svc.IsRevoked(&token.TknClaims{Jti: "jti-y"}) {
+		t.Error("token should be revoked after a save that worked")
+	}
+	if len(ms.saved) != 1 || ms.saved[0].Level != "token" || ms.saved[0].Target != "jti-y" {
+		t.Errorf("store holds %+v, want token/jti-y", ms.saved)
+	}
+}
+
+func TestRevokeByJTI_EmptyJTI(t *testing.T) {
+	ms := &mockRevStore{}
+	svc := NewRevSvc(ms)
+
+	err := svc.RevokeByJTI("")
+
+	if err != ErrMissingTarget {
+		t.Fatalf("err = %v, want ErrMissingTarget", err)
+	}
+	if len(ms.saved) != 0 {
+		t.Errorf("store holds %+v, want nothing", ms.saved)
 	}
 }

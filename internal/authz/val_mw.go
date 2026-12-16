@@ -124,6 +124,30 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 	})
 }
 
+// callerKindMatches is the second lock on operator and app routes (P0-6, D2):
+// a route guarded by an operator permission (action "admin") opens only for
+// the operator (owner "admin"), and a route guarded by an app permission
+// (action "app") only for an app (owner "app:<id>"). Holding the permission is
+// not enough. After P0-6 no agent can be given such a permission, but a token
+// issued before the upgrade can still carry one until it expires (renewal of
+// such a token is refused, see handler.RenewHdl); this makes
+// it useless, and one missed check elsewhere is not enough to escape. Routes
+// guarded by any other permission are unaffected.
+func callerKindMatches(scope, sub string) bool {
+	action, _, _, err := ParseScope(scope)
+	if err != nil {
+		return true // a malformed required scope fails ScopeIsSubset on its own
+	}
+	switch action {
+	case "admin":
+		return sub == "admin"
+	case "app":
+		return strings.HasPrefix(sub, "app:")
+	default:
+		return true
+	}
+}
+
 // RequireScope returns a handler that checks that the authenticated
 // token's scopes cover the given scope string. It must be used after
 // [ValMw.Wrap] so that claims are present in the context. If the scope
@@ -137,10 +161,17 @@ func (m *ValMw) RequireScope(scope string, next http.Handler) http.Handler {
 			return
 		}
 
-		if !ScopeIsSubset([]string{scope}, claims.Scope) {
+		held := ScopeIsSubset([]string{scope}, claims.Scope)
+		if !held || !callerKindMatches(scope, claims.Sub) {
+			reason := ""
+			if held {
+				// The permission was held; the caller kind was the reason (P0-6
+				// D2), so the operator can tell this apart from a missing one.
+				reason = " | reason=caller_kind"
+			}
 			if m.auditLog != nil {
 				m.auditLog.Record(audit.EventScopeViolation, claims.Sub, claims.TaskId, claims.OrchId,
-					"scope_violation | required="+scope+" | actual="+strings.Join(claims.Scope, ",")+" | path="+r.URL.Path,
+					"scope_violation | required="+scope+" | actual="+strings.Join(claims.Scope, ",")+" | path="+r.URL.Path+reason,
 					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 			}
 			problemdetails.WriteProblem(r.Context(), w, 403, "insufficient_scope", "token lacks required scope: "+scope, r.URL.Path)
@@ -166,7 +197,7 @@ func (m *ValMw) RequireAnyScope(scopes []string, next http.Handler) http.Handler
 		}
 
 		for _, scope := range scopes {
-			if ScopeIsSubset([]string{scope}, claims.Scope) {
+			if ScopeIsSubset([]string{scope}, claims.Scope) && callerKindMatches(scope, claims.Sub) {
 				next.ServeHTTP(w, r)
 				return
 			}
