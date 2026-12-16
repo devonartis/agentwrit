@@ -167,7 +167,8 @@ export AACTL_ADMIN_SECRET=my-secure-admin-secret-here
 ### Quick reference
 
 ```bash
-# App management
+# App management (an app's scopes may not include admin: or app: scopes;
+# see docs/scope-model.md, "Reserved")
 awrit app register [--name NAME] [--scopes SCOPES]
 awrit app list
 awrit app get <app-id>

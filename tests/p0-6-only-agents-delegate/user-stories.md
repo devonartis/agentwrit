@@ -133,7 +133,7 @@ Evidence follows `tests/LIVE-TEST-TEMPLATE.md`: banner first (Who / What / Why /
 
 - **Who / What:** The operator tries to widen `p06-app`'s limit to `read:data:*,admin:revoke:*`, then looks at the app.
 - **Why:** Blocking reserved permissions at registration means nothing if an update can add them later.
-- **Steps:** `p6_exit ./bin/awrit app update --id "$(jq -r .app_id "$P6_WORK/apps/p06.json")" --scopes "read:data:*,admin:revoke:*"`; `./bin/awrit app get --id "$(jq -r .app_id "$P6_WORK/apps/p06.json")"`.
+- **Steps:** `p6_exit ./bin/awrit app update --id "$(jq -r .app_id "$P6_WORK/apps/p06.json")" --scopes "read:data:*,admin:revoke:*"`; `./bin/awrit app get "$(jq -r .app_id "$P6_WORK/apps/p06.json")"`.
 - **Expected:** the update prints an error and a non-zero exit code; the app's limit is still `read:data:*`.
 
 ### P06-S5: An app registered before the upgrade with a reserved limit cannot use it [ACCEPTANCE]
@@ -143,7 +143,7 @@ Evidence follows `tests/LIVE-TEST-TEMPLATE.md`: banner first (Who / What / Why /
 - **Who:** An app that the operator registered before this fix, when nothing stopped a limit of `admin:revoke:*`.
 - **What:** The broker runs the previous version. The operator registers `p06-old` with exactly `admin:revoke:*`. The operator upgrades the broker in place (same database). The app then asks for a launch token with `admin:revoke:*`.
 - **Why:** Upgrades do not clean old data. If an old app with an operator permission in its limit can still use it, every install that ever made that mistake stays open after the fix.
-- **Steps:** `p6_broker prev`; `./bin/awrit --json app register --name p06-old --scopes "admin:revoke:*" > "$P6_WORK/apps/p06old.json"`; `jq 'del(.client_secret)' "$P6_WORK/apps/p06old.json"`; `p6_broker new`; `./bin/awrit app get --id "$(jq -r .app_id "$P6_WORK/apps/p06old.json")"`; `p6_app_token p06old old1`; `p6_launch old1 old1lt '["admin:revoke:*"]'`.
+- **Steps:** `p6_broker prev`; `./bin/awrit --json app register --name p06-old --scopes "admin:revoke:*" > "$P6_WORK/apps/p06old.json"`; `jq 'del(.client_secret)' "$P6_WORK/apps/p06old.json"`; `p6_broker new`; `./bin/awrit app get "$(jq -r .app_id "$P6_WORK/apps/p06old.json")"`; `p6_app_token p06old old1`; `p6_launch old1 old1lt '["admin:revoke:*"]'`.
 - **Expected:** on the previous version the registration succeeds with limit `admin:revoke:*`; after the upgrade the app is still stored with that limit (nothing rewritten, D3); the app signs in (`HTTP 200`); the launch token request is refused with `HTTP 403`, no launch token.
 - **Note:** the scenario's app has exactly `admin:revoke:*`; this story uses exactly that, separate from the app in P06-S7.
 

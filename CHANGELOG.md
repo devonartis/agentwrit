@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — only agents delegate; agents never hold operator or app permissions (2026-12-16)
+
+- `POST /v1/delegate` now refuses operator and app tokens: `403` (`forbidden`, "only agents can delegate"), audited as `scope_violation`, outcome `denied`. Before, an app could hand its own `app:launch-tokens:*` to one of its agents and step outside the limit the operator set, and a stolen operator token could hand `admin:` scopes to an agent whose token then renewed forever.
+- Scopes whose action is exactly `admin` or `app` are reserved for operator and app tokens. They are refused in an app's scope ceiling (`POST`/`PUT /v1/admin/apps`: `400`, "admin and app permissions cannot be in an app's limit"), in launch tokens on both paths (`403`, "admin and app permissions cannot be given to agents"), at agent registration (`403 scope_violation`; the launch token is not used up) and in delegation (`403 scope_violation`). An app stored before this change with such a scope in its ceiling is not rewritten; it is refused when it tries to use it.
+- Routes that need an `admin:` scope now also require the caller to be the operator, and routes that need an `app:` scope require an app (`403 insufficient_scope` otherwise), so a token issued before this change that still carries such a scope opens none of them.
+- **Breaking:** delegate only with agent tokens. If you named your own scopes `admin:…` or `app:…` (for example `app:orders:read`), rename them (for example `orders:app:read`) before upgrading; `application:…` and similar names are not affected. Agent-to-agent delegation is unchanged.
+
 ### Security — Go toolchain 1.26.11 → 1.26.12 clears GO-2026-7049, GO-2026-7051, GO-2026-7052 (2026-12-16)
 
 - Bumped the `go.mod` toolchain `go1.26.11` → `go1.26.12` and the Dockerfile builder image `golang:1.26.11-alpine` → `golang:1.26.12-alpine` (digest-pinned). Clears three `net/http` standard-library vulnerabilities that `govulncheck` reports as reachable from the broker and `awrit`: excessive CPU on HTTP/2 trailers (GO-2026-7052), excessive CPU in IDNA processing (GO-2026-7051), and an HTTPS-proxy HTTP/2 connection pooled under the target authority (GO-2026-7049); all fixed in go1.26.12. The `go` language directive stays `1.25.0` (#102).

@@ -170,6 +170,8 @@ paths:
         Exchanges a Bearer token for a new token with attenuated scope. The requested
         scopes must be a subset of the original token's scopes. Useful for delegating
         authority to untrusted subsystems while maintaining the delegation chain.
+        Only agents can delegate: operator and app tokens get 403 forbidden ("only
+        agents can delegate"). admin: and app: scopes are never delegated (403).
       operationId: delegateToken
       security:
         - bearerAuth: []
@@ -373,6 +375,8 @@ paths:
         via POST /v1/app/auth). The requested scopes must be a subset of the app's
         scope ceiling — attempts to exceed the ceiling are rejected with 403.
         Same handler as the admin path; the scope requirement determines trust level.
+        Only app tokens may call it, and admin: or app: scopes can never be put in a
+        launch token on either path (403 forbidden), even if a stored ceiling holds one.
       operationId: createLaunchTokenApp
       security:
         - bearerAuth: ["app:launch-tokens:*"]
@@ -403,7 +407,9 @@ paths:
       description: >
         Registers a new app and generates client credentials (client_id and client_secret).
         The app can authenticate with POST /v1/app/auth to obtain bearer tokens.
-        Requires Bearer token with admin:launch-tokens:* scope.
+        Requires Bearer token with admin:launch-tokens:* scope. The scopes (the app's
+        ceiling) may not include admin: or app: scopes (400 invalid_request), here or
+        on PUT /v1/admin/apps/{id}.
       operationId: registerApp
       security:
         - bearerAuth: ["admin:launch-tokens:*"]

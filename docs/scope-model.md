@@ -139,6 +139,21 @@ query:database:analytics
 
 Task scopes are not predefined by the broker. They're defined by the operator when they set up the app's scope ceiling, and they're meaningful to the application that the agent is working with. The broker only knows how to compare them — coverage checks, subset checks — not what they mean.
 
+### Reserved: admin and app scopes never reach an agent
+
+A scope whose action is exactly `admin` or `app` is **reserved** for Admin and App JWTs. The broker refuses one everywhere a scope could reach an agent:
+
+| Where | Answer |
+|-------|--------|
+| An app's scope ceiling (`POST`/`PUT /v1/admin/apps`) | 400 `invalid_request`, "admin and app permissions cannot be in an app's limit" |
+| A launch token (`POST /v1/admin/launch-tokens`, `/v1/app/launch-tokens`) | 403 `forbidden`, "admin and app permissions cannot be given to agents" |
+| Agent registration (`POST /v1/register`) | 403 `scope_violation`; the launch token is not used up |
+| Delegation (`POST /v1/delegate`) | 403 `scope_violation` |
+
+The match is exact on the first part: `application:data:x` is not reserved. If you named your own scopes `admin:…` or `app:…`, rename them (for example `admin:reports:*` → `reports:admin:*`). An app stored before this rule with a reserved scope in its ceiling is not rewritten; it is refused when it tries to use it.
+
+As a second lock, routes that need an admin scope also require the caller to be the operator (owner `admin`), and routes that need an app scope require an app (owner `app:<id>`). A token issued before this rule that still carries such a scope opens none of them.
+
 ---
 
 ## Where Scopes Are Checked (The Four Enforcement Points)
