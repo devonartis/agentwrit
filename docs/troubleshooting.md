@@ -133,9 +133,12 @@ pub_b64 = base64.b64encode(pub_raw).decode()
 **Cause:** The launch token string does not match any token in the broker's store.
 
 **Possible reasons:**
-- The launch token has expired. Default launch token TTL is 30 seconds.
-- The launch token was already consumed (every launch token works once).
 - The launch token string was copied incorrectly.
+- The broker restarted after the launch token was created. Launch tokens are kept in memory only.
+
+A launch token that expired, or was already used, gets its own message instead: "launch token expired" or "launch token already consumed". A launch token lives at most 30 seconds and works once. A used launch token that is presented again (answered with either message) is also recorded in the audit trail as `launch_token_reused`, naming the app it belonged to, so the operator can see a copied launch token being tried. Repeated tries with the same launch token are recorded at most once a minute, with a count of the tries in between. Because launch tokens are kept in memory only, reuse detection ends at a broker restart: after it, an old launch token is unknown and its reuse is not recorded.
+
+The `suppressed=<n>` count is written only when a reuse arrives after the 60-second window. If the tries stop within a window, or the broker restarts, the last count never reaches the audit trail. The metric `agentwrit_launch_token_reuse_attempts_total` has the full number of tries.
 
 **Fix:** Create a new launch token from your app. Only a registered app can create one; the operator route `POST /v1/admin/launch-tokens` was removed and answers 404. If you do not have an app yet, the operator registers one first:
 
@@ -749,6 +752,7 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 | `agentwrit_registrations_total` | `status` | Agent registrations: `success` or `failure` |
 | `agentwrit_admin_auth_total` | `status` | Admin auth attempts: `success` or `failure` |
 | `agentwrit_launch_tokens_created_total` | — | Launch tokens created by apps |
+| `agentwrit_launch_token_reuse_attempts_total` | — | Every refused attempt to use a launch token that was already used |
 | `agentwrit_clock_skew_total` | — | Clock skew events detected (token `nbf` in the future) |
 | `agentwrit_audit_events_total` | `event_type` | Audit events recorded, by type |
 | `agentwrit_db_errors_total` | `operation` | Database operation errors |

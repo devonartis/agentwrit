@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/cfg"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func setupIdSvc(t *testing.T) (*IdSvc, *store.SqlStore, *audit.AuditLog) {
@@ -550,4 +552,346 @@ func TestRegister_ReservedScope(t *testing.T) {
 	if err := register([]string{"read:data:*"}); err != nil {
 		t.Errorf("the same launch token for an allowed request: %v", err)
 	}
+}
+
+// --- NEW-BP-A8: a reused launch token is logged as a security event ---
+// v1.4 C1: "Any attempt to reuse the launch token is rejected and logged as a
+// security event." These tests use the event name as a literal so a renamed
+// constant cannot silently change what operators filter on.
+
+const reusedEvent = "launch_token_reused"
+
+// saveAppLaunchToken stores a launch token that belongs to appID, as
+// POST /v1/app/launch-tokens would.
+func saveAppLaunchToken(t *testing.T, s *store.SqlStore, appID string, rec store.LaunchTokenRecord) string {
+	t.Helper()
+	if rec.Token == "" {
+		b := make([]byte, 32)
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		rec.Token = hex.EncodeToString(b)
+	}
+	rec.AppID = appID
+	rec.AgentName = "a8-agent"
+	rec.AllowedScope = []string{"read:data:*"}
+	rec.MaxTTL = 300
+	rec.SingleUse = true
+	rec.CreatedBy = "app:" + appID
+	if rec.ExpiresAt.IsZero() {
+		rec.ExpiresAt = time.Now().Add(30 * time.Second)
+	}
+	if err := s.SaveLaunchToken(rec); err != nil {
+		t.Fatalf("save launch token: %v", err)
+	}
+	return rec.Token
+}
+
+// registerWith registers a new agent (fresh key and nonce) with lt.
+func registerWith(t *testing.T, idSvc *IdSvc, s *store.SqlStore, lt, task string) error {
+	t.Helper()
+	nonce := s.CreateNonce()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	pubB64, sigB64 := signNonce(t, nonce, priv)
+	_, err := idSvc.Register(RegisterReq{
+		LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
+		OrchID: "orch-a8", TaskID: task, RequestedScope: []string{"read:data:*"},
+	})
+	return err
+}
+
+func reuseEvents(al *audit.AuditLog) []audit.AuditEvent {
+	var out []audit.AuditEvent
+	for _, e := range al.Events() {
+		if e.EventType == reusedEvent {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+// checkReuseEvent asserts the shape operators rely on: denied, the app named,
+// when the token was first used, no caller text and never the token value.
+func checkReuseEvent(t *testing.T, e audit.AuditEvent, appID, lt string) {
+	t.Helper()
+	if e.Outcome != "denied" {
+		t.Errorf("outcome = %q, want denied", e.Outcome)
+	}
+	if e.AgentID != "" || e.TaskID != "" || e.OrchID != "" {
+		t.Errorf("agent/task/orch must be empty (caller text), got %q/%q/%q", e.AgentID, e.TaskID, e.OrchID)
+	}
+	if !strings.Contains(e.Detail, "app_id="+appID) {
+		t.Errorf("detail %q does not name app_id=%s", e.Detail, appID)
+	}
+	if !strings.Contains(e.Detail, "first_used_at=") {
+		t.Errorf("detail %q has no first_used_at", e.Detail)
+	}
+	if !strings.Contains(e.Detail, "suppressed=") {
+		t.Errorf("detail %q has no suppressed count", e.Detail)
+	}
+	if strings.Contains(e.Detail, lt) {
+		t.Errorf("detail contains the launch token value")
+	}
+}
+
+func TestRegister_ReusedLaunchTokenIsAudited(t *testing.T) {
+	idSvc, s, al := setupIdSvc(t)
+	lt := saveAppLaunchToken(t, s, "app-a8", store.LaunchTokenRecord{})
+
+	if err := registerWith(t, idSvc, s, lt, "task-1"); err != nil {
+		t.Fatalf("first registration: %v", err)
+	}
+	if n := len(reuseEvents(al)); n != 0 {
+		t.Fatalf("a normal registration wrote %d reuse entries", n)
+	}
+	err := registerWith(t, idSvc, s, lt, "task-2")
+	if !errors.Is(err, store.ErrTokenConsumed) {
+		t.Fatalf("reuse: err = %v, want ErrTokenConsumed (answer unchanged)", err)
+	}
+	evts := reuseEvents(al)
+	if len(evts) != 1 {
+		t.Fatalf("reuse entries = %d, want 1", len(evts))
+	}
+	checkReuseEvent(t, evts[0], "app-a8", lt)
+}
+
+// A used launch token presented after its lifetime gets ErrTokenExpired
+// (GetLaunchToken checks expiry first) but is still a reuse.
+func TestRegister_LateReuseIsAudited(t *testing.T) {
+	idSvc, s, al := setupIdSvc(t)
+	usedAt := time.Now().Add(-40 * time.Second)
+	lt := saveAppLaunchToken(t, s, "app-late", store.LaunchTokenRecord{
+		ExpiresAt:  time.Now().Add(-10 * time.Second),
+		ConsumedAt: &usedAt,
+	})
+
+	err := registerWith(t, idSvc, s, lt, "task-late")
+	if !errors.Is(err, store.ErrTokenExpired) {
+		t.Fatalf("late reuse: err = %v, want ErrTokenExpired (answer unchanged)", err)
+	}
+	evts := reuseEvents(al)
+	if len(evts) != 1 {
+		t.Fatalf("reuse entries = %d, want 1", len(evts))
+	}
+	checkReuseEvent(t, evts[0], "app-late", lt)
+	if !strings.Contains(evts[0].Detail, "first_used_at="+usedAt.UTC().Format(time.RFC3339)) {
+		t.Errorf("detail %q does not carry first_used_at=%s", evts[0].Detail, usedAt.UTC().Format(time.RFC3339))
+	}
+}
+
+// Refusals that are not reuse write nothing: an unused token that ran out is
+// usually a slow agent, and an unknown string needs no secret to send, so
+// logging it would let anyone add entries.
+func TestRegister_NonReuseRefusalsNotAudited(t *testing.T) {
+	tests := []struct {
+		name    string
+		setup   func(t *testing.T, s *store.SqlStore) string
+		wantErr error
+	}{
+		{
+			name: "expired, never used",
+			setup: func(t *testing.T, s *store.SqlStore) string {
+				return saveAppLaunchToken(t, s, "app-u", store.LaunchTokenRecord{ExpiresAt: time.Now().Add(-1 * time.Second)})
+			},
+			wantErr: store.ErrTokenExpired,
+		},
+		{
+			name:    "never a launch token",
+			setup:   func(t *testing.T, s *store.SqlStore) string { return strings.Repeat("ab", 32) },
+			wantErr: store.ErrTokenNotFound,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			idSvc, s, al := setupIdSvc(t)
+			lt := tc.setup(t, s)
+			before := len(al.Events())
+			attemptsBefore := reuseAttempts(t)
+			err := registerWith(t, idSvc, s, lt, "task-x")
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+			if after := len(al.Events()); after != before {
+				t.Errorf("audit entries %d -> %d, want no new entry", before, after)
+			}
+			if d := reuseAttempts(t) - attemptsBefore; d != 0 {
+				t.Errorf("reuse attempts counter rose by %v, want 0", d)
+			}
+		})
+	}
+}
+
+// Every loser of a race with one launch token counts as a reuse, whether it
+// was refused by the first lookup or by the consume step: one entry is
+// written for the token and every other loser is counted as suppressed. The
+// race repeats with a fresh token each round until at least one loser was
+// refused at the consume step, so that path is always exercised; the
+// accounting is checked every round.
+func TestRegister_ConcurrentSameLaunchTokenAuditsEveryLoser(t *testing.T) {
+	idSvc, s, al := setupIdSvc(t)
+	const n, maxRounds = 20, 50
+
+	sawConsumeLoser := false
+	for round := 0; round < maxRounds && !sawConsumeLoser; round++ {
+		lt := saveAppLaunchToken(t, s, "app-race", store.LaunchTokenRecord{})
+		before := len(reuseEvents(al))
+		attemptsBefore := reuseAttempts(t)
+
+		errs := make([]error, n)
+		var start, done sync.WaitGroup
+		start.Add(1)
+		for i := 0; i < n; i++ {
+			done.Add(1)
+			go func(i int) {
+				defer done.Done()
+				start.Wait()
+				errs[i] = registerWith(t, idSvc, s, lt, "task-race")
+			}(i)
+		}
+		start.Done()
+		done.Wait()
+
+		wins, losers := 0, 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				wins++
+			case errors.Is(err, store.ErrTokenConsumed):
+				losers++
+				if strings.HasPrefix(err.Error(), "consume launch token:") {
+					sawConsumeLoser = true
+				}
+			default:
+				t.Fatalf("round %d: unexpected error: %v", round, err)
+			}
+		}
+		if wins != 1 || losers != n-1 {
+			t.Fatalf("round %d: wins=%d losers=%d, want 1 and %d", round, wins, losers, n-1)
+		}
+		evts := reuseEvents(al)[before:]
+		if len(evts) != 1 {
+			t.Fatalf("round %d: reuse entries = %d, want 1 (the rest suppressed)", round, len(evts))
+		}
+		checkReuseEvent(t, evts[0], "app-race", lt)
+		if d := reuseAttempts(t) - attemptsBefore; d != float64(losers) {
+			t.Fatalf("round %d: reuse attempts counter rose by %v, want %d", round, d, losers)
+		}
+		// Ask the store as if the interval had passed: the count it reports is
+		// every loser that was not logged, from both refusal points.
+		r, ok := s.RecordLaunchTokenReuse(lt, time.Now().Add(launchTokenReuseLogEvery+time.Second), launchTokenReuseLogEvery)
+		if !ok || r.Suppressed != losers-1 {
+			t.Fatalf("round %d: suppressed = %d (ok=%v), want %d", round, r.Suppressed, ok, losers-1)
+		}
+	}
+	if !sawConsumeLoser {
+		t.Fatalf("no loser was refused at the consume step in %d rounds", maxRounds)
+	}
+}
+
+// One used token presented thousands of times in a row writes one entry: the
+// first reuse is always logged, the rest within the interval are counted.
+func TestRegister_ReuseFloodLogsOnce(t *testing.T) {
+	idSvc, s, al := setupIdSvc(t)
+	lt := saveAppLaunchToken(t, s, "app-flood", store.LaunchTokenRecord{})
+	if err := registerWith(t, idSvc, s, lt, "task-1"); err != nil {
+		t.Fatalf("first registration: %v", err)
+	}
+	attemptsBefore := reuseAttempts(t)
+	for i := 0; i < 3000; i++ {
+		if err := registerWith(t, idSvc, s, lt, "task-flood"); !errors.Is(err, store.ErrTokenConsumed) {
+			t.Fatalf("reuse %d: err = %v, want ErrTokenConsumed", i, err)
+		}
+	}
+	evts := reuseEvents(al)
+	if len(evts) != 1 {
+		t.Fatalf("reuse entries = %d, want 1", len(evts))
+	}
+	checkReuseEvent(t, evts[0], "app-flood", lt)
+	if !strings.Contains(evts[0].Detail, "suppressed=0") {
+		t.Errorf("first entry detail %q, want suppressed=0", evts[0].Detail)
+	}
+	// The log is bounded, but every attempt is still counted (v1.4: any
+	// attempt is logged as a security event).
+	if d := reuseAttempts(t) - attemptsBefore; d != 3000 {
+		t.Errorf("reuse attempts counter rose by %v, want 3000", d)
+	}
+}
+
+// reuseAttempts reads agentwrit_launch_token_reuse_attempts_total from the
+// default Prometheus registry, where obs registers it. Tests use the change
+// across a step, since the counter is shared by the whole test binary.
+func reuseAttempts(t *testing.T) float64 {
+	t.Helper()
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("gather metrics: %v", err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != "agentwrit_launch_token_reuse_attempts_total" {
+			continue
+		}
+		ms := mf.GetMetric()
+		if len(ms) != 1 || len(ms[0].GetLabel()) != 0 {
+			t.Fatalf("reuse attempts counter: %d series, want exactly one with no labels", len(ms))
+		}
+		return ms[0].GetCounter().GetValue()
+	}
+	t.Fatal("metric agentwrit_launch_token_reuse_attempts_total not registered")
+	return 0
+}
+
+// After the interval the next reuse is logged again and says how many were
+// not logged since the previous entry.
+func TestRegister_ReuseAfterIntervalCarriesSuppressedCount(t *testing.T) {
+	idSvc, s, al := setupIdSvc(t)
+	usedAt := time.Now().Add(-90 * time.Second)
+	lt := saveAppLaunchToken(t, s, "app-later", store.LaunchTokenRecord{
+		ConsumedAt:      &usedAt,
+		ReuseLoggedAt:   time.Now().Add(-launchTokenReuseLogEvery - time.Second),
+		ReuseSuppressed: 7,
+	})
+	for i := 0; i < 2; i++ {
+		_ = registerWith(t, idSvc, s, lt, "task-later")
+	}
+	evts := reuseEvents(al)
+	if len(evts) != 1 {
+		t.Fatalf("reuse entries = %d, want 1", len(evts))
+	}
+	checkReuseEvent(t, evts[0], "app-later", lt)
+	if !strings.Contains(evts[0].Detail, "suppressed=7") {
+		t.Errorf("detail %q, want suppressed=7", evts[0].Detail)
+	}
+}
+
+// The limit is per launch token: a flood with one used token never hides the
+// reuse of another.
+func TestRegister_ReuseLimitIsPerToken(t *testing.T) {
+	idSvc, s, al := setupIdSvc(t)
+	usedAt := time.Now().Add(-time.Second)
+	ltA := saveAppLaunchToken(t, s, "app-a", store.LaunchTokenRecord{ConsumedAt: &usedAt})
+	ltB := saveAppLaunchToken(t, s, "app-b", store.LaunchTokenRecord{ConsumedAt: &usedAt})
+	for i := 0; i < 50; i++ {
+		_ = registerWith(t, idSvc, s, ltA, "task-a")
+	}
+	_ = registerWith(t, idSvc, s, ltB, "task-b")
+	evts := reuseEvents(al)
+	if len(evts) != 2 {
+		t.Fatalf("reuse entries = %d, want 2 (one per token)", len(evts))
+	}
+	checkReuseEvent(t, evts[0], "app-a", ltA)
+	checkReuseEvent(t, evts[1], "app-b", ltB)
+}
+
+// A used launch token stored with no app still produces an entry, naming
+// app_id=none rather than an empty value.
+func TestRegister_ReuseWithoutAppIDNamesNone(t *testing.T) {
+	idSvc, s, al := setupIdSvc(t)
+	usedAt := time.Now().Add(-time.Second)
+	lt := saveAppLaunchToken(t, s, "", store.LaunchTokenRecord{ConsumedAt: &usedAt})
+	_ = registerWith(t, idSvc, s, lt, "task-none")
+	evts := reuseEvents(al)
+	if len(evts) != 1 {
+		t.Fatalf("reuse entries = %d, want 1", len(evts))
+	}
+	checkReuseEvent(t, evts[0], "none", lt)
 }

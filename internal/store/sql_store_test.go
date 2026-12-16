@@ -185,6 +185,154 @@ func TestConsumeLaunchToken_NotFound(t *testing.T) {
 	}
 }
 
+const testReuseEvery = 60 * time.Second
+
+// TestRecordLaunchTokenReuse pins NEW-BP-A8: registration asks the store
+// whether a refused launch token was one that had already been used, and for
+// which app, so the reuse can be audited. Only a stored, consumed record
+// answers ok, whether or not it has also expired since. The first reuse of a
+// token is always to be logged.
+func TestRecordLaunchTokenReuse(t *testing.T) {
+	now := time.Now().UTC()
+	usedAt := now.Add(-10 * time.Second)
+
+	tests := []struct {
+		name       string
+		rec        *LaunchTokenRecord
+		lookup     string
+		wantOK     bool
+		wantAppID  string
+		wantUsedAt time.Time
+	}{
+		{name: "unknown token", lookup: "never-saved", wantOK: false},
+		{
+			name:   "saved, not consumed",
+			rec:    &LaunchTokenRecord{Token: "fresh", AppID: "app-a", ExpiresAt: now.Add(30 * time.Second)},
+			lookup: "fresh", wantOK: false,
+		},
+		{
+			name:   "consumed, still inside its lifetime",
+			rec:    &LaunchTokenRecord{Token: "used", AppID: "app-a", ExpiresAt: now.Add(30 * time.Second), ConsumedAt: &usedAt},
+			lookup: "used", wantOK: true, wantAppID: "app-a", wantUsedAt: usedAt,
+		},
+		{
+			name:   "consumed, then expired",
+			rec:    &LaunchTokenRecord{Token: "used-late", AppID: "app-b", ExpiresAt: now.Add(-1 * time.Second), ConsumedAt: &usedAt},
+			lookup: "used-late", wantOK: true, wantAppID: "app-b", wantUsedAt: usedAt,
+		},
+		{
+			name:   "expired, never consumed",
+			rec:    &LaunchTokenRecord{Token: "unused-late", AppID: "app-c", ExpiresAt: now.Add(-1 * time.Second)},
+			lookup: "unused-late", wantOK: false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			st := NewSqlStore()
+			if tc.rec != nil {
+				_ = st.SaveLaunchToken(*tc.rec) //nolint:errcheck // test setup
+			}
+			r, ok := st.RecordLaunchTokenReuse(tc.lookup, now, testReuseEvery)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			if !ok {
+				return
+			}
+			if r.AppID != tc.wantAppID {
+				t.Errorf("AppID = %q, want %q", r.AppID, tc.wantAppID)
+			}
+			if !r.FirstUsedAt.Equal(tc.wantUsedAt) {
+				t.Errorf("FirstUsedAt = %v, want %v", r.FirstUsedAt, tc.wantUsedAt)
+			}
+			if !r.Log || r.Suppressed != 0 {
+				t.Errorf("first reuse: Log=%v Suppressed=%d, want true, 0", r.Log, r.Suppressed)
+			}
+		})
+	}
+}
+
+// TestRecordLaunchTokenReuse_AfterConsume checks the real consume path sets
+// what the reuse record reports.
+func TestRecordLaunchTokenReuse_AfterConsume(t *testing.T) {
+	st := NewSqlStore()
+	_ = st.SaveLaunchToken(LaunchTokenRecord{Token: "lt", AppID: "app-x", ExpiresAt: time.Now().Add(30 * time.Second)}) //nolint:errcheck // test setup
+	before := time.Now()
+	if err := st.ConsumeLaunchToken("lt"); err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	r, ok := st.RecordLaunchTokenReuse("lt", time.Now(), testReuseEvery)
+	if !ok || r.AppID != "app-x" {
+		t.Fatalf("reuse = (%+v, %v), want app-x, ok", r, ok)
+	}
+	if r.FirstUsedAt.Before(before) || r.FirstUsedAt.After(time.Now()) {
+		t.Errorf("FirstUsedAt %v outside the consume window", r.FirstUsedAt)
+	}
+}
+
+// TestRecordLaunchTokenReuse_Throttle: one used token presented over and over
+// is logged once, then at most once per interval, and the logged entry
+// carries how many reuses were not logged since the previous one. The time is
+// passed in, so the test controls it.
+func TestRecordLaunchTokenReuse_Throttle(t *testing.T) {
+	st := NewSqlStore()
+	t0 := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	usedAt := t0.Add(-5 * time.Second)
+	_ = st.SaveLaunchToken(LaunchTokenRecord{Token: "lt", AppID: "app-t", ExpiresAt: t0.Add(25 * time.Second), ConsumedAt: &usedAt}) //nolint:errcheck // test setup
+
+	type step struct {
+		at             time.Duration
+		repeat         int
+		wantLogs       int
+		wantSuppressed int // on the last logged call of this step
+	}
+	steps := []step{
+		{at: 0, repeat: 1, wantLogs: 1, wantSuppressed: 0},
+		{at: time.Second, repeat: 3000, wantLogs: 0},
+		{at: 59 * time.Second, repeat: 1, wantLogs: 0},
+		{at: 60 * time.Second, repeat: 1, wantLogs: 1, wantSuppressed: 3001},
+		{at: 61 * time.Second, repeat: 1, wantLogs: 0},
+		{at: 120 * time.Second, repeat: 1, wantLogs: 1, wantSuppressed: 1},
+	}
+	for _, sp := range steps {
+		logs, suppressed := 0, -1
+		for i := 0; i < sp.repeat; i++ {
+			r, ok := st.RecordLaunchTokenReuse("lt", t0.Add(sp.at), testReuseEvery)
+			if !ok {
+				t.Fatalf("at %v: ok = false", sp.at)
+			}
+			if r.Log {
+				logs++
+				suppressed = r.Suppressed
+			}
+		}
+		if logs != sp.wantLogs {
+			t.Errorf("at %v x%d: logged %d, want %d", sp.at, sp.repeat, logs, sp.wantLogs)
+		}
+		if sp.wantLogs > 0 && suppressed != sp.wantSuppressed {
+			t.Errorf("at %v: suppressed = %d, want %d", sp.at, suppressed, sp.wantSuppressed)
+		}
+	}
+}
+
+// TestRecordLaunchTokenReuse_TokensIndependent: the throttle is per token, so
+// a flood with one used token never hides the reuse of another.
+func TestRecordLaunchTokenReuse_TokensIndependent(t *testing.T) {
+	st := NewSqlStore()
+	now := time.Now()
+	usedAt := now.Add(-time.Second)
+	for _, tok := range []string{"lt-a", "lt-b"} {
+		_ = st.SaveLaunchToken(LaunchTokenRecord{Token: tok, AppID: "app-" + tok, ExpiresAt: now.Add(30 * time.Second), ConsumedAt: &usedAt}) //nolint:errcheck // test setup
+	}
+	for i := 0; i < 100; i++ {
+		_, _ = st.RecordLaunchTokenReuse("lt-a", now, testReuseEvery)
+	}
+	r, ok := st.RecordLaunchTokenReuse("lt-b", now, testReuseEvery)
+	if !ok || !r.Log || r.Suppressed != 0 || r.AppID != "app-lt-b" {
+		t.Errorf("first reuse of lt-b after a flood of lt-a = (%+v, %v), want logged, suppressed 0, app-lt-b", r, ok)
+	}
+}
+
 func TestSaveLaunchToken_PreservesAppID(t *testing.T) {
 	st := NewSqlStore()
 

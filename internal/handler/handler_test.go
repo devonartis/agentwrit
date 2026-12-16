@@ -880,6 +880,58 @@ func TestRegister_LaunchTokenReplay(t *testing.T) {
 	}
 }
 
+// TestRegister_LaunchTokenReplayAnswerUnchangedAndAudited pins NEW-BP-A8 at
+// the route: the caller's answer to a reused launch token is exactly what it
+// was before (401, same type and detail), and the reuse is in the audit log
+// as launch_token_reused/denied.
+func TestRegister_LaunchTokenReplayAnswerUnchangedAndAudited(t *testing.T) {
+	b := newTestBroker(t)
+	lt := createLaunchToken(t, b)
+
+	register := func(task string) *httptest.ResponseRecorder {
+		nonce := getNonce(t, b)
+		pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+		nb, _ := hex.DecodeString(nonce)
+		body := jsonBody(t, map[string]any{
+			"launch_token":    lt,
+			"nonce":           nonce,
+			"public_key":      base64.StdEncoding.EncodeToString(pub),
+			"signature":       base64.StdEncoding.EncodeToString(ed25519.Sign(priv, nb)),
+			"orch_id":         "orch-1",
+			"task_id":         task,
+			"requested_scope": []string{"read:data:*"},
+		})
+		return b.do(httptest.NewRequest("POST", "/v1/register", body))
+	}
+
+	if rr := register("task-1"); rr.Code != http.StatusOK {
+		t.Fatalf("first register: %d %s", rr.Code, rr.Body.String())
+	}
+	rr := register("task-2")
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("reuse: status %d, want 401", rr.Code)
+	}
+	var prob map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &prob); err != nil {
+		t.Fatalf("decode problem: %v", err)
+	}
+	if prob["type"] != "urn:agentwrit:error:unauthorized" {
+		t.Errorf("type = %v, want urn:agentwrit:error:unauthorized", prob["type"])
+	}
+	if prob["detail"] != "launch token: launch token already consumed" {
+		t.Errorf("detail = %v, want the unchanged text", prob["detail"])
+	}
+	n := 0
+	for _, e := range b.auditLog.Events() {
+		if e.EventType == "launch_token_reused" && e.Outcome == "denied" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("launch_token_reused/denied entries = %d, want 1", n)
+	}
+}
+
 // --- Layer 1 Security: RFC 7807 problem response format ---
 
 func TestProblemResponseFormat(t *testing.T) {

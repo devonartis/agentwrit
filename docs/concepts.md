@@ -295,7 +295,7 @@ Each hash is computed over 13 fields: `prev_hash | event_id | timestamp | event_
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
 - Audit events persist to SQLite (configured via `AA_DB_PATH`); if no database path is set, events are stored in memory only
-- 25 event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`
+- 26 event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`
 - Structured audit fields include: `resource` (resource being accessed), `outcome` (`success` or `denied`), `deleg_depth` (delegation chain depth), `deleg_chain_hash` (chain integrity hash), `bytes_transferred` (data size)
 - PII sanitization automatically redacts values associated with `secret`, `password`, `token_value`, and `private_key`
 - `GET /v1/audit/events` supports filtering by `agent_id`, `task_id`, `event_type`, `outcome`, `since`, `until`, with pagination via `limit` and `offset`
@@ -409,6 +409,7 @@ Scope attenuation rules at each delegation hop:
   - `agentwrit_audit_write_duration_seconds` — audit write latency
   - `agentwrit_db_errors_total` — database error count
   - `agentwrit_launch_tokens_created_total` — launch tokens created
+  - `agentwrit_launch_token_reuse_attempts_total` — every refused attempt to use a launch token that was already used
   - `agentwrit_audit_events_loaded` — events loaded from SQLite on startup
 - `GET /v1/health` returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N}`
 - `GET /v1/metrics` exposes all Prometheus metrics for scraping
@@ -539,7 +540,7 @@ AgentWrit solves this with **single-use launch tokens**:
 2. The app signs in and creates a launch token inside that ceiling, with a short TTL
 3. The launch token is delivered to the agent (or its orchestrator)
 4. The agent uses the launch token exactly once during registration
-5. The launch token is consumed and can never be reused
+5. The launch token is consumed and can never be reused; any later attempt to use it is refused and recorded in the audit trail as `launch_token_reused`, naming the app it belonged to
 
 ```mermaid
 sequenceDiagram

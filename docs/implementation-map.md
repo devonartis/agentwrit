@@ -240,12 +240,12 @@ Querying events:
     ← Returns paginated AuditEvent array
 ```
 
-### 25 Event Types
+### 26 Event Types
 
 | Category | Events |
 |----------|--------|
 | Admin | `admin_auth`, `admin_auth_failed` |
-| Launch tokens | `launch_token_issued`, `launch_token_denied` |
+| Launch tokens | `launch_token_issued`, `launch_token_denied`, `launch_token_reused` |
 | Registration | `agent_registered`, `registration_policy_violation` |
 | Token lifecycle | `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed` |
 | Enforcement | `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation` |
@@ -258,9 +258,9 @@ Querying events:
 
 | File | What it does |
 |------|-------------|
-| `internal/audit/audit_log.go:164` | `Record()` — append event with hash chain |
-| `internal/audit/audit_log.go:29-56` | 25 event type constants |
-| `internal/audit/audit_log.go:62` | `AuditEvent` struct — 14 fields including hash chain |
+| `internal/audit/audit_log.go:168` | `Record()` — append event with hash chain |
+| `internal/audit/audit_log.go:29-60` | 26 event type constants |
+| `internal/audit/audit_log.go:65` | `AuditEvent` struct — 14 fields including hash chain |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
 
 ### Tamper Evidence
@@ -392,6 +392,7 @@ Error responses:
 | `agentwrit_registrations_total` | Counter | `status` | Agent registration success/failure |
 | `agentwrit_admin_auth_total` | Counter | `status` | Admin login success/failure |
 | `agentwrit_launch_tokens_created_total` | Counter | — | Launch token creation rate |
+| `agentwrit_launch_token_reuse_attempts_total` | Counter | — | Every refused attempt to use a launch token that was already used |
 | `agentwrit_active_agents` | Gauge | — | Currently registered agents |
 | `agentwrit_request_duration_seconds` | Histogram | `endpoint` | Request latency per endpoint |
 | `agentwrit_clock_skew_total` | Counter | — | Clock drift events |
