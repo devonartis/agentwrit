@@ -251,7 +251,8 @@ func stringField(m map[string]any, key string) string {
 }
 
 // ed25519JWK accepts only {"kty":"OKP","crv":"Ed25519","x":<32 bytes>}
-// with no private part "d".
+// with no private part "d", and x a usable agent key (not small-order:
+// security review M1, defence in depth behind the same check at Register).
 func ed25519JWK(v any) (ed25519.PublicKey, bool) {
 	jwk, ok := v.(map[string]any)
 	if !ok {
@@ -264,7 +265,7 @@ func ed25519JWK(v any) (ed25519.PublicKey, bool) {
 		return nil, false
 	}
 	x, err := base64.RawURLEncoding.DecodeString(stringField(jwk, "x"))
-	if err != nil || len(x) != ed25519.PublicKeySize {
+	if err != nil || !token.UsableAgentKey(x) {
 		return nil, false
 	}
 	return ed25519.PublicKey(x), true

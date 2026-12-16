@@ -852,6 +852,26 @@ func TestDelegate_BindsReceiverKey(t *testing.T) {
 			t.Errorf("cnf = %+v, want B's key", clB.Cnf)
 		}
 	})
+	// Security review M1: a stored small-order key would give B a token whose
+	// key binding means nothing; refuse it like a key of the wrong size.
+	for _, k := range []struct {
+		name string
+		key  []byte
+	}{{"identity key", append([]byte{1}, make([]byte, 31)...)}, {"all-zero key", make([]byte, 32)}} {
+		t.Run("receiver "+k.name+": refused, no token", func(t *testing.T) {
+			delegSvc, tknSvc, st := newTestDelegSvc(t)
+			registerAgent(t, st, a)
+			saveAgentKey(t, st, b, k.key)
+			giver, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 300})
+			if err != nil {
+				t.Fatalf("issue A: %v", err)
+			}
+			resp, err := delegSvc.Delegate(giver.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 60})
+			if !errors.Is(err, ErrDelegateNoKey) || resp != nil {
+				t.Errorf("Delegate gave a token = %v, err = %v; want no token, ErrDelegateNoKey", resp != nil, err)
+			}
+		})
+	}
 	t.Run("receiver key of 31 bytes: refused, no token", func(t *testing.T) {
 		delegSvc, tknSvc, st := newTestDelegSvc(t)
 		registerAgent(t, st, a)

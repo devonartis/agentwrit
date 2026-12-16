@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking on upgrade:** agent tokens issued before this change name no key. They cannot be renewed (`401` "token renewal failed"; register again), but they can still be released or delegated without a proof until they expire.
 - **Breaking for operators:** `awrit token release` cannot release a key-bound agent token (it holds no agent key). Use `awrit revoke --level token --target <jti>` instead.
 - Clocks of agents and broker must agree within about 30 seconds.
+- `POST /v1/register` now refuses a small set of degenerate Ed25519 public keys that cannot back a real key binding, with the same `401` "invalid Ed25519 public key" as any other bad key. Keys made by a normal Ed25519 key generator are never affected.
 
 ### Security (breaking) — a launch token cannot ask for an agent token longer than its app's `token_ttl` (2026-12-16)
 

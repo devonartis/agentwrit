@@ -240,7 +240,9 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	if err != nil {
 		return nil, ErrDelegateNotFound
 	}
-	if len(receiver.PublicKey) != ed25519.PublicKeySize {
+	// Size and small-order check in one place (token.UsableAgentKey, security
+	// review M1): a weak stored key would make the binding protect nothing.
+	if !token.UsableAgentKey(receiver.PublicKey) {
 		return nil, ErrDelegateNoKey
 	}
 	receiverCnf := &token.Cnf{Jkt: token.Thumbprint(ed25519.PublicKey(receiver.PublicKey))}

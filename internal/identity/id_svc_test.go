@@ -902,6 +902,46 @@ func TestRegister_ReuseWithoutAppIDNamesNone(t *testing.T) {
 // TestRegister_BindsKey pins P0-2: the registered token names the key whose
 // signature registration just verified (cnf.jkt = RFC 7638 thumbprint), so
 // only the holder of that key can later renew, release or delegate it.
+// Security review M1: a key with no real private key behind it (small-order
+// points) can make a fixed signature verify, so the token's key binding would
+// mean nothing. Registration refuses such keys with the existing bad-key error.
+func TestRegister_RefusesUnusableKey(t *testing.T) {
+	idSvc, sqlStore, _ := setupIdSvc(t)
+	identityKey := append([]byte{1}, make([]byte, 31)...)
+	zeroKey := make([]byte, 32)
+	fixedSig := append(append([]byte{}, identityKey...), make([]byte, 32)...)
+	for _, tc := range []struct {
+		name string
+		key  []byte
+	}{{"identity key", identityKey}, {"all-zero key", zeroKey}} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Find a nonce the fixed signature verifies for with this key,
+			// so the refusal comes from the key check, not the signature.
+			var nonce string
+			for i := 0; i < 256 && nonce == ""; i++ {
+				n := sqlStore.CreateNonce()
+				nb, _ := hex.DecodeString(n)
+				if ed25519.Verify(tc.key, nb, fixedSig) {
+					nonce = n
+				}
+			}
+			if nonce == "" {
+				t.Fatal("no nonce verified the fixed signature; test setup broken")
+			}
+			lt := createLaunchToken(t, sqlStore, []string{"read:Customers:*"})
+			resp, err := idSvc.Register(RegisterReq{
+				LaunchToken: lt, Nonce: nonce,
+				PublicKey: base64.StdEncoding.EncodeToString(tc.key),
+				Signature: base64.StdEncoding.EncodeToString(fixedSig),
+				OrchID:    "orch-1", TaskID: "task-1", RequestedScope: []string{"read:Customers:1"},
+			})
+			if !errors.Is(err, ErrInvalidPublicKey) || resp != nil {
+				t.Fatalf("Register = %v, %v; want nil, ErrInvalidPublicKey", resp != nil, err)
+			}
+		})
+	}
+}
+
 func TestRegister_BindsKey(t *testing.T) {
 	idSvc, sqlStore, _ := setupIdSvc(t)
 	cases := []struct {

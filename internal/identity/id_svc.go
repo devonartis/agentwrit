@@ -196,6 +196,12 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("%w: wrong key size", ErrInvalidPublicKey)
 	}
+	// P0-2 security review M1: the token will name this key (cnf.jkt), so it
+	// must be a key with a real private key behind it. Same 401 bad-key error.
+	if !token.UsableAgentKey(pubKeyBytes) {
+		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+		return nil, fmt.Errorf("%w: key not accepted", ErrInvalidPublicKey)
+	}
 	pubKey := ed25519.PublicKey(pubKeyBytes)
 
 	// Verify nonce signature

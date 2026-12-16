@@ -316,6 +316,43 @@ func TestKeyProofCheck_ReplayRefusedRealStoreFixedClock(t *testing.T) {
 	}
 }
 
+// Security review M1: a proof whose jwk is a small-order key, with a fixed
+// signature that verifies without any private key, is refused even when the
+// token names exactly that key.
+func TestKeyProofCheck_RefusesUnusableKey(t *testing.T) {
+	identityKey := ed25519.PublicKey(append([]byte{1}, make([]byte, 31)...))
+	zeroKey := ed25519.PublicKey(make([]byte, 32))
+	fixedSig := append(append([]byte{}, identityKey...), make([]byte, 32)...)
+	enc := func(m map[string]any) string {
+		b, _ := json.Marshal(m)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	for _, tc := range []struct {
+		name string
+		key  ed25519.PublicKey
+	}{{"identity key", identityKey}, {"all-zero key", zeroKey}} {
+		t.Run(tc.name, func(t *testing.T) {
+			var proof string
+			for i := 0; i < 256 && proof == ""; i++ {
+				input := enc(keyprooftest.Header(tc.key)) + "." + enc(keyprooftest.Payload(http.MethodPost, kpRenewURL, kpToken, kpNow))
+				if ed25519.Verify(tc.key, []byte(input), fixedSig) {
+					proof = input + "." + base64.RawURLEncoding.EncodeToString(fixedSig)
+				}
+			}
+			if proof == "" {
+				t.Fatal("no payload verified the fixed signature; test setup broken")
+			}
+			claims := &token.TknClaims{Sub: kpSub, Cnf: &token.Cnf{Jkt: token.Thumbprint(tc.key)}}
+			c := NewKeyProofChecker(&fakeProofIDs{used: map[string]bool{}}, nil, func() time.Time { return kpNow })
+			r := httptest.NewRequest(http.MethodPost, kpRenew, nil)
+			r.Header.Set(ProofHeader, proof)
+			if err := c.Check(r, claims, kpToken); !errors.Is(err, ErrProofMalformed) {
+				t.Fatalf("Check = %v, want ErrProofMalformed", err)
+			}
+		})
+	}
+}
+
 func TestKeyProofCheck_NilAuditLog(t *testing.T) {
 	c := NewKeyProofChecker(&fakeProofIDs{used: map[string]bool{}}, nil, func() time.Time { return kpNow })
 	r := httptest.NewRequest(http.MethodPost, kpRenew, nil)
