@@ -1038,8 +1038,6 @@ components:
                 type: string
             max_ttl:
               type: integer
-            single_use:
-              type: boolean
 
     # =========================================================================
     # App Registration

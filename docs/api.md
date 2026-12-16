@@ -494,7 +494,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | `allowed_scope` | string[] | Yes | -- | Scope ceiling for the agent |
 | `max_ttl` | int | No | 300 | Maximum token TTL the agent can request |
 | `single_use` | bool | No | true | Launch tokens are always single use: consumed by the first successful registration. Only `true` is accepted; `false` is refused with 400. |
-| `ttl` | int | No | 30 | Launch token lifetime in seconds, 1 to 30. A value above 30, 0 or negative is refused with 400 (never shortened). |
+| `ttl` | int | No | 30 | Launch token lifetime in seconds, 1 to 30. Omitted or `null` means 30. A value above 30, 0 or negative is refused with 400 (never shortened). |
 
 **Response 201:**
 

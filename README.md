@@ -100,7 +100,7 @@ LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
 echo "Launch token: ${LAUNCH_TOKEN:0:20}..."
 ```
 
-You now have a launch token. Only a registered app can create one, and only inside the scope ceiling the operator gave that app. The agent presents the launch token once to register and get its own scoped JWT.
+You now have a launch token. It expires 30 seconds after it is created and works once, so create it right before the agent registers. Only a registered app can create one, and only inside the scope ceiling the operator gave that app. The agent presents the launch token once to register and get its own scoped JWT.
 
 **Next steps from here:**
 

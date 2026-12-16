@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Security — a launch token lives at most 30 seconds and works once (2026-12-16)
+### Security (breaking) — a launch token lives at most 30 seconds and works once (2026-12-16)
 
 - `POST /v1/app/launch-tokens` now refuses a `ttl` outside 1 to 30 seconds with `400` (`invalid_request`, "ttl must be between 1 and 30 seconds"), and `single_use: false` with `400` (`invalid_request`, "launch tokens are single use; single_use:false is not allowed"). Before, an app could create a launch token that lived for a year and registered any number of agents, so a leaked launch token let anyone keep adding agents to that app until it expired. Nothing is shortened silently: the request is refused and nothing is created. Each refusal is recorded as `launch_token_denied`, outcome `denied`.
 - Omitting `ttl` still gives 30 seconds, and omitting `single_use` (or sending `true`) still gives a single-use token. An explicit `ttl` of `0` or less is now refused instead of being treated as the default.

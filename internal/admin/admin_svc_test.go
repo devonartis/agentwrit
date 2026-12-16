@@ -195,7 +195,8 @@ func ttlOf(n int) *int { return &n }
 
 // TestCreateLaunchToken_Limits pins P3-2 at the service: ttl 1 to 30 seconds
 // (omitted = 30) and single use (omitted or true) are accepted and stored as
-// single use; anything else is refused with a sentinel and nothing is stored.
+// single use; anything else is refused with a sentinel and no launch token is
+// returned (the handler tests check that nothing is issued).
 // Before the fix any ttl and single_use:false were accepted.
 func TestCreateLaunchToken_Limits(t *testing.T) {
 	no, yes := false, true
@@ -383,8 +384,9 @@ func TestConsumeLaunchToken_SingleUse(t *testing.T) {
 }
 
 // TestConsumeLaunchToken_StoredMultiUseIsConsumed pins P3-2: a stored record
-// that says SingleUse=false (made before the fix, or written straight to the
-// store) is consumed like any other. Before P3-2 consume skipped it, so it
+// that says SingleUse=false is consumed like any other. Launch tokens live only
+// in memory, so none survive an upgrade; the only source of such a record is a
+// direct store write, as here. Before P3-2 consume skipped it, so it
 // stayed valid after use.
 func TestConsumeLaunchToken_StoredMultiUseIsConsumed(t *testing.T) {
 	svc := newTestAdminSvc(t)

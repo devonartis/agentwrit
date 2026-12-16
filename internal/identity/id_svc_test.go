@@ -367,8 +367,9 @@ func TestRegisterLaunchTokenConsumed(t *testing.T) {
 // TestRegister_StoredReusableLaunchTokenWorksOnce pins P3-2: every launch
 // token is consumed on the first successful registration, whatever its stored
 // single-use flag says. The app route no longer creates reusable launch tokens;
-// this covers a record that carries SingleUse=false anyway (made by older code
-// or written straight to the store), so no code path honors "reusable".
+// this covers a record that carries SingleUse=false anyway (launch tokens live
+// only in memory, so the only source is a direct store write, as here), so no
+// code path honors "reusable".
 func TestRegister_StoredReusableLaunchTokenWorksOnce(t *testing.T) {
 	idSvc, sqlStore, _ := setupIdSvc(t)
 
