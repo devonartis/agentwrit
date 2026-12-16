@@ -53,7 +53,22 @@ var (
 	// permission would be delegated (P0-6). DelegHdl answers 403
 	// scope_violation with this text.
 	ErrReservedScope = errors.New("admin and app permissions cannot be given to agents")
+
+	// ErrDelegatorExpired is returned when the delegating token has no time
+	// left to hand on (P0-7). DelegHdl answers 403 with this text.
+	ErrDelegatorExpired = errors.New("the delegating token has expired")
 )
+
+// recordExpiredDelegator audits a delegation refused because the giver had
+// no time left (P0-7), against the giver.
+func (s *DelegSvc) recordExpiredDelegator(c *token.TknClaims, target string) {
+	if s.auditLog == nil {
+		return
+	}
+	s.auditLog.Record(audit.EventScopeViolation, c.Sub, c.TaskId, c.OrchId,
+		fmt.Sprintf("delegation refused | caller=%q | target=%q | the delegating token has expired", c.Sub, target),
+		audit.WithOutcome("denied"))
+}
 
 // DelegReq is the JSON request body for POST /v1/delegate. DelegateTo
 // must be the SPIFFE ID of an already-registered agent.
@@ -199,6 +214,18 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		ttl = 60
 	}
 
+	// A delegated token never ends later than the token that made it
+	// (P0-7, D1): a longer request, or the default, is shortened and
+	// expires_in says the real lifetime. The cap is the giver's exp itself,
+	// passed to Issue, so it holds at every depth (each giver's exp is
+	// already capped by its own source) and a clock second cannot slip it.
+	// No time left is refused here; behind ValMw an expired token never
+	// gets this far, so this is a second check, not the main one.
+	if delegatorClaims.Exp <= time.Now().Unix() {
+		s.recordExpiredDelegator(delegatorClaims, req.DelegateTo)
+		return nil, ErrDelegatorExpired
+	}
+
 	// Issue delegated token
 	issResp, err := s.tknSvc.Issue(token.IssueReq{
 		Sub:        req.DelegateTo,
@@ -209,7 +236,13 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		TTL:        ttl,
 		DelegChain: chain,
 		ChainHash:  chainHash,
+		NotAfter:   delegatorClaims.Exp,
 	})
+	if errors.Is(err, token.ErrNotAfterPassed) {
+		// The giver's last second ran out between the check above and Issue.
+		s.recordExpiredDelegator(delegatorClaims, req.DelegateTo)
+		return nil, ErrDelegatorExpired
+	}
 	if err != nil {
 		return nil, fmt.Errorf("issue delegated token: %w", err)
 	}

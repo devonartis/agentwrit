@@ -45,7 +45,17 @@ type IssueReq struct {
 	TTL        int // seconds; 0 means use DefaultTTL
 	DelegChain []DelegRecord
 	ChainHash  string
+	// NotAfter, when > 0, is the latest end time (unix seconds) the new
+	// token may have; Issue caps exp at it after the TTL and MaxTTL steps.
+	// DelegSvc passes the delegating token's exp so a handed-on token never
+	// outlives its source (P0-7). 0 leaves Issue unchanged for every other
+	// caller.
+	NotAfter int64
 }
+
+// ErrNotAfterPassed is returned by [TknSvc.Issue] when NotAfter is already
+// in the past, so no lifetime is left to give.
+var ErrNotAfterPassed = errors.New("requested end time has already passed")
 
 // IssueResp is returned by [TknSvc.Issue] and contains the compact JWT
 // string, the effective TTL, the token type ("Bearer"), and a pointer to
@@ -137,6 +147,16 @@ func (s *TknSvc) Issue(req IssueReq) (*IssueResp, error) {
 	}
 
 	now := time.Now().Unix()
+	// The cap is applied to the end time, using the same clock reading as
+	// exp itself, so a second ticking over cannot carry exp past NotAfter.
+	if req.NotAfter > 0 {
+		if req.NotAfter <= now {
+			return nil, ErrNotAfterPassed
+		}
+		if now+int64(ttl) > req.NotAfter {
+			ttl = int(req.NotAfter - now)
+		}
+	}
 	jti := randomJTI()
 
 	claims := &TknClaims{

@@ -46,6 +46,9 @@ func (h *DelegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, deleg.ErrDelegatorNotAgent):
 			// Operator and app tokens cannot delegate (P0-6, D1).
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "only agents can delegate", r.URL.Path)
+		case errors.Is(err, deleg.ErrDelegatorExpired):
+			// The giver has no time left to hand on (P0-7).
+			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", deleg.ErrDelegatorExpired.Error(), r.URL.Path)
 		case errors.Is(err, deleg.ErrScopeViolation), errors.Is(err, deleg.ErrReservedScope):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", err.Error(), r.URL.Path)
 		case errors.Is(err, deleg.ErrDepthExceeded):

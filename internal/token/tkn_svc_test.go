@@ -837,3 +837,50 @@ func TestVerify_RejectsZeroExpiry(t *testing.T) {
 		t.Errorf("Validate(exp=0) = %v, want ErrNoExpiry", err)
 	}
 }
+
+// TestIssue_NotAfter pins P0-7: a caller can say "end no later than", and
+// Issue caps the end time itself (not only a duration), so a clock second
+// cannot push a delegated token past the token that made it.
+func TestIssue_NotAfter(t *testing.T) {
+	pub, priv := testKeyPair(t)
+	svc := NewTknSvc(priv, pub, testCfg())
+	now := time.Now().Unix()
+
+	cases := []struct {
+		name     string
+		ttl      int
+		notAfter int64
+		wantErr  error
+		maxLife  int64 // exp - iat must be at most this
+		minLife  int64 // and at least this
+	}{
+		{"no cap", 120, 0, nil, 120, 120},
+		{"cap earlier than ttl", 300, now + 20, nil, 20, 18},
+		{"cap later than ttl", 30, now + 600, nil, 30, 30},
+		{"cap already passed", 30, now - 1, ErrNotAfterPassed, 0, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := svc.Issue(IssueReq{Sub: "spiffe://test.local/agent/o/t/a", Scope: []string{"read:data:*"}, TTL: tc.ttl, NotAfter: tc.notAfter})
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+			life := resp.Claims.Exp - resp.Claims.Iat
+			if life > tc.maxLife || life < tc.minLife {
+				t.Errorf("lifetime %d, want %d..%d", life, tc.minLife, tc.maxLife)
+			}
+			if int64(resp.ExpiresIn) != life {
+				t.Errorf("ExpiresIn %d does not match exp-iat %d", resp.ExpiresIn, life)
+			}
+			if tc.notAfter > 0 && resp.Claims.Exp > tc.notAfter {
+				t.Errorf("exp %d is later than NotAfter %d", resp.Claims.Exp, tc.notAfter)
+			}
+		})
+	}
+}
