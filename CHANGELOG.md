@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a delegated token never outlives its source (2026-12-16)
+
+- `POST /v1/delegate` now gives a delegated token no more than the delegating token has left. A longer `ttl` (or the 60-second default) is shortened, and `expires_in` states the real lifetime. Before, a delegation could ask for up to 24 hours regardless of the delegating token, so a short-lived agent could create long-lived access.
+- Delegating to oneself, or back to an agent already in the delegation chain, is refused: `403` (`forbidden`, "an agent cannot delegate to itself or back along its chain"), audited as `scope_violation`/`denied`.
+- `POST /v1/token/renew` refuses delegated tokens: `403` (`forbidden`, "delegated tokens cannot be renewed"). The token is not revoked and works until its own end. An agent's own token renews as before.
+- **Breaking:** if you renewed delegated tokens, delegate again from the delegating agent's (renewed) token instead. If you relied on long `ttl` values in delegation, read `expires_in`. The published Python SDK does not renew delegated tokens and is unaffected. Delegated tokens issued before this upgrade keep the lifetime they were given until they expire; they can no longer be renewed, and tokens handed on from them end no later than they do. To end them sooner, cancel them (`POST /v1/revoke`).
+
 ### Security — only agents delegate; agents never hold operator or app permissions (2026-12-16)
 
 - `POST /v1/delegate` now refuses operator and app tokens: `403` (`forbidden`, "only agents can delegate"), audited as `scope_violation`, outcome `denied`. Before, an app could hand its own `app:launch-tokens:*` to one of its agents and step outside the limit the operator set, and a stolen operator token could hand `admin:` scopes to an agent whose token then renewed forever.

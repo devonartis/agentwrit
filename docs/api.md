@@ -397,6 +397,7 @@ Only agent tokens can be renewed. Operator (admin) and app tokens are refused wi
 | 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token. Error detail: `"token renewal failed"` (generic, no internal details leaked). |
 | 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
 | 403 | `forbidden` | The agent token holds an `admin:` or `app:` scope (only possible for a token issued before that was refused). Detail: `"admin and app permissions cannot be renewed"`. Not revoked; it expires on its own. |
+| 403 | `forbidden` | The token was delegated (it has a delegation chain). Detail: `"delegated tokens cannot be renewed"`. Not revoked; it works until its own end. For longer work the delegating agent delegates again. |
 | 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
 
 ```bash
@@ -442,14 +443,14 @@ sequenceDiagram
 |---|---|---|---|
 | `delegate_to` | string | Yes | SPIFFE ID of the delegate agent |
 | `scope` | string[] | Yes | Scopes to grant (must be subset of delegator's scope) |
-| `ttl` | int | No | TTL in seconds (default 60) |
+| `ttl` | int | No | TTL in seconds (default 60). Never more than the delegating token has left: a longer request is shortened. |
 
 **Response 200:**
 
 | Field | Type | Description |
 |---|---|---|
 | `access_token` | string | JWT for the delegate agent |
-| `expires_in` | int | TTL in seconds |
+| `expires_in` | int | The real lifetime in seconds: the requested (or default) `ttl`, shortened if the delegating token ends sooner. A delegated token never ends later than the token that made it, at any depth. |
 | `delegation_chain` | DelegRecord[] | Complete chain including new entry |
 
 Each `DelegRecord`:
@@ -468,6 +469,8 @@ Each `DelegRecord`:
 | 400 | `invalid_request` | Missing `delegate_to` or `scope` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `forbidden` | The caller is not an agent (operator or app token). Detail: `"only agents can delegate"`. No token is issued; the attempt is audited as `scope_violation`, outcome `denied`. |
+| 403 | `forbidden` | `delegate_to` is the caller itself or an agent already in the caller's delegation chain. Detail: `"an agent cannot delegate to itself or back along its chain"`. Audited as `scope_violation`, outcome `denied`. |
+| 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. |
 | 403 | `scope_violation` | Requested scope exceeds delegator's scope, includes an `admin:` or `app:` scope, or depth limit (5) exceeded |
 | 404 | `not_found` | Delegate agent not registered |
 | 500 | `internal_error` | Delegation failed |

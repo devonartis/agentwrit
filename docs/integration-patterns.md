@@ -1104,7 +1104,7 @@ class OrchestratorAgent:
             resp = requests.post(f"{BROKER}/v1/delegate", json={
                 "delegate_to": ANALYZER_AGENT_ID,
                 "scope": narrower_scope,
-                "ttl": 300  # 5 minutes for delegated agent
+                "ttl": 300  # 5 minutes, or less if this token ends sooner
             }, headers=headers, timeout=10)
             resp.raise_for_status()
 

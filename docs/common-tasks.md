@@ -671,6 +671,8 @@ else:
 
 Delegation lets your agent issue a token to another registered agent with the same scope or less. Scopes can never expand — the delegate can receive your full scope, but never exceed it.
 
+The delegated token also never outlives yours: if you ask for a longer `ttl` than your token has left, you get what is left, and `expires_in` tells you how long it really is. You cannot delegate to yourself or back to an agent that handed this access to you, and a delegated token cannot be renewed — when the work needs more time, delegate again from your own (renewed) token.
+
 **What's happening:** Delegation creates a new token signed by the broker, with a reference back to your token in the delegation chain. This allows you to hand off work to another agent without exposing your full token. The chain is cryptographically verified; each entry's scope must be covered by the delegator's scope.
 
 **Python example:**
