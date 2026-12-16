@@ -84,6 +84,21 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A delegated token is not renewed (P0-7, D3). Renewal restarts the
+	// clock, so a handed-on token that could renew would outlive the token
+	// that made it. For longer work the giver delegates again. Refused before
+	// Renew, so the token keeps working until its own end.
+	if len(claims.DelegChain) > 0 {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
+				fmt.Sprintf("token renewal refused for owner=%s: delegated tokens cannot be renewed", claims.Sub),
+				audit.WithOutcome("denied"))
+		}
+		obs.Warn("RENEW", "hdl", "token renewal refused: delegated token")
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "delegated tokens cannot be renewed", r.URL.Path)
+		return
+	}
+
 	resp, err := h.tknSvc.Renew(tokenStr)
 	if err != nil {
 		notSaved := errors.Is(err, revoke.ErrNotSaved)
