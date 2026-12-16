@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -525,5 +526,76 @@ func TestCreateLaunchToken_AppCallerAuditOnCeilingExceeded(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("expected audit event EventScopeCeilingExceeded")
+	}
+}
+
+// TestCreateLaunchToken_ReservedScope pins P0-6 (AC-05 and the contract):
+// no launch token may carry an operator (admin:) or app (app:) permission,
+// whoever asks, and an app stored before P0-6 with one in its limit is
+// refused at use (D3). The refusal is audited as launch_token_denied.
+func TestCreateLaunchToken_ReservedScope(t *testing.T) {
+	cases := []struct {
+		name     string
+		path     string
+		caller   string // "app" or "admin"
+		ceiling  []string
+		allowed  []string
+		wantCode int
+	}{
+		{"pre-upgrade app with a reserved limit uses it", "/v1/app/launch-tokens", "app", []string{"admin:revoke:*"}, []string{"admin:revoke:*"}, http.StatusForbidden},
+		{"app asks for app:launch-tokens:*", "/v1/app/launch-tokens", "app", []string{"read:data:*", "app:launch-tokens:*"}, []string{"app:launch-tokens:*"}, http.StatusForbidden},
+		{"operator asks for admin:audit:*", "/v1/admin/launch-tokens", "admin", nil, []string{"admin:audit:*"}, http.StatusForbidden},
+		{"app inside a plain limit (unchanged)", "/v1/app/launch-tokens", "app", []string{"read:data:*"}, []string{"read:data:*"}, http.StatusCreated},
+	}
+	for i, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, _, tknSvc, st, al := newAppTestMux(t)
+			var tok string
+			var sub string
+			if tc.caller == "app" {
+				appID := fmt.Sprintf("app-reserved-%d", i)
+				tok = seedApp(t, tknSvc, st, appID, tc.ceiling)
+				sub = "app:" + appID
+			} else {
+				tok = getAdminToken(t, mux)
+				sub = "admin"
+			}
+
+			body, _ := json.Marshal(CreateLaunchTokenReq{AgentName: "agent-x", AllowedScope: tc.allowed, MaxTTL: 300, TTL: 30})
+			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+tok)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			if tc.wantCode == http.StatusCreated {
+				return
+			}
+			var p struct {
+				Type   string `json:"type"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != "admin and app permissions cannot be given to agents" {
+				t.Errorf("type %q detail %q, want forbidden and the agreed wording", p.Type, p.Detail)
+			}
+			if strings.Contains(rec.Body.String(), "launch_token\"") {
+				t.Errorf("refusal carries a launch token: %s", rec.Body.String())
+			}
+			found := 0
+			for _, e := range al.Events() {
+				if e.EventType == audit.EventLaunchTokenDenied && e.Outcome == "denied" && e.AgentID == sub {
+					found++
+				}
+			}
+			if found != 1 {
+				t.Errorf("want one launch_token_denied/denied entry for %s, got %d", sub, found)
+			}
+		})
 	}
 }

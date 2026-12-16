@@ -346,7 +346,7 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 |---|---|---|
 | 400 | `invalid_request` | Malformed JSON or missing required fields |
 | 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key |
-| 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope |
+| 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
 | 500 | `internal_error` | Unexpected failure |
 
 ```bash
@@ -396,6 +396,7 @@ Only agent tokens can be renewed. Operator (admin) and app tokens are refused wi
 |---|---|---|
 | 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token. Error detail: `"token renewal failed"` (generic, no internal details leaked). |
 | 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
+| 403 | `forbidden` | The agent token holds an `admin:` or `app:` scope (only possible for a token issued before that was refused). Detail: `"admin and app permissions cannot be renewed"`. Not revoked; it expires on its own. |
 | 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
 
 ```bash
@@ -414,7 +415,7 @@ curl -X POST http://localhost:8080/v1/token/renew \
 
 #### POST /v1/delegate
 
-Create a scope-attenuated delegation token for another registered agent.
+Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated.
 
 **Auth:** Bearer token (validated by `ValMw`)
 
@@ -466,7 +467,8 @@ Each `DelegRecord`:
 |---|---|---|
 | 400 | `invalid_request` | Missing `delegate_to` or `scope` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `scope_violation` | Requested scope exceeds delegator's scope, or depth limit (5) exceeded |
+| 403 | `forbidden` | The caller is not an agent (operator or app token). Detail: `"only agents can delegate"`. No token is issued; the attempt is audited as `scope_violation`, outcome `denied`. |
+| 403 | `scope_violation` | Requested scope exceeds delegator's scope, includes an `admin:` or `app:` scope, or depth limit (5) exceeded |
 | 404 | `not_found` | Delegate agent not registered |
 | 500 | `internal_error` | Delegation failed |
 
@@ -533,7 +535,8 @@ Create a launch token for agent registration.
 |---|---|---|
 | 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
+| 403 | `forbidden` | `allowed_scope` includes an `admin:` or `app:` scope. Detail: `"admin and app permissions cannot be given to agents"` |
 | 500 | `internal_error` | Token creation failed |
 
 ```bash
@@ -580,8 +583,9 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 |---|---|---|
 | 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `app:launch-tokens:*` scope |
+| 403 | `insufficient_scope` | Token lacks `app:launch-tokens:*` scope, or the caller is not an app |
 | 403 | `forbidden` | Requested scopes exceed app's scope ceiling |
+| 403 | `forbidden` | `allowed_scope` includes an `admin:` or `app:` scope, even if the app's stored ceiling holds it. Detail: `"admin and app permissions cannot be given to agents"` |
 | 500 | `internal_error` | Token creation failed |
 
 ```bash
@@ -628,7 +632,7 @@ Revoke tokens at one of four levels.
 |---|---|---|
 | 400 | `invalid_request` | Missing level/target, or invalid revocation level |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:revoke:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:revoke:*` scope, or the caller is not the operator |
 | 500 | `internal_error` | Revocation failed |
 | 503 | `service_unavailable` | The cancellation could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is blocked until the broker restarts but the cancel is not permanent: retry until you get 200. |
 
@@ -712,7 +716,7 @@ The 25 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | Status | Type | Condition |
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:audit:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:audit:*` scope, or the caller is not the operator |
 
 ```bash
 curl "http://localhost:8080/v1/audit/events?event_type=agent_registered&limit=10" \
@@ -777,9 +781,10 @@ Register a new application. The broker generates a `client_id` and `client_secre
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Missing `name` or `scopes` |
+| 400 | `invalid_request` | `scopes` includes an `admin:` or `app:` scope. Detail: `"admin and app permissions cannot be in an app's limit"`. Nothing is saved. |
 | 400 | `invalid_ttl` | `token_ttl` is zero or negative |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 
 ```bash
 curl -X POST http://localhost:8080/v1/admin/apps \
@@ -808,7 +813,7 @@ List all registered applications. Returns all apps (no pagination).
 | Status | Type | Condition |
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 
 ```bash
 curl http://localhost:8080/v1/admin/apps \
@@ -830,7 +835,7 @@ Get details of a specific application (without `client_secret`).
 | Status | Type | Condition |
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 | 404 | `not_found` | Application not found |
 
 ```bash
@@ -860,9 +865,10 @@ Update an application's scope ceiling or token TTL.
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Malformed request |
+| 400 | `invalid_request` | `scopes` includes an `admin:` or `app:` scope. Detail: `"admin and app permissions cannot be in an app's limit"`. The stored ceiling is unchanged. |
 | 400 | `invalid_ttl` | `token_ttl` is zero or negative |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 | 404 | `not_found` | Application not found |
 
 ```bash
@@ -893,7 +899,7 @@ Deregister an application.
 | Status | Type | Condition |
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
-| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope |
+| 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 | 404 | `not_found` | Application not found |
 
 ```bash

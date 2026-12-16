@@ -43,7 +43,10 @@ func (h *DelegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := h.delegSvc.Delegate(claims, req)
 	if err != nil {
 		switch {
-		case errors.Is(err, deleg.ErrScopeViolation):
+		case errors.Is(err, deleg.ErrDelegatorNotAgent):
+			// Operator and app tokens cannot delegate (P0-6, D1).
+			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "only agents can delegate", r.URL.Path)
+		case errors.Is(err, deleg.ErrScopeViolation), errors.Is(err, deleg.ErrReservedScope):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", err.Error(), r.URL.Path)
 		case errors.Is(err, deleg.ErrDepthExceeded):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", "delegation depth limit exceeded", r.URL.Path)

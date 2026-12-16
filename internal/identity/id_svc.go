@@ -34,7 +34,10 @@ import (
 
 // Sentinel errors returned by [IdSvc.Register].
 var (
-	ErrScopeViolation   = errors.New("requested scope exceeds allowed scope")
+	ErrScopeViolation = errors.New("requested scope exceeds allowed scope")
+	// ErrReservedScope: an agent asked for an operator (admin:) or app (app:)
+	// permission (P0-6). RegHdl answers 403 scope_violation with this text.
+	ErrReservedScope    = errors.New("admin and app permissions cannot be given to agents")
 	ErrInvalidSignature = errors.New("nonce signature verification failed")
 	ErrInvalidPublicKey = errors.New("invalid Ed25519 public key")
 	ErrMissingField     = errors.New("missing required field")
@@ -153,6 +156,21 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 			fmt.Sprintf("requested=%v", req.RequestedScope),
 			fmt.Sprintf("allowed=%v", ltRec.AllowedScope))
 		return nil, ErrScopeViolation
+	}
+
+	// An agent never holds an operator (admin:) or app (app:) permission
+	// (P0-6), even when a launch token made before P0-6 allows one. Checked
+	// before the launch token is consumed, so a refused attempt cannot burn an
+	// app's invitation.
+	if reserved, found := authz.FirstReservedScope(req.RequestedScope); found {
+		if s.auditLog != nil {
+			s.auditLog.Record("registration_policy_violation", "", req.TaskID, req.OrchID,
+				fmt.Sprintf("scope violation: requested reserved permission %q", reserved),
+				audit.WithOutcome("denied"))
+		}
+		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+		obs.Warn("IDENTITY", "Register", "reserved permission requested", "scope="+reserved)
+		return nil, ErrReservedScope
 	}
 
 	// Consume nonce

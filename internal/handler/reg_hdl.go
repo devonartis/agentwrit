@@ -41,7 +41,7 @@ func (h *RegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, identity.ErrMissingField):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", err.Error(), r.URL.Path)
-		case errors.Is(err, identity.ErrScopeViolation):
+		case errors.Is(err, identity.ErrScopeViolation), errors.Is(err, identity.ErrReservedScope):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", err.Error(), r.URL.Path)
 		case errors.Is(err, store.ErrTokenNotFound), errors.Is(err, store.ErrTokenExpired), errors.Is(err, store.ErrTokenConsumed):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", err.Error(), r.URL.Path)

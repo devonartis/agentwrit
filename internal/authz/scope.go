@@ -49,6 +49,37 @@ func ParseScope(s string) (action, resource, identifier string, err error) {
 	return parts[0], parts[1], parts[2], nil
 }
 
+// IsReservedScope reports whether a permission belongs only to operator
+// tokens (action "admin") or app tokens (action "app"). Such a permission must
+// never sit in an app's limit, a launch token, an agent's registration or a
+// delegation: an agent holding one could act as the operator or as an app
+// (P0-6, the escape proven on 11 Nov). Called by the app service (limits),
+// the launch-token handler, agent registration and delegation.
+//
+// The match is exact on the first part, so "application:data:x" is not
+// reserved, and a malformed permission is not reserved (ParseScope rejects it
+// on its own path). A wildcard action ("*:revoke:*") is not reserved either:
+// actions are matched exactly everywhere, so it covers nothing reserved.
+func IsReservedScope(scope string) bool {
+	action, _, _, err := ParseScope(scope)
+	if err != nil {
+		return false
+	}
+	return action == "admin" || action == "app"
+}
+
+// FirstReservedScope returns the first reserved permission in scopes (see
+// [IsReservedScope]) and true, or "" and false when there is none. Callers use
+// the returned permission in their audit detail.
+func FirstReservedScope(scopes []string) (string, bool) {
+	for _, s := range scopes {
+		if IsReservedScope(s) {
+			return s, true
+		}
+	}
+	return "", false
+}
+
 // scopeCovers checks if allowed scope B covers requested scope A.
 // A is covered by B if: A.action == B.action AND A.resource == B.resource AND
 // (A.identifier == B.identifier OR B.identifier == "*").

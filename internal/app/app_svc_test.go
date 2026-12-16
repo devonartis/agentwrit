@@ -394,3 +394,54 @@ func TestUpdateApp_InvalidScope(t *testing.T) {
 		t.Error("expected error for invalid scope, got nil")
 	}
 }
+
+// TestRegisterApp_ReservedScope pins P0-6 AC-03: an app's limit can never
+// hold an operator (admin:) or app (app:) permission, and nothing is stored.
+func TestRegisterApp_ReservedScope(t *testing.T) {
+	cases := []struct {
+		name   string
+		scopes []string
+	}{
+		{"admin wildcard", []string{"admin:revoke:*"}},
+		{"app wildcard", []string{"app:launch-tokens:*"}},
+		{"mixed with allowed", []string{"read:data:*", "admin:audit:*"}},
+		{"admin single id", []string{"admin:revoke:one-token"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := newTestAppSvc(t)
+			_, err := svc.RegisterApp("reserved-app", tc.scopes, "admin", 0)
+			if !errors.Is(err, ErrReservedScope) {
+				t.Fatalf("RegisterApp(%v) error = %v, want ErrReservedScope", tc.scopes, err)
+			}
+			apps, err := svc.ListApps()
+			if err != nil {
+				t.Fatalf("ListApps: %v", err)
+			}
+			if len(apps) != 0 {
+				t.Errorf("an app was stored despite the refusal: %+v", apps)
+			}
+		})
+	}
+}
+
+// TestUpdateApp_ReservedScope pins P0-6 AC-04: an update cannot add a
+// reserved permission, and the stored limit is left as it was.
+func TestUpdateApp_ReservedScope(t *testing.T) {
+	svc := newTestAppSvc(t)
+	reg, err := svc.RegisterApp("plain-app", []string{"read:data:*"}, "admin", 0)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	err = svc.UpdateApp(reg.AppID, []string{"read:data:*", "admin:revoke:*"}, "admin")
+	if !errors.Is(err, ErrReservedScope) {
+		t.Fatalf("UpdateApp error = %v, want ErrReservedScope", err)
+	}
+	rec, err := svc.GetApp(reg.AppID)
+	if err != nil {
+		t.Fatalf("GetApp: %v", err)
+	}
+	if len(rec.ScopeCeiling) != 1 || rec.ScopeCeiling[0] != "read:data:*" {
+		t.Errorf("stored limit changed to %v, want [read:data:*]", rec.ScopeCeiling)
+	}
+}

@@ -67,6 +67,23 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An agent token that holds an operator (admin:) or app (app:) permission
+	// can only have been issued before P0-6. It is not renewed, so such a
+	// permission dies with the token instead of being carried forward; inside
+	// the broker it opens nothing (authz callerKindMatches), but an outside
+	// service reading /v1/token/validate would keep seeing it. Refused before
+	// Renew, so the token is not revoked (same reason as above).
+	if reserved, found := authz.FirstReservedScope(claims.Scope); found {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
+				fmt.Sprintf("token renewal refused for owner=%s: holds reserved permission %q", claims.Sub, reserved),
+				audit.WithOutcome("denied"))
+		}
+		obs.Warn("RENEW", "hdl", "token renewal refused: reserved permission")
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "admin and app permissions cannot be renewed", r.URL.Path)
+		return
+	}
+
 	resp, err := h.tknSvc.Renew(tokenStr)
 	if err != nil {
 		notSaved := errors.Is(err, revoke.ErrNotSaved)

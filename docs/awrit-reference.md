@@ -133,7 +133,7 @@ Query the broker's audit trail. Events record all meaningful actions: token issu
       "event_type": "token_issued",
       "agent_id": "spiffe://example.com/agent/crawler",
       "outcome": "success",
-      "detail": "Token issued for scope admin:read"
+      "detail": "Token issued for scope read:data:*"
     }
   ],
   "total": 42,
@@ -353,7 +353,7 @@ The scope ceiling defines the maximum set of scopes that app's agents can reques
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--name` | string | (required) | Human-readable app name for identification |
-| `--scopes` | string | (required) | Comma-separated scope ceiling (e.g., `admin:read,admin:write,read`) |
+| `--scopes` | string | (required) | Comma-separated scope ceiling (e.g., `read:data:*,write:data:*`) |
 | `--token-ttl` | int | (global AA_APP_TOKEN_TTL) | App JWT TTL in seconds (overrides global default) |
 
 **Output (Table):**
@@ -373,7 +373,7 @@ The scope ceiling defines the maximum set of scopes that app's agents can reques
   "app_id": "app-12345",
   "client_id": "app_crawler",
   "client_secret": "secret_abc123def456...",
-  "scopes": ["admin:read", "read"],
+  "scopes": ["read:data:*", "write:data:*"],
   "token_ttl": 1800
 }
 ```
@@ -385,9 +385,9 @@ Register an app with read-only scopes:
 awrit app register --name "crawler" --scopes read
 ```
 
-Register an app with admin scopes and custom TTL:
+Register an app with several scopes and a custom TTL:
 ```bash
-awrit app register --name "admin-tool" --scopes "admin:read,admin:write,read" --token-ttl 3600
+awrit app register --name "data-tool" --scopes "read:data:*,write:data:*" --token-ttl 3600
 ```
 
 Get the result as JSON:
@@ -404,7 +404,7 @@ awrit app register --name "webhook" --scopes "write" --json
 ```json
 {
   "name": "crawler",
-  "scopes": ["admin:read", "read"],
+  "scopes": ["read:data:*", "write:data:*"],
   "token_ttl": 1800
 }
 ```
@@ -447,7 +447,7 @@ None specific to this command. Supports global `--json` flag.
       "app_id": "app-12345",
       "name": "crawler",
       "client_id": "app_crawler",
-      "scopes": ["admin:read", "read"],
+      "scopes": ["read:data:*", "write:data:*"],
       "token_ttl": 1800,
       "status": "active",
       "created_at": "2026-02-20T08:15:00Z"
@@ -516,7 +516,7 @@ None specific to this command. Supports global `--json` flag.
   "app_id": "app-12345",
   "name": "crawler",
   "client_id": "app_crawler",
-  "scopes": ["admin:read", "read"],
+  "scopes": ["read:data:*", "write:data:*"],
   "token_ttl": 1800,
   "status": "active",
   "created_at": "2026-02-20T08:15:00Z",
@@ -582,7 +582,7 @@ If scopes are narrowed (removed), any tokens that exceed the new ceiling are not
 
 Widen scope ceiling:
 ```bash
-awrit app update --id app-12345 --scopes "admin:read,admin:write,read"
+awrit app update --id app-12345 --scopes "read:data:*,write:data:*"
 ```
 
 Update TTL only:

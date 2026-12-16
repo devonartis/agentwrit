@@ -161,6 +161,23 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 
 	var appID string
 
+	// No launch token may carry an operator (admin:) or app (app:) permission,
+	// whoever asks (P0-6): an agent registered with one could act as the
+	// operator or as an app. Checked for every caller, before the app ceiling,
+	// so an app stored before P0-6 with such a permission in its limit is
+	// refused at use rather than rewritten (D3).
+	if reserved, found := authz.FirstReservedScope(req.AllowedScope); found {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
+				fmt.Sprintf("launch token denied for agent=%s by=%s reason=reserved permission %q",
+					req.AgentName, claims.Sub, reserved),
+				audit.WithOutcome("denied"))
+		}
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
+			"admin and app permissions cannot be given to agents", r.URL.Path)
+		return
+	}
+
 	// If caller is an app, enforce scope ceiling.
 	if strings.HasPrefix(claims.Sub, "app:") {
 		appID = strings.TrimPrefix(claims.Sub, "app:")

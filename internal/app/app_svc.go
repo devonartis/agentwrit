@@ -45,6 +45,12 @@ var (
 
 	// ErrInvalidTTL is returned when a TTL value is outside safe bounds.
 	ErrInvalidTTL = errors.New("invalid token TTL")
+
+	// ErrReservedScope is returned when an app's limit would hold an operator
+	// (admin:) or app (app:) permission (P0-6). The limit is what an app may
+	// hand to its agents, so such a permission there would let an agent act as
+	// the operator or as an app. The operator's handlers answer 400.
+	ErrReservedScope = errors.New("admin and app permissions cannot be in an app's limit")
 )
 
 // appNameRe matches valid app names: lowercase letters/digits/hyphens,
@@ -288,11 +294,18 @@ func validateAppName(name string) error {
 	return nil
 }
 
+// validateScopes checks an app's limit for RegisterApp and UpdateApp. A
+// reserved permission is refused here, never rewritten (P0-6, D3); apps
+// stored before P0-6 with one are refused when they try to use it, at the
+// launch-token route.
 func validateScopes(scopes []string) error {
 	for _, sc := range scopes {
 		if _, _, _, err := authz.ParseScope(sc); err != nil {
 			return fmt.Errorf("%w: %s", ErrInvalidScopeFormat, sc)
 		}
+	}
+	if sc, found := authz.FirstReservedScope(scopes); found {
+		return fmt.Errorf("%w: %s", ErrReservedScope, sc)
 	}
 	return nil
 }

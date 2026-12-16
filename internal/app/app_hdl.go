@@ -154,6 +154,8 @@ func (h *AppHdl) handleRegisterApp(w http.ResponseWriter, r *http.Request) {
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "invalid app name: must be lowercase letters, digits, and hyphens", r.URL.Path)
 		case errors.Is(err, ErrInvalidScopeFormat):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "invalid scope format: use action:resource:identifier", r.URL.Path)
+		case errors.Is(err, ErrReservedScope):
+			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", ErrReservedScope.Error(), r.URL.Path)
 		case errors.Is(err, ErrInvalidTTL):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_ttl", err.Error(), r.URL.Path)
 		default:
@@ -258,6 +260,8 @@ func (h *AppHdl) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 				problemdetails.WriteProblem(r.Context(), w, http.StatusNotFound, "not_found", "app not found", r.URL.Path)
 			case errors.Is(err, ErrInvalidScopeFormat):
 				problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "invalid scope format: use action:resource:identifier", r.URL.Path)
+			case errors.Is(err, ErrReservedScope):
+				problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", ErrReservedScope.Error(), r.URL.Path)
 			default:
 				obs.Fail(hdlMod, hdlCmp, "update app failed", "app_id="+appID, "err="+err.Error())
 				problemdetails.WriteProblem(r.Context(), w, http.StatusInternalServerError, "internal_error", "failed to update app", r.URL.Path)
