@@ -271,7 +271,7 @@ func TestWrap_AudienceAcceptsCorrectAud(t *testing.T) {
 
 func TestRequireAnyScope_PassesWhenTokenHasOneOfListedScopes(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	claims := &token.TknClaims{Sub: "app-1", Scope: []string{"app:launch-tokens:*"}}
+	claims := &token.TknClaims{Sub: "app:app-1", Scope: []string{"app:launch-tokens:*"}}
 	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
@@ -321,7 +321,7 @@ func TestRequireAnyScope_RejectsWhenTokenHasNone(t *testing.T) {
 
 func TestRequireAnyScope_AdminTokenAlsoPasses(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	claims := &token.TknClaims{Sub: "admin-1", Scope: []string{"admin:launch-tokens:*"}}
+	claims := &token.TknClaims{Sub: "admin", Scope: []string{"admin:launch-tokens:*"}}
 	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
@@ -358,5 +358,73 @@ func TestWrap_AudienceSkippedWhenEmpty(t *testing.T) {
 
 	if !called {
 		t.Fatal("handler should have been called when audience is empty")
+	}
+}
+
+// TestRequireScope_CallerKind pins P0-6 D2: a route guarded by an operator
+// (admin:) permission opens only for the operator, a route guarded by an app
+// (app:) permission only for an app. Holding the permission is not enough, so
+// a token issued before P0-6 to an agent with such a permission is useless.
+func TestRequireScope_CallerKind(t *testing.T) {
+	const agent = "spiffe://test.local/agent/o/t/a1"
+	cases := []struct {
+		name     string
+		sub      string
+		held     []string
+		required string
+		wantCode int
+	}{
+		{"agent holding admin:revoke:*", agent, []string{"admin:revoke:*"}, "admin:revoke:*", 403},
+		{"agent holding admin:audit:*", agent, []string{"admin:audit:*"}, "admin:audit:*", 403},
+		{"agent holding admin:launch-tokens:*", agent, []string{"admin:launch-tokens:*"}, "admin:launch-tokens:*", 403},
+		{"agent holding app:launch-tokens:*", agent, []string{"app:launch-tokens:*"}, "app:launch-tokens:*", 403},
+		{"app holding admin:audit:*", "app:x", []string{"admin:audit:*"}, "admin:audit:*", 403},
+		{"operator holding app:launch-tokens:*", "admin", []string{"app:launch-tokens:*"}, "app:launch-tokens:*", 403},
+		{"operator at an operator route", "admin", []string{"admin:revoke:*"}, "admin:revoke:*", 200},
+		{"app at an app route", "app:x", []string{"app:launch-tokens:*"}, "app:launch-tokens:*", 200},
+		{"agent at a non-reserved route (unchanged)", agent, []string{"read:data:*"}, "read:data:*", 200},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			al := audit.NewAuditLog(nil)
+			claims := &token.TknClaims{Sub: tc.sub, Scope: tc.held}
+			mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
+			handler := mw.Wrap(mw.RequireScope(tc.required, okHandler))
+
+			req := httptest.NewRequest("POST", "/test/path", nil)
+			req.Header.Set("Authorization", "Bearer good-token")
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d; body %s", rec.Code, tc.wantCode, rec.Body.String())
+			}
+			if tc.wantCode == 200 {
+				return
+			}
+			if !strings.Contains(rec.Body.String(), "insufficient_scope") {
+				t.Errorf("want insufficient_scope, got %s", rec.Body.String())
+			}
+			events := al.Events()
+			if len(events) != 1 || events[0].EventType != audit.EventScopeViolation || events[0].AgentID != tc.sub {
+				t.Errorf("want one scope_violation entry for %s, got %+v", tc.sub, events)
+			}
+		})
+	}
+}
+
+// TestRequireAnyScope_CallerKind: the same rule for RequireAnyScope (P0-6 D2).
+func TestRequireAnyScope_CallerKind(t *testing.T) {
+	claims := &token.TknClaims{Sub: "spiffe://test.local/agent/o/t/a1", Scope: []string{"app:launch-tokens:*"}}
+	mw := NewValMw(&mockVerifier{claims: claims}, nil, audit.NewAuditLog(nil), "")
+	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
+
+	req := httptest.NewRequest("POST", "/v1/app/launch-tokens", nil)
+	req.Header.Set("Authorization", "Bearer good-token")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != 403 {
+		t.Fatalf("agent holding app:launch-tokens:* got %d, want 403", rec.Code)
 	}
 }
