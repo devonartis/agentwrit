@@ -56,13 +56,14 @@ type LaunchTokenRecord struct {
 	AllowedScope []string
 	// MaxTTL caps the JWT lifetime (in seconds) issued at registration.
 	MaxTTL int
-	// SingleUse, when true, causes the token to be consumed after one
-	// successful registration. Multi-use tokens are never consumed.
+	// SingleUse is always true for tokens made since P3-2, and registration
+	// consumes every token whatever this says (identity.IdSvc.Register). The
+	// field is kept so the record shape and its callers do not change.
 	SingleUse bool
 	CreatedAt time.Time
 	ExpiresAt time.Time
-	// ConsumedAt is nil until a single-use token is consumed during
-	// agent registration.
+	// ConsumedAt is nil until the token is consumed during agent
+	// registration.
 	ConsumedAt *time.Time
 	// CreatedBy is the JWT subject of the caller who created this token
 	// (e.g., "admin" or "app:app-weather-bot-abc123").
@@ -70,6 +71,24 @@ type LaunchTokenRecord struct {
 	// AppID is the originating app's identifier. Empty when the token was
 	// created directly by an admin rather than through app credentials.
 	AppID string
+	// ReuseLoggedAt and ReuseSuppressed limit how often a reuse of this
+	// (already used) token is written to the audit log: zero until the first
+	// reuse is logged, then the time of the last logged reuse and how many
+	// reuses were not logged since. Only RecordLaunchTokenReuse reads or
+	// writes them, under the store's write lock (NEW-BP-A8).
+	ReuseLoggedAt   time.Time
+	ReuseSuppressed int
+}
+
+// LaunchTokenReuse is what RecordLaunchTokenReuse reports about a reuse of a
+// used launch token: the app it belonged to, when it was first used, whether
+// this reuse is to be written to the audit log now, and, if so, how many
+// reuses were not written since the previous entry for this token.
+type LaunchTokenReuse struct {
+	AppID       string
+	FirstUsedAt time.Time
+	Log         bool
+	Suppressed  int
 }
 
 // AgentRecord stores the persistent state of a registered agent,
@@ -200,6 +219,46 @@ func (s *SqlStore) GetLaunchToken(token string) (*LaunchTokenRecord, error) {
 		return nil, ErrTokenConsumed
 	}
 	return rec, nil
+}
+
+// RecordLaunchTokenReuse notes one refused attempt to use token again and
+// decides, in the same step, whether that attempt is to be written to the
+// audit log now. ok is false unless token is a stored launch token that was
+// already used; expiry is ignored on purpose, since a used token presented
+// after its lifetime gets ErrTokenExpired from GetLaunchToken but is still a
+// reuse.
+//
+// Limit (NEW-BP-A8): the first reuse of a token is always to be logged; after
+// that, at most one per token per `every`. Reuses in between are counted, and
+// the next logged one reports that count as Suppressed. So one used token
+// presented in a tight loop cannot fill the log, and a flood with one token
+// never hides the first reuse of another.
+//
+// Called by identity.IdSvc.Register only after a registration was refused.
+// The caller passes now, so the decision is testable without a global clock.
+// Done under the write lock: deciding and updating the counters is one step,
+// and ConsumeLaunchToken writes ConsumedAt on the same record. It never
+// returns the record, so the caller cannot use a refused token's scope or
+// lifetime by mistake. Launch tokens live only in memory, so the counters
+// (and reuse detection itself) end at a broker restart.
+func (s *SqlStore) RecordLaunchTokenReuse(token string, now time.Time, every time.Duration) (LaunchTokenReuse, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	rec, found := s.launchTokens[token]
+	if !found || rec.ConsumedAt == nil {
+		return LaunchTokenReuse{}, false
+	}
+	r := LaunchTokenReuse{AppID: rec.AppID, FirstUsedAt: *rec.ConsumedAt}
+	if rec.ReuseLoggedAt.IsZero() || now.Sub(rec.ReuseLoggedAt) >= every {
+		r.Log = true
+		r.Suppressed = rec.ReuseSuppressed
+		rec.ReuseLoggedAt = now
+		rec.ReuseSuppressed = 0
+		return r, true
+	}
+	rec.ReuseSuppressed++
+	return r, true
 }
 
 // ConsumeLaunchToken sets the ConsumedAt timestamp on a launch token,

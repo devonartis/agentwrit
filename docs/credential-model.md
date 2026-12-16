@@ -217,8 +217,8 @@ This is enforced in `AdminHdl.handleCreateLaunchToken` — every caller is an ap
 | `agent_name` | Human-readable label for the agent this token authorizes |
 | `allowed_scope` | Scope ceiling — agent's requested scope must be a subset |
 | `max_ttl` | Maximum JWT lifetime the agent can get (seconds) |
-| `single_use` | If true, consumed after one successful registration |
-| `expires_at` | When this token becomes invalid (default: 30 seconds from creation) |
+| `single_use` | Always true: consumed after one successful registration (`single_use:false` is refused with 400) |
+| `expires_at` | When this token becomes invalid: 1 to 30 seconds from creation, as the app asked (default 30; a longer request is refused with 400) |
 | `created_by` | JWT subject of the app that created it (`app:{id}`) |
 | `app_id` | Originating app's ID |
 
@@ -251,7 +251,7 @@ sequenceDiagram
 
 **The challenge-response step matters:** The agent proves it holds an Ed25519 private key by signing a nonce. This cryptographically binds the agent's identity to a key pair — the agent can't impersonate another agent, and the broker can verify the agent's identity in future mutual-auth handshakes.
 
-**How it dies:** Consumed on first use (if single-use), or expired after its TTL (default 30 seconds). If the agent never registers, the token simply expires.
+**How it dies:** Consumed on first successful registration, or expired after its TTL (at most 30 seconds). If the agent never registers, the token simply expires.
 
 ---
 

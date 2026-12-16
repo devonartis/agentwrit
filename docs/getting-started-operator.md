@@ -488,8 +488,8 @@ Launch token fields:
 | `agent_name` | Descriptive label stored with the launch token for operator context and auditability. |
 | `allowed_scope` | Maximum scopes the agent can request during registration. |
 | `max_ttl` | Maximum token TTL (seconds) the agent can request. Default: 300. |
-| `single_use` | If `true`, the launch token is consumed after one successful registration. If `false`, it can be reused until it expires. |
-| `ttl` | Lifetime of the launch token itself (seconds). Default: 30. |
+| `single_use` | Launch tokens are always single use: consumed by the first successful registration. Omit it or send `true`; `false` is refused with 400. |
+| `ttl` | Lifetime of the launch token itself (seconds), 1 to 30. Default: 30. A larger value is refused with 400, not shortened. |
 
 ## Token Release (Task Completion Signal)
 
@@ -536,6 +536,7 @@ This endpoint records the token release in the audit trail and marks the token a
 | `agentwrit_registrations_total` | counter | `status` | Agent registration attempts (`success`, `failure`). |
 | `agentwrit_admin_auth_total` | counter | `status` | Admin authentication attempts (`success`, `failure`). |
 | `agentwrit_launch_tokens_created_total` | counter | -- | Total launch tokens created. |
+| `agentwrit_launch_token_reuse_attempts_total` | counter | -- | Every refused attempt to use a launch token that was already used. Alert on it. |
 | `agentwrit_active_agents` | gauge | -- | Currently registered agents. |
 | `agentwrit_request_duration_seconds` | histogram | `endpoint` | HTTP request latency by endpoint. |
 | `agentwrit_clock_skew_total` | counter | -- | Clock skew events detected during token validation. |

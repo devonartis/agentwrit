@@ -229,6 +229,11 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "agent_name is required", r.URL.Path)
 		case errors.Is(err, ErrScopeEmpty):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "allowed_scope must not be empty", r.URL.Path)
+		// P3-2: a launch token that would live longer than 30 seconds, or be
+		// reusable, is refused, not capped (owner decision, 16 Dec). The
+		// launch_token_denied entry above records the reason for the operator.
+		case errors.Is(err, ErrLaunchTokenTTL), errors.Is(err, ErrLaunchTokenReusable):
+			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", err.Error(), r.URL.Path)
 		default:
 			obs.Fail(mod, hdlCmp, "launch token creation failed", "err="+err.Error())
 			problemdetails.WriteProblem(r.Context(), w, http.StatusInternalServerError, "internal_error", "failed to create launch token", r.URL.Path)

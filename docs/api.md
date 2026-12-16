@@ -318,7 +318,7 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Malformed JSON or missing required fields |
-| 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key |
+| 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key. A launch token that was already used, presented again before or after it expired, is also recorded in the audit trail as `launch_token_reused` |
 | 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
 | 500 | `internal_error` | Unexpected failure |
 
@@ -493,8 +493,8 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | `agent_name` | string | Yes | -- | Name of the agent this token is for |
 | `allowed_scope` | string[] | Yes | -- | Scope ceiling for the agent |
 | `max_ttl` | int | No | 300 | Maximum token TTL the agent can request |
-| `single_use` | bool | No | true | Whether token can only be used once |
-| `ttl` | int | No | 30 | Launch token validity period in seconds |
+| `single_use` | bool | No | true | Launch tokens are always single use: consumed by the first successful registration. Only `true` is accepted; `false` is refused with 400. |
+| `ttl` | int | No | 30 | Launch token lifetime in seconds, 1 to 30. Omitted or `null` means 30. A value above 30, 0 or negative is refused with 400 (never shortened). |
 
 **Response 201:**
 
@@ -512,6 +512,8 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
+| 400 | `invalid_request` | `ttl` outside 1 to 30. Detail: `"ttl must be between 1 and 30 seconds"` |
+| 400 | `invalid_request` | `single_use` is `false`. Detail: `"launch tokens are single use; single_use:false is not allowed"` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `app:launch-tokens:*` scope, or the caller is not an app |
 | 403 | `forbidden` | Requested scopes exceed app's scope ceiling |
@@ -618,7 +620,7 @@ Each `AuditEvent`:
 |---|---|---|
 | `id` | string | Sequential ID (`evt-000001`) |
 | `timestamp` | string | RFC3339 timestamp |
-| `event_type` | string | One of 25 event types |
+| `event_type` | string | One of 26 event types |
 | `agent_id` | string | Agent SPIFFE ID (if applicable) |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
@@ -631,7 +633,7 @@ Each `AuditEvent`:
 | `hash` | string | SHA-256 hex hash of this event |
 | `prev_hash` | string | SHA-256 hex hash of the previous event |
 
-The 25 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
+The 26 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
 | Event Type | Description |
 |---|---|
@@ -640,6 +642,7 @@ The 25 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
+| `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
 
 **Error responses:**
 
@@ -1078,6 +1081,7 @@ Applied to `POST /v1/admin/auth` and `POST /v1/app/auth`:
 | `agentwrit_registrations_total` | CounterVec | `status` | Registration attempts (success/failure) |
 | `agentwrit_admin_auth_total` | CounterVec | `status` | Admin auth attempts (success/failure) |
 | `agentwrit_launch_tokens_created_total` | Counter | -- | Launch tokens created |
+| `agentwrit_launch_token_reuse_attempts_total` | Counter | -- | Refused attempts to use a launch token that was already used. Rises on every attempt; the `launch_token_reused` audit entries are limited per launch token |
 | `agentwrit_active_agents` | Gauge | -- | Currently registered agents |
 | `agentwrit_request_duration_seconds` | HistogramVec | `endpoint` | Request latency |
 | `agentwrit_clock_skew_total` | Counter | -- | Clock skew events |

@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a reused launch token is recorded in the audit trail (2026-12-16)
+
+- When a launch token that was already used is presented again at `POST /v1/register`, the broker now records a new audit event, `launch_token_reused`, outcome `denied`. Before, the attempt was refused but left no trace, so a leaked launch token being tried went unseen. This covers a second use within the launch token's 30 seconds, a use after it expired, and every loser when several registrations race with one launch token.
+- The entry's detail names the app the launch token belonged to and when it was first used (`launch token reuse refused app_id=… first_used_at=… suppressed=…`). It never holds the launch token or any text sent by the caller; agent, task and orchestration fields are empty.
+- The first reuse of a launch token is always recorded. After that, at most one entry per launch token per 60 seconds; its `suppressed` value counts the reuses not recorded since the previous entry. So one copied launch token sent over and over cannot fill the audit trail, and it never hides the reuse of another launch token.
+- Not recorded: a launch token that was never valid, or one that expired without being used. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded.
+- New metric `agentwrit_launch_token_reuse_attempts_total` (no labels) rises on every attempt to use a launch token again, whether or not it was recorded in the audit trail. Alert on it. `agentwrit_audit_events_total{event_type="launch_token_reused"}` counts audit entries, so it rises on the first reuse of each launch token and then at most once a minute per launch token; reuses in the last minute appear in the audit trail only if another reuse of that launch token follows.
+- Unchanged: the answer to the caller (same status and text). Event types: 25 → 26. Find the entries with `awrit audit events --event-type launch_token_reused`.
+
+### Security (breaking) — a launch token lives at most 30 seconds and works once (2026-12-16)
+
+- `POST /v1/app/launch-tokens` now refuses a `ttl` outside 1 to 30 seconds with `400` (`invalid_request`, "ttl must be between 1 and 30 seconds"), and `single_use: false` with `400` (`invalid_request`, "launch tokens are single use; single_use:false is not allowed"). Before, an app could create a launch token that lived for a year and registered any number of agents, so a leaked launch token let anyone keep adding agents to that app until it expired. Nothing is shortened silently: the request is refused and nothing is created. Each refusal is recorded as `launch_token_denied`, outcome `denied`.
+- Omitting `ttl` still gives 30 seconds, and omitting `single_use` (or sending `true`) still gives a single-use token. An explicit `ttl` of `0` or less is now refused instead of being treated as the default.
+- Agent registration (`POST /v1/register`) now consumes every launch token on success, whatever single-use flag it was stored with.
+- Unchanged: `max_ttl` (the agent token's lifetime ceiling), the scope checks, and the response shape.
+- **Breaking:** create one launch token per agent, right before that agent registers, with `ttl` of 30 or less. Clients that sent a longer `ttl` or `single_use: false` (earlier docs suggested it for orchestrators) get `400`. Launch tokens live only in memory, so any created before the upgrade are gone after the restart.
+
 ### Removed (breaking) — the operator can no longer create launch tokens; only apps do (2026-12-16)
 
 - `POST /v1/admin/launch-tokens` is removed and now answers `404` for every caller and method. It created launch tokens that no app's scope ceiling checked, and agents registered with them belonged to no app. Launch tokens are now created only through `POST /v1/app/launch-tokens`, by a registered app, always inside the ceiling the operator set for that app.

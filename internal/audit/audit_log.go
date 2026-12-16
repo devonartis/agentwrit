@@ -34,6 +34,7 @@ const (
 	EventAdminAuthFailed                = "admin_auth_failed"
 	EventLaunchTokenIssued              = "launch_token_issued"
 	EventLaunchTokenDenied              = "launch_token_denied"
+	EventLaunchTokenReused              = "launch_token_reused" // a used launch token presented again, likely leaked (NEW-BP-A8); see identity.IdSvc.auditLaunchTokenReuse
 	EventAgentRegistered                = "agent_registered"
 	EventRegistrationViolation          = "registration_policy_violation"
 	EventTokenIssued                    = "token_issued"

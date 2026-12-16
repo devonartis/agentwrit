@@ -180,7 +180,7 @@ p6_app_token() {
 # $P6_WORK/lt/LT_NAME.lt. Prints status and the redacted answer.
 p6_launch() {
   p6_call POST /v1/app/launch-tokens "$1" \
-    "$(jq -nc --arg n "p06-$2" --argjson sc "$3" '{agent_name:$n, allowed_scope:$sc, max_ttl:900, ttl:600}')"
+    "$(jq -nc --arg n "p06-$2" --argjson sc "$3" '{agent_name:$n, allowed_scope:$sc, max_ttl:900, ttl:30}')"
   jq -r '.launch_token // empty' "$P6_WORK/last.body" > "$P6_WORK/lt/$2.lt"
 }
 

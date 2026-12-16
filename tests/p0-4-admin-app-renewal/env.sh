@@ -273,7 +273,7 @@ p4_register_agent() {
   p4_app_token "$app" "$app-for-$name" >/dev/null
   code="$(curl -s --max-time 30 -o "$P4_WORK/last.body" -w "%{http_code}" -X POST "$BROKER_URL/v1/app/launch-tokens" \
     -H "Authorization: Bearer $(cat "$P4_WORK/tokens/$app-for-$name.token")" -H "Content-Type: application/json" \
-    -d "$(jq -nc --arg n "p04-$name" --argjson sc "$scope" '{agent_name:$n, allowed_scope:$sc, max_ttl:900, ttl:60}')")"
+    -d "$(jq -nc --arg n "p04-$name" --argjson sc "$scope" '{agent_name:$n, allowed_scope:$sc, max_ttl:900, ttl:30}')")"
   lt="$(jq -r '.launch_token // empty' "$P4_WORK/last.body")"
   echo "POST /v1/app/launch-tokens -> HTTP $code"
   nonce="$(curl -s --max-time 30 "$BROKER_URL/v1/challenge" | jq -r '.nonce // empty')"
