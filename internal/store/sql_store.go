@@ -136,7 +136,12 @@ type SqlStore struct {
 	launchTokens   map[string]*LaunchTokenRecord
 	agents         map[string]*AgentRecord
 	jtiConsumption map[string]time.Time
-	db             *sql.DB
+	// proofIDs holds key-proof ids already used (P0-2), each until its
+	// proof's iat + 30 s. Separate from jtiConsumption so the two kinds of
+	// id can never collide. Memory only: lost at restart (accepted in the
+	// P0-2 design, 5g).
+	proofIDs map[string]time.Time
+	db       *sql.DB
 }
 
 // NewSqlStore returns an initialized, empty in-memory store ready for use.
@@ -146,6 +151,7 @@ func NewSqlStore() *SqlStore {
 		launchTokens:   make(map[string]*LaunchTokenRecord),
 		agents:         make(map[string]*AgentRecord),
 		jtiConsumption: make(map[string]time.Time),
+		proofIDs:       make(map[string]time.Time),
 	}
 }
 
@@ -361,6 +367,48 @@ func (s *SqlStore) PruneExpiredJTIs() int {
 	for jti, exp := range s.jtiConsumption {
 		if exp.Before(now) {
 			delete(s.jtiConsumption, jti)
+			pruned++
+		}
+	}
+	return pruned
+}
+
+// ErrProofIDUsed is returned by [SqlStore.UseProofID] when the proof id was
+// already used and has not yet passed its keep-until time.
+var ErrProofIDUsed = errors.New("key proof already used")
+
+// UseProofID records a key-proof id as used until the given time, or
+// returns [ErrProofIDUsed] if it is already recorded and not yet past it.
+// Check and record happen under one lock, so of two requests carrying the
+// same proof exactly one gets nil.
+//
+// Called by: authz.KeyProofChecker (P0-2), only after a proof has passed
+// every other check, so only a holder of the agent's key can add entries.
+// id is jkt + "." + jti; until is the proof's iat + 30 s, after which the
+// proof is refused as stale anyway.
+func (s *SqlStore) UseProofID(id string, until time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if prev, ok := s.proofIDs[id]; ok && !prev.Before(time.Now()) {
+		return ErrProofIDUsed
+	}
+	s.proofIDs[id] = until
+	return nil
+}
+
+// PruneProofIDs removes proof ids whose keep-until time has passed and
+// returns how many it removed. Called by the broker's 60-second cleanup
+// ticker (cmd/broker/main.go) so the map stays bounded by 30 s of traffic.
+func (s *SqlStore) PruneProofIDs() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := time.Now()
+	pruned := 0
+	for id, until := range s.proofIDs {
+		if until.Before(now) {
+			delete(s.proofIDs, id)
 			pruned++
 		}
 	}

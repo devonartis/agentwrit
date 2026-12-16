@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: LicenseRef-PolyForm-Internal-Use-1.0.0
+
+package authz
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/devonartis/agentwrit/internal/audit"
+	"github.com/devonartis/agentwrit/internal/obs"
+	"github.com/devonartis/agentwrit/internal/token"
+)
+
+// Key proof (P0-2). An agent token names the agent's key in cnf.jkt. Before
+// P0-2 the token alone was enough to renew, release or hand it on, so a copy
+// of the token was as good as the agent. Now those three routes also need a
+// fresh proof signed with that key, sent in the DPoP header beside the
+// unchanged Bearer token (RFC 9449 format, Ed25519 only).
+//
+// Boundaries:
+//   - Only RenewHdl, ReleaseHdl and DelegHdl call this, after ValMw has
+//     verified the token. Resource servers that only call validate are not
+//     asked to check proofs (P2-1).
+//   - htu is compared by path only (D7): host, port, query and fragment are
+//     ignored, so a broker behind a proxy works without configuration. A
+//     proxy that adds a path prefix is not handled (B5).
+//   - Tokens without cnf (operator, app, and agent tokens issued before
+//     P0-2) get ErrNoKeyBinding; the route decides what that means (D4).
+const (
+	// ProofHeader is the request header that carries the proof.
+	ProofHeader = "DPoP"
+	// ProofMaxAge is how old a proof's iat may be; also how long its id is
+	// kept to refuse a second use.
+	ProofMaxAge = 30 * time.Second
+	// ProofMaxFuture allows for a client clock slightly ahead of the broker.
+	ProofMaxFuture = 5 * time.Second
+
+	// maxProofLen caps the header before any decoding (O2). A real proof
+	// is about 450 bytes.
+	maxProofLen = 8192
+	minJTILen   = 16
+	maxJTILen   = 128
+)
+
+// Errors returned by [KeyProofChecker.Check]. Every one except
+// ErrNoKeyBinding is a refusal: the handler answers 401 invalid_key_proof
+// with the same text for all of them, so a caller cannot tell which check
+// failed; only the audit trail records the reason word.
+var (
+	ErrNoKeyBinding      = errors.New("token is not bound to a key")
+	ErrProofMissing      = errors.New("key proof missing")
+	ErrProofMalformed    = errors.New("key proof malformed")
+	ErrProofWrongKey     = errors.New("key proof made with another key")
+	ErrProofBadSignature = errors.New("key proof signature invalid")
+	ErrProofWrongRoute   = errors.New("key proof made for another route")
+	ErrProofStale        = errors.New("key proof too old or too far ahead")
+	ErrProofWrongToken   = errors.New("key proof made for another token")
+	ErrProofReplayed     = errors.New("key proof already used")
+)
+
+// proofReason is the word written to the audit trail and log for each
+// refusal (1e). Never the token, proof, key, jkt or jti.
+var proofReason = map[error]string{
+	ErrProofMissing:      "missing",
+	ErrProofMalformed:    "malformed",
+	ErrProofWrongKey:     "wrong_key",
+	ErrProofBadSignature: "bad_signature",
+	ErrProofWrongRoute:   "wrong_route",
+	ErrProofStale:        "stale",
+	ErrProofWrongToken:   "wrong_token",
+	ErrProofReplayed:     "replayed",
+}
+
+// ProofIDStore records proof ids so each proof works once. Satisfied by
+// store.SqlStore (UseProofID). Any error is taken as "already used".
+type ProofIDStore interface {
+	UseProofID(id string, until time.Time) error
+}
+
+// KeyProofChecker checks the DPoP proof on renew, release and delegate.
+// It records its own refusals in the audit trail because DelegHdl has no
+// audit log of its own.
+type KeyProofChecker struct {
+	seen     ProofIDStore
+	auditLog AuditRecorder
+	now      func() time.Time
+}
+
+// NewKeyProofChecker is called once at broker start (cmd/broker/main.go)
+// with the store, the audit log and time.Now; tests pass a fixed clock.
+// auditLog may be nil (tests only).
+func NewKeyProofChecker(seen ProofIDStore, auditLog AuditRecorder, now func() time.Time) *KeyProofChecker {
+	return &KeyProofChecker{seen: seen, auditLog: auditLog, now: now}
+}
+
+// Check verifies the proof in r against the token's cnf.jkt, the request's
+// method and path, and tokenStr (the Bearer token ValMw verified, whose
+// claims are claims). nil means the proof is good and has now been used.
+// ErrNoKeyBinding means the token names no key and nothing was checked or
+// recorded. Any other error is a refusal and has been audited and logged.
+func (c *KeyProofChecker) Check(r *http.Request, claims *token.TknClaims, tokenStr string) error {
+	if claims == nil || claims.Cnf == nil {
+		return ErrNoKeyBinding
+	}
+	err := c.check(r, claims.Cnf.Jkt, tokenStr)
+	if err == nil {
+		return nil
+	}
+	reason := proofReason[err]
+	if c.auditLog != nil {
+		c.auditLog.Record(audit.EventKeyProofFailed, claims.Sub, claims.TaskId, claims.OrchId,
+			"key proof refused | route="+r.URL.Path+" | reason="+reason,
+			audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
+	}
+	obs.Warn("KEYPROOF", "check", "key proof refused", "agent="+claims.Sub, "route="+r.URL.Path, "reason="+reason)
+	return err
+}
+
+// check runs the checks of plan 1b in order and returns the first failure.
+func (c *KeyProofChecker) check(r *http.Request, jkt, tokenStr string) error {
+	// 1. Exactly one header, not empty.
+	values := r.Header.Values(ProofHeader)
+	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
+		return ErrProofMissing
+	}
+	if len(values) > 1 {
+		return ErrProofMalformed
+	}
+	proof := values[0]
+
+	// 2. Size, shape and encoding.
+	if len(proof) > maxProofLen {
+		return ErrProofMalformed
+	}
+	parts := strings.Split(proof, ".")
+	if len(parts) != 3 {
+		return ErrProofMalformed
+	}
+	header, ok := decodeObject(parts[0])
+	if !ok {
+		return ErrProofMalformed
+	}
+	payload, ok := decodeObject(parts[1])
+	if !ok {
+		return ErrProofMalformed
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return ErrProofMalformed
+	}
+
+	// 3. typ and alg, exactly.
+	if stringField(header, "typ") != "dpop+jwt" || stringField(header, "alg") != "EdDSA" {
+		return ErrProofMalformed
+	}
+
+	// 4. The key: a public Ed25519 key, never a private one.
+	pub, ok := ed25519JWK(header["jwk"])
+	if !ok {
+		return ErrProofMalformed
+	}
+
+	// 5. The key named in the token. Compared before the signature, so a
+	// proof from another key is refused as wrong_key whether or not its own
+	// signature holds.
+	if subtle.ConstantTimeCompare([]byte(token.Thumbprint(pub)), []byte(jkt)) != 1 {
+		return ErrProofWrongKey
+	}
+
+	// 6. Signature over "header.payload".
+	if !ed25519.Verify(pub, []byte(parts[0]+"."+parts[1]), sig) {
+		return ErrProofBadSignature
+	}
+
+	// 7. Payload fields.
+	htm, okM := payload["htm"].(string)
+	htu, okU := payload["htu"].(string)
+	jti, okJ := payload["jti"].(string)
+	ath, okA := payload["ath"].(string)
+	if !okM || !okU || !okJ || !okA || len(jti) < minJTILen || len(jti) > maxJTILen {
+		return ErrProofMalformed
+	}
+	iatNum, okI := payload["iat"].(json.Number)
+	if !okI {
+		return ErrProofMalformed
+	}
+	iatSec, err := iatNum.Int64()
+	if err != nil {
+		return ErrProofMalformed
+	}
+	u, err := url.Parse(htu)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ErrProofMalformed
+	}
+
+	// 8. This route: method and path, exact (D7).
+	if htm != r.Method || u.Path != r.URL.Path {
+		return ErrProofWrongRoute
+	}
+
+	// 9. Fresh.
+	iat := time.Unix(iatSec, 0)
+	now := c.now()
+	if iat.Before(now.Add(-ProofMaxAge)) || iat.After(now.Add(ProofMaxFuture)) {
+		return ErrProofStale
+	}
+
+	// 10. This token.
+	sum := sha256.Sum256([]byte(tokenStr))
+	if subtle.ConstantTimeCompare([]byte(ath), []byte(base64.RawURLEncoding.EncodeToString(sum[:]))) != 1 {
+		return ErrProofWrongToken
+	}
+
+	// 11. Once. Recorded last, so only a holder of the key can add entries.
+	if c.seen == nil || c.seen.UseProofID(jkt+"."+jti, iat.Add(ProofMaxAge)) != nil {
+		return ErrProofReplayed
+	}
+	return nil
+}
+
+// decodeObject decodes one base64url (no padding) part holding a JSON
+// object. Numbers stay json.Number so iat can be required to be whole.
+func decodeObject(part string) (map[string]any, bool) {
+	raw, err := base64.RawURLEncoding.DecodeString(part)
+	if err != nil {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var obj map[string]any
+	if err := dec.Decode(&obj); err != nil || obj == nil || dec.More() {
+		return nil, false
+	}
+	return obj, true
+}
+
+func stringField(m map[string]any, key string) string {
+	s, _ := m[key].(string)
+	return s
+}
+
+// ed25519JWK accepts only {"kty":"OKP","crv":"Ed25519","x":<32 bytes>}
+// with no private part "d".
+func ed25519JWK(v any) (ed25519.PublicKey, bool) {
+	jwk, ok := v.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	if _, hasD := jwk["d"]; hasD {
+		return nil, false
+	}
+	if stringField(jwk, "kty") != "OKP" || stringField(jwk, "crv") != "Ed25519" {
+		return nil, false
+	}
+	x, err := base64.RawURLEncoding.DecodeString(stringField(jwk, "x"))
+	if err != nil || len(x) != ed25519.PublicKeySize {
+		return nil, false
+	}
+	return ed25519.PublicKey(x), true
+}
