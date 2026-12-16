@@ -363,7 +363,9 @@ paths:
         in December 2026 and answers 404), and admin: or app: scopes can never
         be put in a launch token (403 forbidden), even if a stored ceiling holds one.
         A launch token lives at most 30 seconds and works once: a ttl outside 1 to 30,
-        or single_use false, is refused with 400 invalid_request.
+        or single_use false, is refused with 400 invalid_request. So is a max_ttl below
+        1 or above the app's token_ttl ("max_ttl must be between 1 and T seconds (the
+        app's token_ttl)"), and every request from an app that has no token_ttl stored.
       operationId: createLaunchTokenApp
       security:
         - bearerAuth: ["app:launch-tokens:*"]
@@ -721,8 +723,8 @@ components:
         expires_in:
           type: integer
           description: >
-            Token lifetime in seconds: the launch token's max_ttl, capped by
-            AA_MAX_TTL and by the session limit AA_MAX_SESSION_TTL.
+            Token lifetime in seconds: the launch token's max_ttl (never above the
+            app's token_ttl), capped by AA_MAX_TTL and by the session limit AA_MAX_SESSION_TTL.
 
     # =========================================================================
     # Token Validation
@@ -1031,8 +1033,10 @@ components:
         max_ttl:
           type: integer
           description: >
-            Maximum TTL ceiling for tokens issued with this launch token.
-            Overrides AA_MAX_TTL if set.
+            Longest agent token this launch token can give, in seconds, 1 to the
+            app's token_ttl. 0, a negative value or one above token_ttl is refused
+            with 400. Omitted: 300, or token_ttl if that is lower. AA_MAX_TTL and
+            the session limit can only shorten the agent token further.
         single_use:
           type: boolean
           default: true
@@ -1084,7 +1088,8 @@ components:
         token_ttl:
           type: integer
           description: >
-            Custom JWT TTL for tokens issued by this app (in seconds).
+            Lifetime of the app's own token in seconds, and the longest agent token
+            the app can create.
             If omitted, uses the broker default AA_APP_TOKEN_TTL.
             Must be between 60 and 86400.
 
@@ -1112,7 +1117,7 @@ components:
           description: Scope ceiling for this app
         token_ttl:
           type: integer
-          description: JWT TTL for tokens issued by this app
+          description: Lifetime of the app's token, and the longest agent token it can create
         status:
           type: string
           enum: [active, inactive]
@@ -1153,7 +1158,9 @@ components:
           description: New scope ceiling for the app
         token_ttl:
           type: integer
-          description: New JWT TTL for this app
+          description: >
+            New lifetime for the app's token and ceiling for its agent tokens,
+            60 to 86400
       description: At least one field must be provided
 
     DeregisterAppResponse:

@@ -354,7 +354,7 @@ The scope ceiling defines the maximum set of scopes that app's agents can reques
 |------|------|---------|-------------|
 | `--name` | string | (required) | Human-readable app name for identification |
 | `--scopes` | string | (required) | Comma-separated scope ceiling (e.g., `read:data:*,write:data:*`) |
-| `--token-ttl` | int | (global AA_APP_TOKEN_TTL) | App JWT TTL in seconds (overrides global default) |
+| `--token-ttl` | int | (global AA_APP_TOKEN_TTL) | App token lifetime in seconds (overrides global default); also the longest agent token the app can create |
 
 **Output (Table):**
 
@@ -556,7 +556,7 @@ If scopes are narrowed (removed), any tokens that exceed the new ceiling are not
 |------|------|---------|-------------|
 | `--id` | string | (required) | App ID to update |
 | `--scopes` | string | (empty) | New comma-separated scope ceiling |
-| `--token-ttl` | int | (none) | New app JWT TTL in seconds |
+| `--token-ttl` | int | (none) | New app token lifetime in seconds; also the longest agent token the app can create |
 
 **Output (Table):**
 
