@@ -25,12 +25,15 @@ import (
 type RenewHdl struct {
 	tknSvc   *token.TknSvc
 	auditLog *audit.AuditLog
+	keyProof KeyProof
 }
 
 // NewRenewHdl creates a new token renewal handler. The auditLog parameter
-// may be nil to disable audit recording.
-func NewRenewHdl(tknSvc *token.TknSvc, auditLog *audit.AuditLog) *RenewHdl {
-	return &RenewHdl{tknSvc: tknSvc, auditLog: auditLog}
+// may be nil to disable audit recording. keyProof checks the proof of the
+// agent's key (P0-2); nil refuses every renewal, since every renewable
+// token is bound to a key.
+func NewRenewHdl(tknSvc *token.TknSvc, auditLog *audit.AuditLog, keyProof KeyProof) *RenewHdl {
+	return &RenewHdl{tknSvc: tknSvc, auditLog: auditLog, keyProof: keyProof}
 }
 
 type renewResp struct {
@@ -98,6 +101,26 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: delegated token")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "delegated tokens cannot be renewed", r.URL.Path)
+		return
+	}
+
+	// P0-2: renewal needs proof of the agent's key, else a copied token could
+	// be kept alive by whoever copied it. An agent token without cnf was
+	// issued before P0-2 and cannot prove anything, so it is not renewed
+	// (D4); it works until its own end, then the agent registers again. Both
+	// refusals come before Renew, so the token is not revoked. The session
+	// checks (P0-3) run inside Renew, after this.
+	if claims.Cnf == nil {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
+				fmt.Sprintf("token renewal failed for agent=%s: token issued before key binding", claims.Sub),
+				audit.WithOutcome("denied"))
+		}
+		obs.Warn("RENEW", "hdl", "token renewal refused: token issued before key binding")
+		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "token renewal failed", r.URL.Path)
+		return
+	}
+	if err := requireKeyProof(w, r, h.keyProof, claims); err != nil {
 		return
 	}
 

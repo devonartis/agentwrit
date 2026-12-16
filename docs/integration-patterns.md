@@ -2,6 +2,8 @@
 
 Six proven patterns for integrating ephemeral credentialing into AI agent systems.
 
+**Key proof:** every agent keeps the Ed25519 private key it registered with, because its token names that key (`cnf.jkt`). Renew, release and delegate send a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof)). A delegated token names the receiving agent's key, so the receiver uses its own key to hand it on. A copied token cannot be renewed, released or handed on.
+
 ---
 
 ## Table of Contents
@@ -82,7 +84,7 @@ sequenceDiagram
     RA->>DB: Read reports<br/>scope: read:data:*
     DB-->>RA: Data
 
-    RA->>Broker: 3. POST /v1/delegate<br/>scope: [read:data:reports]
+    RA->>Broker: 3. POST /v1/delegate (key proof: RA's key)<br/>scope: [read:data:reports]
     Broker-->>RA: JWT(read:data:reports)<br/>+ delegation_chain
 
     RA->>WA: 4. Pass token to Writer Agent
@@ -90,7 +92,7 @@ sequenceDiagram
     WA->>DB: 5. Read (narrower scope)<br/>read:data:reports
     DB-->>WA: Report data only
 
-    WA->>Broker: POST /v1/delegate<br/>{ delegate_to: spiffe://.../reviewer,<br/>scope: [read:data:reports],<br/>ttl: 60 }
+    WA->>Broker: POST /v1/delegate (key proof: WA's key)<br/>{ delegate_to: spiffe://.../reviewer,<br/>scope: [read:data:reports],<br/>ttl: 60 }
     Broker-->>WA: JWT(read:data:reports)
 
     WA->>REV: delivery token
@@ -179,8 +181,12 @@ class ResearchAgent:
     def delegate_to_writer(self) -> str:
         """Delegate narrower scope to Writer Agent."""
         try:
-            headers = {"Authorization": f"Bearer {self.token}"}
-            resp = requests.post(f"{BROKER}/v1/delegate", json={
+            # Key proof signed with this agent's registered key (dpop_proof:
+            # see common-tasks.md, "Build a Key Proof")
+            url = f"{BROKER}/v1/delegate"
+            headers = {"Authorization": f"Bearer {self.token}",
+                       "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
+            resp = requests.post(url, json={
                 "delegate_to": WRITER_AGENT_ID,
                 "scope": ["read:data:reports"],  # Narrower than read:data:*
                 "ttl": 120
@@ -198,9 +204,12 @@ class ResearchAgent:
 class WriterAgent:
     """Writer Agent with narrower scope (only reports)."""
 
-    def __init__(self, delegated_token: str, delegated_agent_id: str):
+    def __init__(self, delegated_token: str, delegated_agent_id: str, private_key):
         self.token = delegated_token
         self.agent_id = delegated_agent_id
+        # The key the writer registered with: the delegated token names it,
+        # so handing the token on needs a proof signed with this key.
+        self.private_key = private_key
 
     def process_research(self, research_data: Dict[str, Any]) -> Dict[str, Any]:
         """Process research using delegated token (narrower scope)."""
@@ -219,8 +228,10 @@ class WriterAgent:
     def delegate_to_reviewer(self) -> str:
         """Delegate same-level scope to Reviewer Agent."""
         try:
-            headers = {"Authorization": f"Bearer {self.token}"}
-            resp = requests.post(f"{BROKER}/v1/delegate", json={
+            url = f"{BROKER}/v1/delegate"
+            headers = {"Authorization": f"Bearer {self.token}",
+                       "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
+            resp = requests.post(url, json={
                 "delegate_to": REVIEWER_AGENT_ID,
                 "scope": ["read:data:reports"],  # Same scope, no escalation
                 "ttl": 60
@@ -274,7 +285,9 @@ def run_pipeline():
         return False
 
     # These SPIFFE IDs must belong to agents that are already registered.
-    writer = WriterAgent(writer_token, WRITER_AGENT_ID)
+    # writer_private_key is the key the writer registered with; the delegated
+    # token names that key, not the research agent's.
+    writer = WriterAgent(writer_token, WRITER_AGENT_ID, writer_private_key)
     report = writer.process_research(research_output)
 
     # Stage 3: Reviewer Agent with same-level delegated scope
@@ -664,7 +677,7 @@ sequenceDiagram
 
     Note over Agent: Work for N seconds<br/>(task runs 45 seconds)
 
-    Agent->>Broker: 2. POST /v1/token/release<br/>Authorization: Bearer <token>
+    Agent->>Broker: 2. POST /v1/token/release<br/>Authorization: Bearer <token><br/>DPoP: <key proof>
     Broker->>AuditLog: event: token_released<br/>timestamp: 2026-02-15T10:30:45Z<br/>agent_id: abc<br/>duration_seconds: 45
 
     Broker-->>Agent: 204 No Content
@@ -769,9 +782,12 @@ class TokenLifecycleAgent:
             released_at = datetime.utcnow()
             duration = (released_at - self.issued_at).total_seconds()
 
-            headers = {"Authorization": f"Bearer {self.token}"}
+            # Release needs a key proof signed with the key this agent registered with
+            url = f"{BROKER}/v1/token/release"
+            headers = {"Authorization": f"Bearer {self.token}",
+                       "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
             resp = requests.post(
-                f"{BROKER}/v1/token/release",
+                url,
                 headers=headers,
                 timeout=10
             )
@@ -1101,8 +1117,11 @@ class OrchestratorAgent:
             return None
 
         try:
-            headers = {"Authorization": f"Bearer {self.token}"}
-            resp = requests.post(f"{BROKER}/v1/delegate", json={
+            # Key proof signed with the orchestrator's registered key
+            url = f"{BROKER}/v1/delegate"
+            headers = {"Authorization": f"Bearer {self.token}",
+                       "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
+            resp = requests.post(url, json={
                 "delegate_to": ANALYZER_AGENT_ID,
                 "scope": narrower_scope,
                 "ttl": 300  # 5 minutes, or less if this token ends sooner
@@ -1125,10 +1144,12 @@ class OrchestratorAgent:
 class AnalyzerAgent:
     """Mid-level agent with delegated, narrower scope."""
 
-    def __init__(self, delegated_token: str):
+    def __init__(self, delegated_token: str, private_key):
         self.token = delegated_token
         self.agent_id = "analyzer-agent-instance"
         self.scope = ["read:data:logs", "read:data:metrics"]
+        # The key the analyzer registered with: the delegated token names it
+        self.private_key = private_key
 
     def analyze(self) -> Dict[str, Any]:
         """Perform analysis with available scope."""
@@ -1155,8 +1176,10 @@ class AnalyzerAgent:
             return None
 
         try:
-            headers = {"Authorization": f"Bearer {self.token}"}
-            resp = requests.post(f"{BROKER}/v1/delegate", json={
+            url = f"{BROKER}/v1/delegate"
+            headers = {"Authorization": f"Bearer {self.token}",
+                       "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
+            resp = requests.post(url, json={
                 "delegate_to": SPECIALIST_AGENT_ID,
                 "scope": narrower_scope,
                 "ttl": 120  # 2 minutes for specialist
@@ -1230,7 +1253,8 @@ def run_delegation_cascade():
         print("Failed to delegate to analyzer")
         return False
 
-    analyzer = AnalyzerAgent(analyzer_token)
+    # analyzer_private_key: the key the analyzer registered with
+    analyzer = AnalyzerAgent(analyzer_token, analyzer_private_key)
     analysis = analyzer.analyze()
 
     # Level 3: Analyzer delegates to Specialist
@@ -2006,7 +2030,7 @@ def demonstrate_byok_key_management():
     print("\n4. Key Lifecycle:")
     print("   - Generate: Agent startup (or on-demand)")
     print("   - Register: Challenge-response flow")
-    print("   - Use: Include in /v1/register and /v1/delegate calls")
+    print("   - Use: sign the /v1/register nonce, then the key proof on renew, release and /v1/delegate")
     print("   - Cleanup: Delete when agent terminates")
 
     print("\nComparison:")
@@ -2137,7 +2161,7 @@ When implementing AgentWrit patterns, verify:
 
 ### Pitfall 2: Not Releasing Tokens
 
-**Problem:** Agents request tokens but never call `/v1/token/release`. This makes audit unclear and prevents billing by credential lifetime.
+**Problem:** Agents request tokens but never call `/v1/token/release` (with key proof). This makes audit unclear and prevents billing by credential lifetime.
 
 **Solution:** Always release tokens when work is done. Use try/finally to ensure release even if work fails.
 

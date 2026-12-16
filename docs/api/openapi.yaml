@@ -139,10 +139,17 @@ paths:
         and the token is not revoked; the app creates a new launch token and
         the agent registers again. An agent token without session_exp (issued
         before session ends existed) gets 401 "token renewal failed" and is
-        not revoked.
+        not revoked. Renewal needs a key proof in the DPoP header signed with
+        the key named in the token's cnf.jkt; a missing or invalid proof gets
+        401 with error_code invalid_key_proof and the header
+        WWW-Authenticate: DPoP error="invalid_dpop_proof", and the token is
+        not revoked. An agent token without cnf (issued before key binding)
+        gets 401 "token renewal failed". The renewed token keeps cnf.
       operationId: renewToken
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DPoP"
       responses:
         "200":
           description: Token renewed
@@ -164,10 +171,15 @@ paths:
       description: >
         Revokes the Bearer token supplied by the agent, signaling task completion.
         Callers may use this endpoint to clean up tokens no longer needed.
-        Returns 204 No Content on success.
+        Returns 204 No Content on success. An agent token that carries cnf.jkt
+        also needs a key proof in the DPoP header signed with that key; a
+        missing or invalid proof gets 401 with error_code invalid_key_proof and
+        the token is not released. Tokens without cnf need no proof.
       operationId: releaseToken
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DPoP"
       responses:
         "204":
           description: Token released successfully
@@ -189,10 +201,16 @@ paths:
         The new token never ends later than the delegating token: a longer ttl (or
         the 60-second default) is shortened and expires_in states the real
         lifetime. Delegating to oneself or back to an agent already in the chain
-        gets 403 forbidden.
+        gets 403 forbidden. An agent token that carries cnf.jkt also needs a
+        key proof in the DPoP header signed with that key, checked before the
+        body is read; a missing or invalid proof gets 401 with error_code
+        invalid_key_proof. The new token's cnf.jkt names the receiving agent's
+        registered key.
       operationId: delegateToken
       security:
         - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/DPoP"
       requestBody:
         required: true
         content:
@@ -617,6 +635,22 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Bearer token issued by /v1/admin/auth or /v1/app/auth
+
+  parameters:
+    DPoP:
+      name: DPoP
+      in: header
+      required: false
+      description: >
+        Key proof (RFC 9449 DPoP proof, Ed25519 only): a compact JWS with header
+        {"typ":"dpop+jwt","alg":"EdDSA","jwk":{"kty":"OKP","crv":"Ed25519","x":...}}
+        and payload {"jti","htm","htu","iat","ath"}, signed with the agent's
+        registered key. Required when the Bearer token carries cnf.jkt (every
+        agent token since key binding). One use, one token, one route (method
+        and path), at most 30 seconds old. See docs/api.md "Key proof".
+      schema:
+        type: string
+        maxLength: 8192
 
   responses:
     BadRequest:

@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/revoke"
+	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -19,10 +21,17 @@ type nopRevStoreInternal struct{}
 
 func (nopRevStoreInternal) SaveRevocation(_, _ string) error { return nil }
 
+// testKeyProof is a real key-proof checker (P0-2). The tokens in these tests
+// carry no cnf, so it is never asked for a proof; it is here so the handler
+// is built as main.go builds it.
+func testKeyProof() KeyProof {
+	return authz.NewKeyProofChecker(store.NewSqlStore(), nil, time.Now)
+}
+
 func TestReleaseHdl_ReleasesOwnToken(t *testing.T) {
 	revSvc := revoke.NewRevSvc(nopRevStoreInternal{})
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewReleaseHdl(revSvc, auditLog)
+	hdl := NewReleaseHdl(revSvc, auditLog, testKeyProof())
 
 	claims := &token.TknClaims{
 		Jti: "jti-release-me", Sub: "agent-1",
@@ -47,7 +56,7 @@ func TestReleaseHdl_ReleasesOwnToken(t *testing.T) {
 func TestReleaseHdl_DoubleReleaseIdempotent(t *testing.T) {
 	revSvc := revoke.NewRevSvc(nopRevStoreInternal{})
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewReleaseHdl(revSvc, auditLog)
+	hdl := NewReleaseHdl(revSvc, auditLog, testKeyProof())
 
 	claims := &token.TknClaims{
 		Jti: "jti-double", Sub: "agent-1",
@@ -73,7 +82,7 @@ func TestReleaseHdl_DoubleReleaseIdempotent(t *testing.T) {
 
 func TestReleaseHdl_NoClaims401(t *testing.T) {
 	revSvc := revoke.NewRevSvc(nopRevStoreInternal{})
-	hdl := NewReleaseHdl(revSvc, nil)
+	hdl := NewReleaseHdl(revSvc, nil, testKeyProof())
 
 	req := httptest.NewRequest("POST", "/v1/token/release", nil)
 	rec := httptest.NewRecorder()
@@ -87,7 +96,7 @@ func TestReleaseHdl_NoClaims401(t *testing.T) {
 func TestReleaseHdl_AuditEventRecorded(t *testing.T) {
 	revSvc := revoke.NewRevSvc(nopRevStoreInternal{})
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewReleaseHdl(revSvc, auditLog)
+	hdl := NewReleaseHdl(revSvc, auditLog, testKeyProof())
 
 	claims := &token.TknClaims{
 		Jti: "jti-audit-check", Sub: "agent-2",
@@ -129,7 +138,7 @@ func postRelease(hdl *ReleaseHdl, claims *token.TknClaims) *httptest.ResponseRec
 // walk away believing its token is dead (D2, D3).
 func TestReleaseHdl_SaveFails_503(t *testing.T) {
 	store := &flakyRevStore{fail: true}
-	hdl := NewReleaseHdl(revoke.NewRevSvc(store), audit.NewAuditLog(nil))
+	hdl := NewReleaseHdl(revoke.NewRevSvc(store), audit.NewAuditLog(nil), testKeyProof())
 
 	rec := postRelease(hdl, &token.TknClaims{Jti: "jti-r1", Sub: "agent-1"})
 
@@ -139,7 +148,7 @@ func TestReleaseHdl_SaveFails_503(t *testing.T) {
 func TestReleaseHdl_SaveFails_TokenStaysValid(t *testing.T) {
 	store := &flakyRevStore{fail: true}
 	revSvc := revoke.NewRevSvc(store)
-	hdl := NewReleaseHdl(revSvc, audit.NewAuditLog(nil))
+	hdl := NewReleaseHdl(revSvc, audit.NewAuditLog(nil), testKeyProof())
 	claims := &token.TknClaims{Jti: "jti-r2", Sub: "agent-1"}
 
 	postRelease(hdl, claims)
@@ -152,7 +161,7 @@ func TestReleaseHdl_SaveFails_TokenStaysValid(t *testing.T) {
 func TestReleaseHdl_SaveFails_NoReleasedAudit(t *testing.T) {
 	store := &flakyRevStore{fail: true}
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewReleaseHdl(revoke.NewRevSvc(store), auditLog)
+	hdl := NewReleaseHdl(revoke.NewRevSvc(store), auditLog, testKeyProof())
 
 	postRelease(hdl, &token.TknClaims{Jti: "jti-r3", Sub: "agent-1"})
 
@@ -165,7 +174,7 @@ func TestReleaseHdl_RetryAfterRecovery_204(t *testing.T) {
 	store := &flakyRevStore{fail: true}
 	revSvc := revoke.NewRevSvc(store)
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewReleaseHdl(revSvc, auditLog)
+	hdl := NewReleaseHdl(revSvc, auditLog, testKeyProof())
 	claims := &token.TknClaims{Jti: "jti-r4", Sub: "agent-1"}
 
 	postRelease(hdl, claims)

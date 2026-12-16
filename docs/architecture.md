@@ -220,9 +220,10 @@ sequenceDiagram
     participant TK as TknSvc
     participant B as Agent B (delegate)
 
-    A->>DH: POST /v1/delegate<br/>Bearer: agent-a-token<br/>{"delegate_to": "spiffe://...agentB",<br/>"scope": ["read:data:*"], "ttl": 60}
+    A->>DH: POST /v1/delegate<br/>Bearer: agent-a-token, DPoP: proof (A's key)<br/>{"delegate_to": "spiffe://...agentB",<br/>"scope": ["read:data:*"], "ttl": 60}
 
     Note over DH: ValMw verifies Bearer token
+    Note over DH: KeyProofChecker checks the proof against cnf.jkt (before the body is read)
 
     DH->>DS: Delegate(delegatorClaims, req)
     DS->>DS: Check chain depth < 5
@@ -280,9 +281,9 @@ flowchart LR
 | `GET /v1/metrics` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
 | `POST /v1/token/validate` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
 | `POST /v1/register` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
-| `POST /v1/token/renew` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler |
-| `POST /v1/delegate` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler |
-| `POST /v1/token/release` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler |
+| `POST /v1/token/renew` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler (owner checks, then key proof via `KeyProofChecker`) |
+| `POST /v1/delegate` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler (key proof via `KeyProofChecker` for tokens with `cnf`, before the body) |
+| `POST /v1/token/release` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler (key proof via `KeyProofChecker` for tokens with `cnf`) |
 | `POST /v1/revoke` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`admin:revoke:*`) -> Handler |
 | `GET /v1/audit/events` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`admin:audit:*`) -> Handler |
 | `POST /v1/admin/auth` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> RateLimiter(5/s, burst 10) -> Handler |
@@ -349,7 +350,7 @@ The broker runs two background tasks on a 60-second ticker:
 
 **JTI Pruning** (`store.PruneExpiredJTIs`) — Removes expired JWT ID entries from the database. JTIs are stored to prevent token replay; once a token expires, its JTI is no longer needed. The pruner keeps the database from growing unbounded.
 
-**Agent Expiration** (`store.ExpireAgents`) — Marks agents as expired when they exceed inactivity thresholds. This catches agents that crashed without calling `POST /v1/token/release` to self-revoke.
+**Agent Expiration** (`store.ExpireAgents`) — Marks agents as expired when they exceed inactivity thresholds. This catches agents that crashed without calling `POST /v1/token/release` (with key proof) to self-revoke.
 
 Both tasks log their results at the `Ok` level with the operation name and count of affected records.
 

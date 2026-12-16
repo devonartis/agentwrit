@@ -157,8 +157,8 @@ stateDiagram-v2
     Issued --> Valid: Cryptographic signature<br/>verified on first use
 
     Valid --> Valid: Used for authorized requests
-    Valid --> Renewed: POST /v1/token/renew<br/>(before expiration)
-    Valid --> Released: POST /v1/token/release<br/>(task complete)
+    Valid --> Renewed: POST /v1/token/renew<br/>(before expiration, key proof)
+    Valid --> Released: POST /v1/token/release<br/>(task complete, key proof)
     Valid --> Expired: TTL elapsed
     Valid --> Revoked: Admin revokes at any<br/>of 4 levels
 
@@ -172,12 +172,13 @@ stateDiagram-v2
 ```
 
 **What AgentWrit implements:**
-- JWTs signed with EdDSA (Ed25519), containing claims: `iss`, `sub` (SPIFFE ID), `aud`, `scope`, `task_id`, `orch_id`, `delegation_chain`, `chain_hash`, `jti`, `sid`, `exp`, `nbf`, `iat`
+- JWTs signed with EdDSA (Ed25519), containing claims: `iss`, `sub` (SPIFFE ID), `aud`, `scope`, `task_id`, `orch_id`, `delegation_chain`, `chain_hash`, `jti`, `sid`, `session_exp`, `cnf`, `exp`, `nbf`, `iat`
+- Agent tokens are bound to the agent's registered key (`cnf.jkt`, RFC 7638 thumbprint); renew, release and delegate need a fresh proof signed with that key in a `DPoP` header (RFC 9449 format, Ed25519), so a copied token cannot be renewed, released or handed on
 - Scope format: `action:resource:identifier` with wildcard `*` support in the identifier position
 - Default TTL of 300 seconds (5 minutes), configurable via `AA_DEFAULT_TTL`
 - Scope attenuation enforced at registration, delegation, and app-authenticated launch token creation
-- Token renewal via `POST /v1/token/renew` issues fresh timestamps while preserving identity, scope, and original TTL (clamped by MaxTTL)
-- Token release via `POST /v1/token/release` signals task completion (optional but recommended for audit clarity)
+- Token renewal via `POST /v1/token/renew` (with key proof) issues fresh timestamps while preserving identity, scope, key binding and original TTL (clamped by MaxTTL)
+- Token release via `POST /v1/token/release` (with key proof) signals task completion (optional but recommended for audit clarity)
 
 ---
 
@@ -295,7 +296,7 @@ Each hash is computed over 13 fields: `prev_hash | event_id | timestamp | event_
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
 - Audit events persist to SQLite (configured via `AA_DB_PATH`); if no database path is set, events are stored in memory only
-- 26 event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`
+- 27 event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`
 - Structured audit fields include: `resource` (resource being accessed), `outcome` (`success` or `denied`), `deleg_depth` (delegation chain depth), `deleg_chain_hash` (chain integrity hash), `bytes_transferred` (data size)
 - PII sanitization automatically redacts values associated with `secret`, `password`, `token_value`, and `private_key`
 - `GET /v1/audit/events` supports filtering by `agent_id`, `task_id`, `event_type`, `outcome`, `since`, `until`, with pagination via `limit` and `offset`
@@ -360,7 +361,7 @@ sequenceDiagram
     participant Broker
     participant B as Agent B<br/>scope: read:data:customers
 
-    A->>Broker: POST /v1/delegate<br/>{ delegate_to: B, scope: ["read:data:customers"], ttl: 60 }
+    A->>Broker: POST /v1/delegate (key proof signed by A)<br/>{ delegate_to: B, scope: ["read:data:customers"], ttl: 60 }
 
     Note over Broker: 1. Verify depth < 5<br/>2. Verify scope is subset<br/>(read:data:customers subset of read:data:*)<br/>3. Verify Agent B exists<br/>4. Sign delegation record<br/>5. Compute chain_hash = SHA256(chain)<br/>6. Issue token for Agent B
 
@@ -425,12 +426,12 @@ All 8 components of the [Ephemeral Agent Credentialing v1.3](https://github.com/
 | # | Pattern Component | Go Packages | Key Endpoints |
 |---|---|---|---|
 | 1 | Ephemeral Identity Issuance | `identity`, `handler`, `store` | `GET /v1/challenge`, `POST /v1/register` |
-| 2 | Short-Lived Task-Scoped Tokens | `token`, `cfg` | `POST /v1/token/renew`, `POST /v1/token/validate` |
+| 2 | Short-Lived Task-Scoped Tokens | `token`, `cfg` | `POST /v1/token/renew` (with key proof), `POST /v1/token/validate` |
 | 3 | Zero-Trust Enforcement | `authz`, `token` | Every authenticated endpoint (ValMw middleware) |
-| 4 | Automatic Expiration & Revocation | `revoke`, `token`, `handler` | `POST /v1/revoke`, `POST /v1/token/release` |
+| 4 | Automatic Expiration & Revocation | `revoke`, `token`, `handler` | `POST /v1/revoke`, `POST /v1/token/release` (with key proof) |
 | 5 | Immutable Audit Logging | `audit`, `store` | `GET /v1/audit/events` |
 | 6 | Agent-to-Agent Mutual Auth | `mutauth` | Go API only (not HTTP-exposed) |
-| 7 | Delegation Chain Verification | `deleg`, `token` | `POST /v1/delegate` |
+| 7 | Delegation Chain Verification | `deleg`, `token` | `POST /v1/delegate` (with key proof) |
 | 8 | Operational Observability | `obs`, `handler`, `problemdetails` | `GET /v1/health`, `GET /v1/metrics` |
 
 ---

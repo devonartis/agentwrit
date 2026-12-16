@@ -6,6 +6,8 @@ These scenarios show how the Ephemeral Agent Credentialing components work toget
 - [MedAssist AI](demos.md) — healthcare multi-agent pipeline with scope isolation, delegation, and LLM tool-calling
 - [Support Ticket Zero-Trust](demos.md) — three LLM-driven agents with streaming execution and natural token expiry
 
+**Key proof in these examples:** every agent token names the key the agent registered with. Renew, release and delegate send, beside the Bearer token, a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (Python helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof); Go helper in [Getting Started: Developer](getting-started-developer.md#key-proof-keep-your-key)). Each agent keeps its private key for as long as it runs. A copied token cannot be renewed, released or handed on.
+
 ---
 
 ## Scenario 1: Financial Services — Loan Document Processing Pipeline
@@ -54,19 +56,20 @@ class LoanPipeline:
 
         # ━━━ Component 1: Ephemeral Identity ━━━
         # Each agent gets its own SPIFFE identity and scoped token
-        reader_token = self._spawn_agent(
+        # _spawn_agent returns the token and the key it is bound to
+        reader_token, reader_key = self._spawn_agent(
             app_token, "doc-reader",
             scope=["read:documents:loans"],
             task_id=f"loan-{loan_application_id}",
         )
 
-        scorer_token = self._spawn_agent(
+        scorer_token, scorer_key = self._spawn_agent(
             app_token, "risk-scorer",
             scope=["read:data:credit", "read:documents:loans"],
             task_id=f"loan-{loan_application_id}",
         )
 
-        writer_token = self._spawn_agent(
+        writer_token, writer_key = self._spawn_agent(
             app_token, "decision-writer",
             scope=["write:decisions:loans"],
             task_id=f"loan-{loan_application_id}",
@@ -80,10 +83,14 @@ class LoanPipeline:
         self._write_decision(writer_token, loan_application_id, risk_score)
 
         # ━━━ Component 4: Automatic Expiration ━━━
-        # Agents release their tokens when done (task completion signal)
-        for token in [reader_token, scorer_token, writer_token]:
-            requests.post(f"{self.broker}/v1/token/release",
-                headers={"Authorization": f"Bearer {token}"})
+        # Agents release their tokens when done (task completion signal),
+        # each with a key proof signed by its own key
+        url = f"{self.broker}/v1/token/release"
+        for token, key in [(reader_token, reader_key), (scorer_token, scorer_key),
+                           (writer_token, writer_key)]:
+            requests.post(url,
+                headers={"Authorization": f"Bearer {token}",
+                         "DPoP": dpop_proof(key, "POST", url, token)})
 
         # ━━━ Component 5: Immutable Audit ━━━
         # Every action above was recorded:
@@ -135,7 +142,8 @@ class LoanPipeline:
             "task_id": task_id,
             "requested_scope": scope,
         })
-        return reg.json()["access_token"]
+        # Keep the key: the token names it (cnf.jkt)
+        return reg.json()["access_token"], private_key
 ```
 
 **What each component did:**
@@ -174,9 +182,14 @@ A deployment orchestrator spawns agents to deploy code. The lead agent has broad
 # Orchestrator has: write:deploy:*, read:config:*
 # It delegates ONLY what each worker needs
 
+# Each call carries a key proof signed with the orchestrator's registered key.
+# Each delegated token names the receiving worker's own registered key.
+DELEGATE = f"{BROKER}/v1/delegate"
+
 # Config reader gets narrowed scope
-config_reader = requests.post(f"{BROKER}/v1/delegate",
-    headers={"Authorization": f"Bearer {orchestrator_token}"},
+config_reader = requests.post(DELEGATE,
+    headers={"Authorization": f"Bearer {orchestrator_token}",
+             "DPoP": dpop_proof(orchestrator_key, "POST", DELEGATE, orchestrator_token)},
     json={
         "delegate_to": "spiffe://agentwrit.local/agent/deploy/task-42/config-reader",
         "scope": ["read:config:production"],  # narrowed from read:config:*
@@ -186,8 +199,9 @@ config_reader_token = config_reader.json()["access_token"]
 # delegation_chain now has 1 entry: the orchestrator
 
 # Deployer gets narrowed scope
-deployer = requests.post(f"{BROKER}/v1/delegate",
-    headers={"Authorization": f"Bearer {orchestrator_token}"},
+deployer = requests.post(DELEGATE,
+    headers={"Authorization": f"Bearer {orchestrator_token}",
+             "DPoP": dpop_proof(orchestrator_key, "POST", DELEGATE, orchestrator_token)},
     json={
         "delegate_to": "spiffe://agentwrit.local/agent/deploy/task-42/deployer",
         "scope": ["write:deploy:web-service"],  # narrowed from write:deploy:*
@@ -246,7 +260,7 @@ A hospital runs AI agents that assist clinicians. Each agent accesses a specific
 # Each consultation gets its own agent with a unique SPIFFE ID
 # spiffe://hospital.health/agent/ehr-system/consultation-789/agent-abc123
 
-agent_token = spawn_agent(
+agent_token, agent_key = spawn_agent(  # token + the key it is bound to
     app_token,
     agent_name="clinical-assistant",
     scope=["read:patient:patient-456"],  # THIS patient only
@@ -262,16 +276,21 @@ agent_token = spawn_agent(
 # ━━━ Component 2: Short-Lived Token ━━━
 # Token expires in 300 seconds (5 minutes).
 # A consultation that runs long must renew:
-renewed = requests.post(f"{BROKER}/v1/token/renew",
-    headers={"Authorization": f"Bearer {agent_token}"})
+RENEW = f"{BROKER}/v1/token/renew"
+renewed = requests.post(RENEW,
+    headers={"Authorization": f"Bearer {agent_token}",
+             "DPoP": dpop_proof(agent_key, "POST", RENEW, agent_token)})
 agent_token = renewed.json()["access_token"]
-# New token preserves the original 300s TTL (clamped by MaxTTL)
+# New token preserves the original 300s TTL (clamped by MaxTTL) and the key
 # Old token is immediately revoked (Component 4)
+# A copied token cannot be renewed: the proof needs agent_key
 
 # ━━━ Component 4: Revocation ━━━
 # Consultation ends — agent releases its token
-requests.post(f"{BROKER}/v1/token/release",
-    headers={"Authorization": f"Bearer {agent_token}"})
+RELEASE = f"{BROKER}/v1/token/release"
+requests.post(RELEASE,
+    headers={"Authorization": f"Bearer {agent_token}",
+             "DPoP": dpop_proof(agent_key, "POST", RELEASE, agent_token)})
 
 # If the agent is compromised mid-consultation:
 # Operator can revoke just THIS agent without affecting others
@@ -365,14 +384,15 @@ class FraudDetectionPipeline:
         # SPIFFE IDs encode the batch context:
         # spiffe://payments.internal/agent/fraud-pipeline/batch-7291/analyzer-x9f2
 
-        analyzer = self._spawn_agent(app_token,
+        # _spawn_agent returns (token, key the token is bound to)
+        analyzer, analyzer_key = self._spawn_agent(app_token,
             name="tx-analyzer",
             scope=["read:transactions:stream"],
             task_id=f"batch-{batch_id}",
             ttl=120,  # 2 minutes — enough to scan the batch
         )
 
-        flagger = self._spawn_agent(app_token,
+        flagger, flagger_key = self._spawn_agent(app_token,
             name="fraud-flagger",
             scope=["write:flags:fraud", "read:transactions:stream"],
             task_id=f"batch-{batch_id}",
@@ -390,7 +410,7 @@ class FraudDetectionPipeline:
 
         # Only spawn the freezer if there are confirmed fraud cases
         if flagged:
-            freezer = self._spawn_agent(app_token,
+            freezer, freezer_key = self._spawn_agent(app_token,
                 name="account-freezer",
                 scope=["write:accounts:freeze"],
                 task_id=f"batch-{batch_id}",
@@ -400,13 +420,11 @@ class FraudDetectionPipeline:
 
             # ━━━ Component 4: Freezer releases immediately ━━━
             # The account-freeze agent should not persist longer than needed
-            requests.post(f"{self.broker}/v1/token/release",
-                headers={"Authorization": f"Bearer {freezer}"})
+            self._release(freezer, freezer_key)
 
         # ━━━ Component 4: All agents release on completion ━━━
-        for token in [analyzer, flagger]:
-            requests.post(f"{self.broker}/v1/token/release",
-                headers={"Authorization": f"Bearer {token}"})
+        for token, key in [(analyzer, analyzer_key), (flagger, flagger_key)]:
+            self._release(token, key)
 
         # ━━━ Component 5: Audit trail for compliance ━━━
         # Regulators can query: "which agent froze account X, when, and why?"
@@ -418,6 +436,13 @@ class FraudDetectionPipeline:
             "client_secret": self.client_secret,
         })
         return resp.json()["access_token"]
+
+    def _release(self, token, key):
+        # Release needs a key proof signed with the agent's own key
+        url = f"{self.broker}/v1/token/release"
+        requests.post(url,
+            headers={"Authorization": f"Bearer {token}",
+                     "DPoP": dpop_proof(key, "POST", url, token)})
 
     def _spawn_agent(self, app_token, name, scope, task_id, ttl=300):
         # App creates launch token via the app route (Component 2)
@@ -451,7 +476,8 @@ class FraudDetectionPipeline:
             "task_id": task_id,
             "requested_scope": scope,
         })
-        return reg.json()["access_token"]
+        # Keep the key: the token names it (cnf.jkt)
+        return reg.json()["access_token"], private_key
 ```
 
 **What the regulator sees in the audit trail:**
@@ -523,8 +549,11 @@ flowchart TB
 # Central has broad scope: read:compliance:*, write:reports:*
 
 # ━━━ Step 2: Central delegates to Regional (Component 7) ━━━
-northeast = requests.post(f"{BROKER}/v1/delegate",
-    headers={"Authorization": f"Bearer {central_token}"},
+# Key proof signed with central's registered key
+DELEGATE = f"{BROKER}/v1/delegate"
+northeast = requests.post(DELEGATE,
+    headers={"Authorization": f"Bearer {central_token}",
+             "DPoP": dpop_proof(central_key, "POST", DELEGATE, central_token)},
     json={
         "delegate_to": regional_northeast_id,
         "scope": ["read:compliance:northeast", "write:reports:northeast"],
@@ -536,8 +565,11 @@ northeast_chain = northeast.json()["delegation_chain"]
 # Chain: [{"agent": central_id, "scope": [...], "signature": "..."}]
 
 # ━━━ Step 3: Regional delegates to Branch (Component 7) ━━━
-boston = requests.post(f"{BROKER}/v1/delegate",
-    headers={"Authorization": f"Bearer {northeast_token}"},
+# northeast_token names the Northeast agent's own registered key, so only
+# that agent can hand it on: the proof is signed with northeast_key.
+boston = requests.post(DELEGATE,
+    headers={"Authorization": f"Bearer {northeast_token}",
+             "DPoP": dpop_proof(northeast_key, "POST", DELEGATE, northeast_token)},
     json={
         "delegate_to": branch_boston_id,
         "scope": ["read:compliance:northeast:boston"],
@@ -642,6 +674,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -649,6 +682,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"time"
 )
 
 // No third-party imports. Every package above ships with Go.
@@ -710,8 +744,10 @@ func main() {
 	fmt.Printf("Token valid: %d\n", resp.StatusCode)
 
 	// ━━━ Component 2: Renew before expiry ━━━
+	// The token names privKey (cnf.jkt): renewal needs a proof signed with it.
 	renewReq, _ := http.NewRequest("POST", broker+"/v1/token/renew", nil)
 	renewReq.Header.Set("Authorization", "Bearer "+token)
+	renewReq.Header.Set("DPoP", keyProof(privKey, "POST", broker+"/v1/token/renew", token))
 	renewResp, _ := http.DefaultClient.Do(renewReq)
 	defer renewResp.Body.Close()
 	if renewResp.StatusCode == 200 {
@@ -724,11 +760,31 @@ func main() {
 	// ━━━ Component 4: Release token when done ━━━
 	releaseReq, _ := http.NewRequest("POST", broker+"/v1/token/release", nil)
 	releaseReq.Header.Set("Authorization", "Bearer "+token)
+	releaseReq.Header.Set("DPoP", keyProof(privKey, "POST", broker+"/v1/token/release", token))
 	http.DefaultClient.Do(releaseReq)
 	fmt.Println("Token released — task complete (Component 5: audit event recorded)")
 }
 
 // Helpers — also stdlib only
+
+// keyProof builds the DPoP key proof for one call, signed with the agent's key.
+func keyProof(priv ed25519.PrivateKey, method, url, token string) string {
+	enc := base64.RawURLEncoding
+	header, _ := json.Marshal(map[string]interface{}{
+		"typ": "dpop+jwt", "alg": "EdDSA",
+		"jwk": map[string]string{"kty": "OKP", "crv": "Ed25519",
+			"x": enc.EncodeToString(priv.Public().(ed25519.PublicKey))},
+	})
+	jti := make([]byte, 16)
+	rand.Read(jti)
+	ath := sha256.Sum256([]byte(token))
+	payload, _ := json.Marshal(map[string]interface{}{
+		"jti": hex.EncodeToString(jti), "htm": method, "htu": url,
+		"iat": time.Now().Unix(), "ath": enc.EncodeToString(ath[:]),
+	})
+	input := enc.EncodeToString(header) + "." + enc.EncodeToString(payload)
+	return input + "." + enc.EncodeToString(ed25519.Sign(priv, []byte(input)))
+}
 
 func mustGet(url string) map[string]interface{} {
 	resp, err := http.Get(url)
@@ -760,7 +816,7 @@ func jsonBody(v interface{}) io.Reader {
 
 **What this demonstrates:**
 
-- The entire agent auth flow — keygen, challenge, sign, register, use, renew, release — uses **zero `go get` dependencies**
+- The entire agent auth flow — keygen, challenge, sign, register, use, renew and release with key proof — uses **zero `go get` dependencies**
 - Every `import` is a Go stdlib package
 - A security auditor reviewing this agent needs to audit exactly one thing: the Go standard library
 - Compare to a Python agent that needs `pip install requests cryptography PyJWT` — each with its own CVE history and transitive dependency tree
@@ -774,8 +830,8 @@ func jsonBody(v interface{}) io.Reader {
 | `ed25519.Sign(privKey, nonceBytes)` | 1. Cryptographic Proof | `crypto/ed25519` |
 | `POST /v1/register` | 1+2. Identity + Token | `net/http`, `encoding/json` |
 | `Authorization: Bearer` | 3. Zero-Trust | `net/http` |
-| `POST /v1/token/renew` | 2+4. Renewal + Revocation | `net/http` |
-| `POST /v1/token/release` | 4+5. Release + Audit | `net/http` |
+| `POST /v1/token/renew` (with key proof) | 2+4. Renewal + Revocation | `net/http`, `crypto/sha256` |
+| `POST /v1/token/release` (with key proof) | 4+5. Release + Audit | `net/http` |
 
 **No JWT library needed.** The broker handles JWT creation and verification. The agent just sends HTTP requests and uses the token as an opaque bearer string.
 

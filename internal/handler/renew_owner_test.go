@@ -65,12 +65,13 @@ func TestRenew_OnlyAgents(t *testing.T) {
 			rev := &countingRevoker{}
 			tknSvc.SetRevoker(rev)
 			auditLog := audit.NewAuditLog(nil)
-			hdl := handler.NewRenewHdl(tknSvc, auditLog)
+			hdl := handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())
 
 			// StartSession: only a token with a session can be renewed
-			// (P0-3); here it isolates the owner check under test.
+			// (P0-3); here it isolates the owner check under test. Cnf and
+			// the proof likewise (P0-2).
 			issued, err := tknSvc.Issue(token.IssueReq{
-				Sub: tc.sub, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, DelegChain: tc.chain, StartSession: true,
+				Sub: tc.sub, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, DelegChain: tc.chain, StartSession: true, Cnf: fixtureCnf(),
 			})
 			if err != nil {
 				t.Fatalf("Issue: %v", err)
@@ -78,6 +79,7 @@ func TestRenew_OnlyAgents(t *testing.T) {
 
 			req := httptest.NewRequest("POST", "/v1/token/renew", nil)
 			req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+			withProof(req, fixtureAgentPriv, issued.AccessToken)
 			if !tc.noClaims {
 				req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
 			}
@@ -157,7 +159,7 @@ func TestRenew_ReservedScopeRefused(t *testing.T) {
 	rev := &countingRevoker{}
 	tknSvc.SetRevoker(rev)
 	auditLog := audit.NewAuditLog(nil)
-	hdl := handler.NewRenewHdl(tknSvc, auditLog)
+	hdl := handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())
 
 	const sub = "spiffe://test.local/agent/orch-1/task-1/old"
 	issued, err := tknSvc.Issue(token.IssueReq{
@@ -209,15 +211,16 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 	}
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600})
 	tknSvc.SetRevoker(&countingRevoker{})
-	hdl := handler.NewRenewHdl(tknSvc, audit.NewAuditLog(nil))
+	hdl := handler.NewRenewHdl(tknSvc, audit.NewAuditLog(nil), fixtureKeyProof())
 
 	const a = "spiffe://test.local/agent/orch-1/task-1/a"
-	issued, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, StartSession: true})
+	issued, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, StartSession: true, Cnf: fixtureCnf()})
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+	withProof(req, fixtureAgentPriv, issued.AccessToken)
 	req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
 	w := httptest.NewRecorder()
 	hdl.ServeHTTP(w, req)

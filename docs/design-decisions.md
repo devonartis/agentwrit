@@ -95,7 +95,7 @@ Two ways to handle token lifetime:
 
 ### What We Chose and Why
 
-**Option B.** Our agents run tasks measured in minutes. A 5-minute token covers most tasks. If a task runs longer, the agent calls `POST /v1/token/renew` to get a fresh token.
+**Option B.** Our agents run tasks measured in minutes. A 5-minute token covers most tasks. If a task runs longer, the agent calls `POST /v1/token/renew` with a key proof (a `DPoP` header signed with its registered key) to get a fresh token. Renewal needs the key, not just the token, so a copied token cannot be renewed: without the key it is good only until it expires.
 
 The renewal has a critical property we enforce: **the old token is revoked BEFORE the new one is issued.** This prevents two valid tokens from existing simultaneously. And the renewed token carries the **original TTL**, not the default — so renewal can't escalate a 2-minute token into a 5-minute token. That would be a privilege escalation (we call this SEC-A1).
 
@@ -139,7 +139,7 @@ A **launch token** is a one-time entry pass. It's:
 
 The flow: app creates launch token → delivers to agent (env var, orchestrator) → agent fetches a challenge nonce → agent signs nonce with its Ed25519 key → agent registers with launch token + signed nonce → broker verifies everything, consumes the launch token, issues a JWT.
 
-The challenge-response step (nonce signing) is critical — it cryptographically binds the agent to an Ed25519 key pair. The agent proves it holds a private key without transmitting it. This key binding is what makes mutual authentication possible later.
+The challenge-response step (nonce signing) is critical — it cryptographically binds the agent to an Ed25519 key pair. The agent proves it holds a private key without transmitting it. This key binding is what makes mutual authentication possible later. The issued token names the key (`cnf.jkt`), and renew, release and delegate need a fresh proof signed with it (RFC 9449 DPoP format, Ed25519), so a copied token cannot be renewed, released or handed on.
 
 ---
 

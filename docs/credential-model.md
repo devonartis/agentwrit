@@ -249,7 +249,7 @@ sequenceDiagram
     Broker-->>Agent: agent_id + access_token + expires_in
 ```
 
-**The challenge-response step matters:** The agent proves it holds an Ed25519 private key by signing a nonce. This cryptographically binds the agent's identity to a key pair — the agent can't impersonate another agent, and the broker can verify the agent's identity in future mutual-auth handshakes.
+**The challenge-response step matters:** The agent proves it holds an Ed25519 private key by signing a nonce. This cryptographically binds the agent's identity to a key pair — the agent can't impersonate another agent, and the broker can verify the agent's identity in future mutual-auth handshakes. The agent token names that key (`cnf.jkt`), and the agent keeps the private key: renewing, releasing or handing on the token needs a fresh proof signed with it, so a copied token cannot be renewed, released or handed on.
 
 **How it dies:** Consumed on first successful registration, or expired after its TTL (at most 30 seconds). If the agent never registers, the token simply expires.
 
@@ -275,6 +275,7 @@ sequenceDiagram
 | `session_exp` | Unix timestamp | Hard end of the session: registration time + `AA_MAX_SESSION_TTL` (default 3600 s). Signed into the token, so a restart or a changed setting cannot move it |
 | `delegation_chain` | `[]` | Empty for directly-issued tokens. Populated when delegated |
 | `chain_hash` | `""` | SHA-256 of the delegation chain. Empty when no delegation |
+| `cnf.jkt` | `"kPrK_qmx..."` | RFC 7638 thumbprint of the key the agent registered with. Renew, release and delegate need a proof signed with this key (`DPoP` header, see [API: Key proof](api.md#key-proof-dpop-header)) |
 
 **What the agent can do with this token:**
 
@@ -283,8 +284,8 @@ stateDiagram-v2
     [*] --> Active: POST /v1/register
 
     Active --> Active: Use for authorized operations
-    Active --> Renewed: POST /v1/token/renew
-    Active --> Released: POST /v1/token/release
+    Active --> Renewed: POST /v1/token/renew<br/>(with key proof)
+    Active --> Released: POST /v1/token/release<br/>(with key proof)
     Active --> Revoked: POST /v1/revoke (admin)
     Active --> Expired: TTL passes
 
@@ -313,9 +314,9 @@ stateDiagram-v2
 | Action | Endpoint | What happens |
 |--------|----------|-------------|
 | **Validate** | `POST /v1/token/validate` | External apps submit this token to check if it's valid before granting resource access. Public endpoint — no auth required on the endpoint itself |
-| **Renew** | `POST /v1/token/renew` | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid` and `session_exp` and the original TTL, shortened so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then) |
-| **Release** | `POST /v1/token/release` | Agent self-revokes. Task is done, surrender the credential. Idempotent |
-| **Delegate** | `POST /v1/delegate` | Create a narrower-scope token for another registered agent (see Credential 6) |
+| **Renew** | `POST /v1/token/renew` (with key proof) | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid`, `session_exp`, `cnf` and the original TTL, shortened so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then). Needs a proof signed with the agent's key |
+| **Release** | `POST /v1/token/release` (with key proof) | Agent self-revokes. Task is done, surrender the credential. Idempotent. Needs a proof signed with the agent's key |
+| **Delegate** | `POST /v1/delegate` (with key proof) | Create a narrower-scope token for another registered agent (see Credential 6). Needs a proof signed with the agent's key |
 
 **How it dies:** Expiry, self-release, admin revocation (at 4 levels), or superseded by renewal (old token revoked before new one issued).
 
@@ -325,7 +326,7 @@ stateDiagram-v2
 
 **Why the agent JWT isn't enough:** Multi-agent workflows require agents to hand off work to other agents. Agent A has `read:data:*` but only needs Agent B to read customer records. Delegation creates a new JWT for Agent B with only `read:data:customers` — narrower scope, full provenance chain.
 
-**What it is:** Structurally the same as an Agent JWT, but with a non-empty `delegation_chain` and `chain_hash`. It has its own JTI, its own SPIFFE subject (the delegate's identity), and its own expiry. It's a distinct credential.
+**What it is:** Structurally the same as an Agent JWT, but with a non-empty `delegation_chain` and `chain_hash`. It has its own JTI, its own SPIFFE subject (the delegate's identity), its own expiry, and its own key binding: `cnf.jkt` names the receiving agent's registered key, not the giver's. Only the receiver can release it or hand it on. It's a distinct credential.
 
 **How delegation works:**
 
@@ -343,8 +344,8 @@ graph TD
         SC["scope: read:data:customers<br/>chain: [A→B delegation records]"]
     end
 
-    SA -->|"POST /v1/delegate<br/>scope must be ⊆ A's scope"| SB
-    SB -->|"POST /v1/delegate<br/>scope must be ⊆ B's scope"| SC
+    SA -->|"POST /v1/delegate (key proof: A's key)<br/>scope must be ⊆ A's scope"| SB
+    SB -->|"POST /v1/delegate (key proof: B's key)<br/>scope must be ⊆ B's scope"| SC
 
     subgraph "Rejected"
         BAD["B requests write:data:*<br/>Not in B's scope → 403"]
@@ -464,9 +465,9 @@ At every arrow, the scope can never expand — same or narrower, never wider. Ev
 
 | Endpoint | Purpose |
 |----------|---------|
-| `POST /v1/token/renew` | Fresh token within the session (same scope, same original TTL, never past `session_exp`) |
-| `POST /v1/token/release` | Self-revoke when done |
-| `POST /v1/delegate` | Create narrower-scope token for another agent |
+| `POST /v1/token/renew` | Fresh token within the session (same scope, same original TTL, never past `session_exp`); with key proof |
+| `POST /v1/token/release` | Self-revoke when done; with key proof |
+| `POST /v1/delegate` | Create narrower-scope token for another agent; with key proof |
 
 **Admin JWT required (Bearer + scope check):**
 

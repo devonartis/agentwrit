@@ -18,19 +18,32 @@ import (
 // permissions it already has (scope attenuation is enforced). The delegation
 // chain is recorded in the token claims so the full provenance is visible:
 // who delegated what to whom.
+//
+// P0-2: handing on a token bound to a key needs proof of that key, checked
+// before the body is read, so a copied token cannot be used to mint new
+// tokens. Tokens without cnf skip the proof (D4); operator and app tokens
+// are then refused by DelegSvc as before (P0-6). The new token is bound to
+// the receiving agent's key (DelegSvc). DelegHdl has no audit log; the
+// checker records its own refusals.
 type DelegHdl struct {
 	delegSvc *deleg.DelegSvc
+	keyProof KeyProof
 }
 
-// NewDelegHdl creates a new delegation handler.
-func NewDelegHdl(delegSvc *deleg.DelegSvc) *DelegHdl {
-	return &DelegHdl{delegSvc: delegSvc}
+// NewDelegHdl creates a new delegation handler. keyProof checks the proof
+// of the agent's key (P0-2); nil refuses every bound token.
+func NewDelegHdl(delegSvc *deleg.DelegSvc, keyProof KeyProof) *DelegHdl {
+	return &DelegHdl{delegSvc: delegSvc, keyProof: keyProof}
 }
 
 func (h *DelegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	claims := authz.ClaimsFromContext(r.Context())
 	if claims == nil {
 		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "missing authentication", r.URL.Path)
+		return
+	}
+
+	if err := requireKeyProof(w, r, h.keyProof, claims); err != nil && !errors.Is(err, authz.ErrNoKeyBinding) {
 		return
 	}
 

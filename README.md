@@ -188,6 +188,8 @@ response = httpx.get(url, headers=agent.bearer_header)
 agent.release()
 ```
 
+> **Key proof:** renew, release and delegate now need a proof signed with the agent's own key (`DPoP` header), so a copied token cannot be renewed, released or handed on. The published Python SDK 0.3.0 does not send this proof yet: its `renew()`, `release()` and `delegate()` calls are refused (401 `invalid_key_proof`) until the SDK is updated. See [API: Key proof](docs/api.md#key-proof-dpop-header).
+
 **Full SDK docs:** [Python SDK →](docs/python-sdk.md)
 
 ---
@@ -206,9 +208,9 @@ agent.release()
 | | `POST` | `/v1/app/auth` | App — client credential exchange |
 | | `POST` | `/v1/app/launch-tokens` | App — create agent launch tokens within its ceiling |
 | | `POST` | `/v1/register` | Agent — register with launch token |
-| **Token** | `POST` | `/v1/token/renew` | Agent — renew before expiry |
-| | `POST` | `/v1/token/release` | Agent — signal task completion |
-| | `POST` | `/v1/delegate` | Agent — scope-attenuated child token |
+| **Token** | `POST` | `/v1/token/renew` | Agent — renew before expiry (with key proof) |
+| | `POST` | `/v1/token/release` | Agent — signal task completion (with key proof) |
+| | `POST` | `/v1/delegate` | Agent — scope-attenuated child token (with key proof) |
 | **Admin** | `POST` | `/v1/admin/apps` | Operator — register an app |
 | | `GET` | `/v1/admin/apps` | Operator — list apps |
 | | `GET` | `/v1/admin/apps/{id}` | Operator — get app details |

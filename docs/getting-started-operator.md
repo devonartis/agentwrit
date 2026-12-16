@@ -497,10 +497,14 @@ Launch token fields:
 When an agent completes its task, it can optionally signal task completion by releasing its token. This triggers audit logging and allows the broker to perform cleanup operations.
 
 ```bash
-# Agent releases its token when task is complete
+# Agent releases its token when task is complete.
+# DPOP: a key proof signed with the agent's registered key (see api.md, "Key proof").
 curl -s -X POST "http://localhost:8080/v1/token/release" \
-  -H "Authorization: Bearer <agent-token>"
+  -H "Authorization: Bearer <agent-token>" \
+  -H "DPoP: $DPOP"
 ```
+
+Only the agent can do this: the token names the agent's key and the release needs a proof signed with it. An operator who needs to cancel an agent's token uses `awrit revoke --level token --target <jti>`.
 
 Response (204 No Content):
 

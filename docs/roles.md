@@ -39,7 +39,7 @@ admin:audit:*
 
 **What it cannot do:**
 - Create launch tokens — `POST /v1/app/launch-tokens` returns 403 for an admin token, and the old operator route `POST /v1/admin/launch-tokens` was removed (404)
-- Call agent endpoints (`/v1/token/renew`, `/v1/delegate`) meaningfully — the admin JWT has no `task_id` or `orch_id`, it does not represent an agent identity
+- Call agent endpoints (`/v1/token/renew`, `/v1/delegate`, which also need a key proof from the agent's key) meaningfully — the admin JWT has no `task_id` or `orch_id`, it does not represent an agent identity
 - It expires in **5 minutes** and is not renewable
 
 The admin token is for a human or a deployment script. It's short-lived by design — the operator authenticates, does what they need to do, and the session expires.
@@ -90,9 +90,11 @@ write:logs:agent-run-42
 | Endpoint | Purpose |
 |---|---|
 | `POST /v1/token/validate` | External services check this token to decide if the agent is authorized |
-| `POST /v1/token/renew` | Extend the session — same scope, same original TTL, old token revoked first |
-| `POST /v1/token/release` | Self-revoke when the task is done |
-| `POST /v1/delegate` | Create a scope-attenuated token (equal or narrower) for another registered agent |
+| `POST /v1/token/renew` | Extend the session — same scope, same original TTL, old token revoked first. With key proof: a `DPoP` header signed with the agent's registered key |
+| `POST /v1/token/release` | Self-revoke when the task is done. With key proof |
+| `POST /v1/delegate` | Create a scope-attenuated token (equal or narrower) for another registered agent, bound to that agent's key. With key proof |
+
+The agent keeps the Ed25519 private key it registered with. Its token names that key (`cnf.jkt`), so a copied token cannot be renewed, released or handed on without it. See [API: Key proof](api.md#key-proof-dpop-header).
 
 **What the agent cannot do:** call any admin or app endpoint. It has no `admin:*` or `app:*` scopes. The broker enforces this.
 
@@ -228,9 +230,9 @@ At every step, authority can never expand. The admin defines what apps can do. A
 | `POST /v1/app/launch-tokens` | ✗ | ✓ (ceiling enforced) | ✗ |
 | `POST /v1/register` | ✗ | ✗ | — (produces agent JWT) |
 | `POST /v1/token/validate` | ✗ | ✗ | ✓ |
-| `POST /v1/token/renew` | ✗ | ✗ | ✓ |
-| `POST /v1/token/release` | ✗ | ✗ | ✓ |
-| `POST /v1/delegate` | ✗ | ✗ | ✓ |
+| `POST /v1/token/renew` (with key proof) | ✗ | ✗ | ✓ |
+| `POST /v1/token/release` (with key proof) | ✗ | ✗ | ✓ |
+| `POST /v1/delegate` (with key proof) | ✗ | ✗ | ✓ |
 | `POST /v1/revoke` | ✓ | ✗ | ✗ |
 | `GET /v1/audit/events` | ✓ | ✗ | ✗ |
 
