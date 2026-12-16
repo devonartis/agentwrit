@@ -40,6 +40,7 @@ type TknClaims struct {
 	Iat        int64         `json:"iat"`
 	Jti        string        `json:"jti"`
 	Sid        string        `json:"sid,omitempty"`
+	SessionExp int64         `json:"session_exp,omitempty"`
 	Scope      []string      `json:"scope"`
 	TaskId     string        `json:"task_id,omitempty"`
 	OrchId     string        `json:"orch_id,omitempty"`

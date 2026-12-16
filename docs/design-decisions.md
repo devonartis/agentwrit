@@ -101,7 +101,13 @@ The renewal has a critical property we enforce: **the old token is revoked BEFOR
 
 ### Why Not Just Expire and Re-Register?
 
-Re-registration requires a launch token. Launch tokens are single-use and short-lived (30 seconds). By the time the agent needs to renew, the launch token is long gone. Renewal lets the agent extend its session using the credential it already has, without going back to the app for a new launch token.
+Re-registration requires a launch token. Launch tokens are single-use and short-lived (30 seconds). By the time the agent needs to renew, the launch token is long gone. Renewal lets the agent keep working with the credential it already has, without going back to the app for a new launch token — but only until its session end.
+
+### Why Renewal Has a Hard End
+
+Without a limit, renewal would have no overall end, and one registration could keep access indefinitely. So registration starts a **session** with a fixed end, `session_exp` = registration time + `AA_MAX_SESSION_TTL` (default 1 hour). The end and a session ID (`sid`) are signed into the token and copied to every renewed token. No token of the session ends after `session_exp`: the last renewal is shortened to fit, and a renewal that could add no time is refused with 403 (the current token keeps working until the end). After that, the agent's app issues a new launch token and the agent registers again — so long-running work continues only with the app's fresh approval.
+
+We limit by **time, not by a count of renewals**. A time limit needs nothing stored, survives a broker restart, and cannot be stretched by asking for longer tokens. Because the end travels inside the signed token, restarting the broker or raising the setting does not extend a session that already exists.
 
 ---
 

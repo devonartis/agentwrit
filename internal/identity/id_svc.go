@@ -243,14 +243,18 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		ttl = 300
 	}
 
-	// Issue token
+	// Issue token. Registration is the only place a session starts (P0-3):
+	// the token gets a new sid and a signed session_exp, and is shortened if
+	// the launch token's max_ttl runs past the session end. Every renewal
+	// stays inside this session; more time needs a new launch token.
 	issResp, err := s.tknSvc.Issue(token.IssueReq{
-		Sub:    agentID,
-		Aud:    s.audienceSlice(),
-		Scope:  req.RequestedScope,
-		TaskId: req.TaskID,
-		OrchId: req.OrchID,
-		TTL:    ttl,
+		Sub:          agentID,
+		Aud:          s.audienceSlice(),
+		Scope:        req.RequestedScope,
+		TaskId:       req.TaskID,
+		OrchId:       req.OrchID,
+		TTL:          ttl,
+		StartSession: true,
 	})
 	if err != nil {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
@@ -276,7 +280,10 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// Audit events
 	if s.auditLog != nil {
 		regDetail := fmt.Sprintf("Agent registered with scope %v", req.RequestedScope)
-		tknDetail := fmt.Sprintf("Token issued, jti=%s, ttl=%d", issResp.Claims.Jti, ttl)
+		// ttl is the token's real lifetime, which the session end may have
+		// shortened below the launch token's max_ttl; sid lets the operator
+		// follow one session through its renewals (P0-3).
+		tknDetail := fmt.Sprintf("Token issued, jti=%s, ttl=%d, sid=%s", issResp.Claims.Jti, issResp.ExpiresIn, issResp.Claims.Sid)
 		if ltRec.AppID != "" {
 			regDetail += fmt.Sprintf(" app_id=%s", ltRec.AppID)
 			tknDetail += fmt.Sprintf(" app_id=%s", ltRec.AppID)

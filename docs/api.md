@@ -207,10 +207,13 @@ Verify a token and return its claims. Also checks revocation status.
     "scope": ["read:data:*"],
     "task_id": "task-001",
     "orch_id": "my-orchestrator",
-    "sid": ""
+    "sid": "9f2c4e7a1b3d5f6081a2b3c4d5e6f708",
+    "session_exp": 1707603300
   }
 }
 ```
+
+`sid` and `session_exp` appear on agent tokens only. `sid` names the agent's session (set at registration, the same on every renewal). `session_exp` is the session's hard end (Unix seconds, registration time + `AA_MAX_SESSION_TTL`): no token of the session is valid after it. Operator, app and delegated tokens carry neither.
 
 **Response 200 (invalid or revoked):**
 
@@ -310,8 +313,8 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 | Field | Type | Description |
 |---|---|---|
 | `agent_id` | string | SPIFFE ID: `spiffe://{domain}/agent/{orch}/{task}/{instance}` |
-| `access_token` | string | EdDSA-signed JWT |
-| `expires_in` | int | Token TTL in seconds |
+| `access_token` | string | EdDSA-signed JWT. Registration starts the agent's session: the token carries a new `sid` and a `session_exp` (now + `AA_MAX_SESSION_TTL`) |
+| `expires_in` | int | Token TTL in seconds: the launch token's `max_ttl`, capped by `AA_MAX_TTL` and by `AA_MAX_SESSION_TTL` (a longer `max_ttl` is shortened to the session end) |
 
 **Error responses:**
 
@@ -352,6 +355,8 @@ Renew an existing token with fresh timestamps and a new JTI. The original token'
 
 Only agent tokens can be renewed. Operator (admin) and app tokens are refused with 403 and are not revoked; operators and apps sign in again when their token runs out.
 
+Renewal stops at the session end. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (default 3600). The renewed token keeps the same `sid` and `session_exp` and never ends after `session_exp`: near the end, `expires_in` is shorter than the original lifetime. Once the presented token already ends at `session_exp`, renewal is refused with 403 and the token keeps working until then. To continue, the agent's app creates a new launch token and the agent registers again, which starts a new session.
+
 **Auth:** Bearer token (validated by `ValMw`)
 
 **Request body:** None (token is read from Authorization header)
@@ -361,13 +366,14 @@ Only agent tokens can be renewed. Operator (admin) and app tokens are refused wi
 | Field | Type | Description |
 |---|---|---|
 | `access_token` | string | New JWT with fresh timestamps |
-| `expires_in` | int | TTL in seconds |
+| `expires_in` | int | TTL in seconds: the original lifetime, or less when the session end is closer |
 
 **Error responses:**
 
 | Status | Type | Condition |
 |---|---|---|
-| 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token. Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again). Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 403 | `forbidden` | The agent's session has reached its end: the presented token already ends at `session_exp`. Detail: `"session limit reached; register again"`. No new token is issued and the presented token is not revoked; it works until `session_exp`. Get a new launch token from the app and register again. |
 | 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
 | 403 | `forbidden` | The agent token holds an `admin:` or `app:` scope (only possible for a token issued before that was refused). Detail: `"admin and app permissions cannot be renewed"`. Not revoked; it expires on its own. |
 | 403 | `forbidden` | The token was delegated (it has a delegation chain). Detail: `"delegated tokens cannot be renewed"`. Not revoked; it works until its own end. For longer work the delegating agent delegates again. |

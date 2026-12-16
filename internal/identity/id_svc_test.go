@@ -29,12 +29,15 @@ func setupIdSvc(t *testing.T) (*IdSvc, *store.SqlStore, *audit.AuditLog) {
 		t.Fatalf("generate key: %v", err)
 	}
 
+	// MaxSessionTTL: registration starts a session (P0-3) and refuses to
+	// issue without a configured limit.
 	c := cfg.Cfg{
-		Port:        "8080",
-		LogLevel:    "quiet",
-		TrustDomain: "test.local",
-		Issuer:      "test-issuer",
-		DefaultTTL:  300,
+		Port:          "8080",
+		LogLevel:      "quiet",
+		TrustDomain:   "test.local",
+		Issuer:        "test-issuer",
+		DefaultTTL:    300,
+		MaxSessionTTL: 3600,
 	}
 	tknSvc := token.NewTknSvc(priv, pub, c)
 	auditLog := audit.NewAuditLog(nil)
