@@ -409,6 +409,7 @@ Scope attenuation rules at each delegation hop:
   - `agentwrit_audit_write_duration_seconds` — audit write latency
   - `agentwrit_db_errors_total` — database error count
   - `agentwrit_launch_tokens_created_total` — launch tokens created
+  - `agentwrit_launch_token_reuse_attempts_total` — every refused attempt to use a launch token that was already used
   - `agentwrit_audit_events_loaded` — events loaded from SQLite on startup
 - `GET /v1/health` returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N}`
 - `GET /v1/metrics` exposes all Prometheus metrics for scraping

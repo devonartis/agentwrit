@@ -157,6 +157,18 @@ var LaunchTokensCreatedTotal = promauto.NewCounter(prometheus.CounterOpts{
 	Help: "Total number of launch tokens created",
 })
 
+// LaunchTokenReuseAttemptsTotal counts every refused attempt to use a launch
+// token that was already used (POST /v1/register), including the ones the
+// audit log does not write: launch_token_reused entries are limited per launch
+// token (identity.IdSvc.auditLaunchTokenReuse), this counter is not. Blueprint
+// v1.4 C1 asks that any reuse attempt be recorded as a security event;
+// operators alert on this counter (NEW-BP-A8). No labels: the launch token is
+// a secret and an app id label would grow without bound.
+var LaunchTokenReuseAttemptsTotal = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "agentwrit_launch_token_reuse_attempts_total",
+	Help: "Refused attempts to use a launch token that was already used",
+})
+
 // ActiveAgents tracks the current number of registered agents. It is
 // incremented on successful registration; no decrement is implemented yet.
 var ActiveAgents = promauto.NewGauge(prometheus.GaugeOpts{

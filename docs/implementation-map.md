@@ -392,6 +392,7 @@ Error responses:
 | `agentwrit_registrations_total` | Counter | `status` | Agent registration success/failure |
 | `agentwrit_admin_auth_total` | Counter | `status` | Admin login success/failure |
 | `agentwrit_launch_tokens_created_total` | Counter | — | Launch token creation rate |
+| `agentwrit_launch_token_reuse_attempts_total` | Counter | — | Every refused attempt to use a launch token that was already used |
 | `agentwrit_active_agents` | Gauge | — | Currently registered agents |
 | `agentwrit_request_duration_seconds` | Histogram | `endpoint` | Request latency per endpoint |
 | `agentwrit_clock_skew_total` | Counter | — | Clock drift events |

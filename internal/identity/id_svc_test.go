@@ -17,6 +17,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/cfg"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func setupIdSvc(t *testing.T) (*IdSvc, *store.SqlStore, *audit.AuditLog) {
@@ -705,12 +706,16 @@ func TestRegister_NonReuseRefusalsNotAudited(t *testing.T) {
 			idSvc, s, al := setupIdSvc(t)
 			lt := tc.setup(t, s)
 			before := len(al.Events())
+			attemptsBefore := reuseAttempts(t)
 			err := registerWith(t, idSvc, s, lt, "task-x")
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
 			if after := len(al.Events()); after != before {
 				t.Errorf("audit entries %d -> %d, want no new entry", before, after)
+			}
+			if d := reuseAttempts(t) - attemptsBefore; d != 0 {
+				t.Errorf("reuse attempts counter rose by %v, want 0", d)
 			}
 		})
 	}
@@ -730,6 +735,7 @@ func TestRegister_ConcurrentSameLaunchTokenAuditsEveryLoser(t *testing.T) {
 	for round := 0; round < maxRounds && !sawConsumeLoser; round++ {
 		lt := saveAppLaunchToken(t, s, "app-race", store.LaunchTokenRecord{})
 		before := len(reuseEvents(al))
+		attemptsBefore := reuseAttempts(t)
 
 		errs := make([]error, n)
 		var start, done sync.WaitGroup
@@ -767,6 +773,9 @@ func TestRegister_ConcurrentSameLaunchTokenAuditsEveryLoser(t *testing.T) {
 			t.Fatalf("round %d: reuse entries = %d, want 1 (the rest suppressed)", round, len(evts))
 		}
 		checkReuseEvent(t, evts[0], "app-race", lt)
+		if d := reuseAttempts(t) - attemptsBefore; d != float64(losers) {
+			t.Fatalf("round %d: reuse attempts counter rose by %v, want %d", round, d, losers)
+		}
 		// Ask the store as if the interval had passed: the count it reports is
 		// every loser that was not logged, from both refusal points.
 		r, ok := s.RecordLaunchTokenReuse(lt, time.Now().Add(launchTokenReuseLogEvery+time.Second), launchTokenReuseLogEvery)
@@ -787,6 +796,7 @@ func TestRegister_ReuseFloodLogsOnce(t *testing.T) {
 	if err := registerWith(t, idSvc, s, lt, "task-1"); err != nil {
 		t.Fatalf("first registration: %v", err)
 	}
+	attemptsBefore := reuseAttempts(t)
 	for i := 0; i < 3000; i++ {
 		if err := registerWith(t, idSvc, s, lt, "task-flood"); !errors.Is(err, store.ErrTokenConsumed) {
 			t.Fatalf("reuse %d: err = %v, want ErrTokenConsumed", i, err)
@@ -800,6 +810,34 @@ func TestRegister_ReuseFloodLogsOnce(t *testing.T) {
 	if !strings.Contains(evts[0].Detail, "suppressed=0") {
 		t.Errorf("first entry detail %q, want suppressed=0", evts[0].Detail)
 	}
+	// The log is bounded, but every attempt is still counted (v1.4: any
+	// attempt is logged as a security event).
+	if d := reuseAttempts(t) - attemptsBefore; d != 3000 {
+		t.Errorf("reuse attempts counter rose by %v, want 3000", d)
+	}
+}
+
+// reuseAttempts reads agentwrit_launch_token_reuse_attempts_total from the
+// default Prometheus registry, where obs registers it. Tests use the change
+// across a step, since the counter is shared by the whole test binary.
+func reuseAttempts(t *testing.T) float64 {
+	t.Helper()
+	mfs, err := prometheus.DefaultGatherer.Gather()
+	if err != nil {
+		t.Fatalf("gather metrics: %v", err)
+	}
+	for _, mf := range mfs {
+		if mf.GetName() != "agentwrit_launch_token_reuse_attempts_total" {
+			continue
+		}
+		ms := mf.GetMetric()
+		if len(ms) != 1 || len(ms[0].GetLabel()) != 0 {
+			t.Fatalf("reuse attempts counter: %d series, want exactly one with no labels", len(ms))
+		}
+		return ms[0].GetCounter().GetValue()
+	}
+	t.Fatal("metric agentwrit_launch_token_reuse_attempts_total not registered")
+	return 0
 }
 
 // After the interval the next reuse is logged again and says how many were

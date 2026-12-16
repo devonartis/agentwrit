@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The entry's detail names the app the launch token belonged to and when it was first used (`launch token reuse refused app_id=… first_used_at=… suppressed=…`). It never holds the launch token or any text sent by the caller; agent, task and orchestration fields are empty.
 - The first reuse of a launch token is always recorded. After that, at most one entry per launch token per 60 seconds; its `suppressed` value counts the reuses not recorded since the previous entry. So one copied launch token sent over and over cannot fill the audit trail, and it never hides the reuse of another launch token.
 - Not recorded: a launch token that was never valid, or one that expired without being used. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded.
-- Unchanged: the answer to the caller (same status and text). Event types: 25 → 26. Find the entries with `awrit audit events --event-type launch_token_reused`, or alert on `agentwrit_audit_events_total{event_type="launch_token_reused"}`.
+- New metric `agentwrit_launch_token_reuse_attempts_total` (no labels) rises on every attempt to use a launch token again, whether or not it was recorded in the audit trail. Alert on it. `agentwrit_audit_events_total{event_type="launch_token_reused"}` counts audit entries, so it rises on the first reuse of each launch token and then at most once a minute per launch token; reuses in the last minute appear in the audit trail only if another reuse of that launch token follows.
+- Unchanged: the answer to the caller (same status and text). Event types: 25 → 26. Find the entries with `awrit audit events --event-type launch_token_reused`.
 
 ### Security (breaking) — a launch token lives at most 30 seconds and works once (2026-12-16)
 

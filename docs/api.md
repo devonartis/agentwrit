@@ -642,7 +642,7 @@ The 26 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
-| `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
+| `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
 
 **Error responses:**
 
@@ -1081,6 +1081,7 @@ Applied to `POST /v1/admin/auth` and `POST /v1/app/auth`:
 | `agentwrit_registrations_total` | CounterVec | `status` | Registration attempts (success/failure) |
 | `agentwrit_admin_auth_total` | CounterVec | `status` | Admin auth attempts (success/failure) |
 | `agentwrit_launch_tokens_created_total` | Counter | -- | Launch tokens created |
+| `agentwrit_launch_token_reuse_attempts_total` | Counter | -- | Refused attempts to use a launch token that was already used. Rises on every attempt; the `launch_token_reused` audit entries are limited per launch token |
 | `agentwrit_active_agents` | Gauge | -- | Currently registered agents |
 | `agentwrit_request_duration_seconds` | HistogramVec | `endpoint` | Request latency |
 | `agentwrit_clock_skew_total` | Counter | -- | Clock skew events |

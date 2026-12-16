@@ -332,19 +332,23 @@ const launchTokenReuseLogEvery = 60 * time.Second
 //     suppressed=<n>, the reuses not logged since the previous entry
 //     (SqlStore.RecordLaunchTokenReuse). A used token stays in memory until
 //     the broker restarts, so without the limit one copy could add entries
-//     without end. A restart also ends reuse detection: the token is then
-//     unknown.
+//     without end. Reuses counted in the last window appear in the log only
+//     if another reuse of that token follows, so every attempt, logged or
+//     not, also raises obs.LaunchTokenReuseAttemptsTotal: that counter is the
+//     complete count and the one to alert on. A restart also ends reuse
+//     detection: the token is then unknown.
 //   - A token that expired without being used writes nothing: that is not a
 //     reuse, and it is most often an agent that started too late. An unknown
 //     string writes nothing either.
 //   - The consume step does not recheck expiry; this helper does not change
 //     that.
 func (s *IdSvc) auditLaunchTokenReuse(launchToken string) {
-	if s.auditLog == nil {
+	r, ok := s.store.RecordLaunchTokenReuse(launchToken, time.Now(), launchTokenReuseLogEvery)
+	if !ok {
 		return
 	}
-	r, ok := s.store.RecordLaunchTokenReuse(launchToken, time.Now(), launchTokenReuseLogEvery)
-	if !ok || !r.Log {
+	obs.LaunchTokenReuseAttemptsTotal.Inc()
+	if s.auditLog == nil || !r.Log {
 		return
 	}
 	appID := r.AppID

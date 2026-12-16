@@ -536,6 +536,7 @@ This endpoint records the token release in the audit trail and marks the token a
 | `agentwrit_registrations_total` | counter | `status` | Agent registration attempts (`success`, `failure`). |
 | `agentwrit_admin_auth_total` | counter | `status` | Admin authentication attempts (`success`, `failure`). |
 | `agentwrit_launch_tokens_created_total` | counter | -- | Total launch tokens created. |
+| `agentwrit_launch_token_reuse_attempts_total` | counter | -- | Every refused attempt to use a launch token that was already used. Alert on it. |
 | `agentwrit_active_agents` | gauge | -- | Currently registered agents. |
 | `agentwrit_request_duration_seconds` | histogram | `endpoint` | HTTP request latency by endpoint. |
 | `agentwrit_clock_skew_total` | counter | -- | Clock skew events detected during token validation. |
