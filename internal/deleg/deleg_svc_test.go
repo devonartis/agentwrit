@@ -633,17 +633,26 @@ func TestDelegate_Lifetime(t *testing.T) {
 		registerAgent(t, st, a)
 		registerAgent(t, st, b)
 		registerAgent(t, st, c)
-		ga, _ := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 60})
+		ga, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TTL: 60})
+		if err != nil {
+			t.Fatalf("issue a: %v", err)
+		}
 		rb, err := delegSvc.Delegate(ga.Claims, DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 86400})
 		if err != nil {
 			t.Fatalf("a->b: %v", err)
 		}
-		cb, _ := tknSvc.Verify(rb.AccessToken)
+		cb, err := tknSvc.Verify(rb.AccessToken)
+		if err != nil {
+			t.Fatalf("verify b: %v", err)
+		}
 		rc, err := delegSvc.Delegate(cb, DelegReq{DelegateTo: c, Scope: []string{"read:data:*"}, TTL: 86400})
 		if err != nil {
 			t.Fatalf("b->c: %v", err)
 		}
-		cc, _ := tknSvc.Verify(rc.AccessToken)
+		cc, err := tknSvc.Verify(rc.AccessToken)
+		if err != nil {
+			t.Fatalf("verify c: %v", err)
+		}
 		if cc.Exp > ga.Claims.Exp {
 			t.Errorf("third token ends at %d, later than the first %d", cc.Exp, ga.Claims.Exp)
 		}
@@ -660,7 +669,10 @@ func TestDelegate_Lifetime(t *testing.T) {
 		delegSvc := NewDelegSvc(tknSvc, st, al, priv)
 		registerAgent(t, st, giver)
 		registerAgent(t, st, taker)
-		_, err = delegSvc.Delegate(&token.TknClaims{Sub: giver, Scope: []string{"read:data:*"}, Exp: time.Now().Unix() - 1},
+		// The giver holds a token handed on once, so the entry must say depth 1
+		// like the other refusal entries do.
+		earlier := []token.DelegRecord{{Agent: "spiffe://test/agent/o/t/earlier", Scope: []string{"read:data:*"}}}
+		_, err = delegSvc.Delegate(&token.TknClaims{Sub: giver, Scope: []string{"read:data:*"}, Exp: time.Now().Unix() - 1, DelegChain: earlier},
 			DelegReq{DelegateTo: taker, Scope: []string{"read:data:*"}, TTL: 30})
 		if !errors.Is(err, ErrDelegatorExpired) {
 			t.Fatalf("err = %v, want ErrDelegatorExpired", err)
@@ -669,6 +681,9 @@ func TestDelegate_Lifetime(t *testing.T) {
 		for _, e := range al.Events() {
 			if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == giver {
 				found++
+				if e.DelegDepth != 1 {
+					t.Errorf("audit entry depth = %d, want 1", e.DelegDepth)
+				}
 			}
 		}
 		if found != 1 {

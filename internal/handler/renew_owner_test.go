@@ -16,7 +16,9 @@ import (
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/deleg"
 	"github.com/devonartis/agentwrit/internal/handler"
+	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -230,12 +232,23 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify renewed: %v", err)
 	}
-	// Delegating again from the renewed token: the new token's end is capped by it.
-	again, err := tknSvc.Issue(token.IssueReq{Sub: "spiffe://test.local/agent/orch-1/task-1/b", Scope: []string{"read:data:*"}, TTL: 86400, NotAfter: renewed.Exp})
+	// Delegating again from the renewed token, through the real delegation
+	// code: the new token's end is capped by the renewed source.
+	const b = "spiffe://test.local/agent/orch-1/task-1/b"
+	st := store.NewSqlStore()
+	if err := st.SaveAgent(store.AgentRecord{AgentID: b, PublicKey: []byte("fake-key"), Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
+		t.Fatalf("save agent: %v", err)
+	}
+	delegSvc := deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv)
+	again, err := delegSvc.Delegate(renewed, deleg.DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 86400})
 	if err != nil {
 		t.Fatalf("delegate again: %v", err)
 	}
-	if again.Claims.Exp > renewed.Exp {
-		t.Errorf("new delegated token ends %d, after the renewed source %d", again.Claims.Exp, renewed.Exp)
+	againClaims, err := tknSvc.Verify(again.AccessToken)
+	if err != nil {
+		t.Fatalf("verify delegated: %v", err)
+	}
+	if againClaims.Exp > renewed.Exp {
+		t.Errorf("new delegated token ends %d, after the renewed source %d", againClaims.Exp, renewed.Exp)
 	}
 }

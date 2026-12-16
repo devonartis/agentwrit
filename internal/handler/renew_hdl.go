@@ -53,9 +53,10 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// with their secret when a token runs out; letting them renew meant a
 	// stolen operator or app token could be kept alive forever (D1). The
 	// rule names who MAY renew, so any new kind of token is refused until
-	// someone allows it. Delegated tokens pass: their owner is the receiving
-	// agent's id. The refusal comes before Renew, so the presented token is
-	// not revoked and a thief cannot lock the real owner out (D2).
+	// someone allows it. A delegated token's owner is the receiving agent's
+	// id, so it passes this check and is refused further down (P0-7, D3).
+	// The refusal comes before Renew, so the presented token is not revoked
+	// and a thief cannot lock the real owner out (D2).
 	if claims == nil || !isAgentSub(claims.Sub) {
 		if h.auditLog != nil && claims != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,

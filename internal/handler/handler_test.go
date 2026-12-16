@@ -1081,12 +1081,17 @@ func TestRevocation_ChainLevel_DeniesAccess(t *testing.T) {
 	revokeReq.Header.Set("Authorization", "Bearer "+adminToken)
 	b.do(revokeReq)
 
-	// The delegated token should be denied.
+	// The delegated token should be denied by the revocation check itself.
+	// Renew answers 403 to every delegated token (P0-7 D3), so the status
+	// alone cannot prove revocation: the detail must be the middleware's.
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	renewReq.Header.Set("Authorization", "Bearer "+delegatedToken)
 	renewRR := b.do(renewReq)
 	if renewRR.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 after chain-level revocation, got %d", renewRR.Code)
+	}
+	if !strings.Contains(renewRR.Body.String(), "token has been revoked") {
+		t.Fatalf("expected the revoked-token answer, got %s", renewRR.Body.String())
 	}
 }
 

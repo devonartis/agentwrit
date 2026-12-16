@@ -79,14 +79,15 @@ func delegatesBack(c *token.TknClaims, target string) bool {
 }
 
 // recordExpiredDelegator audits a delegation refused because the giver had
-// no time left (P0-7), against the giver.
+// no time left (P0-7), against the giver, with its depth like the other
+// refusal entries.
 func (s *DelegSvc) recordExpiredDelegator(c *token.TknClaims, target string) {
 	if s.auditLog == nil {
 		return
 	}
 	s.auditLog.Record(audit.EventScopeViolation, c.Sub, c.TaskId, c.OrchId,
 		fmt.Sprintf("delegation refused | caller=%q | target=%q | the delegating token has expired", c.Sub, target),
-		audit.WithOutcome("denied"))
+		audit.WithOutcome("denied"), audit.WithDelegDepth(len(c.DelegChain)))
 }
 
 // DelegReq is the JSON request body for POST /v1/delegate. DelegateTo
@@ -136,12 +137,16 @@ func NewDelegSvc(tknSvc *token.TknSvc, st *store.SqlStore, auditLog *audit.Audit
 //  1. The delegator is an agent (P0-6, D1).
 //  2. Required fields (delegate_to, scope) are present.
 //  3. Delegation depth has not exceeded [maxDelegDepth].
-//  4. Requested scope is a subset of the delegator's scope.
-//  5. Requested scope holds no reserved (admin: or app:) permission (P0-6).
-//  6. Delegate agent exists in the store.
+//  4. The target is not the delegator itself or anyone earlier in its
+//     chain (P0-7, D2).
+//  5. Requested scope is a subset of the delegator's scope.
+//  6. Requested scope holds no reserved (admin: or app:) permission (P0-6).
+//  7. Delegate agent exists in the store.
+//  8. The delegator's token has time left (P0-7, D1).
 //
 // On success it appends a new [token.DelegRecord] to the chain, issues
-// a JWT for the delegate, and records an audit event.
+// a JWT for the delegate that ends no later than the delegator's token
+// (P0-7, D1), and records an audit event.
 func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*DelegResp, error) {
 	// Only agents delegate (P0-6, D1; docs/roles.md:242). An operator or app
 	// token that could delegate would mint an agent-owned token carrying
