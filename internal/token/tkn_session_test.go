@@ -240,6 +240,10 @@ func TestRenew_SessionEndIgnoresChangedLimit(t *testing.T) {
 		t.Fatalf("Issue: %v", err)
 	}
 
+	if issued.Claims.Sid == "" || issued.Claims.SessionExp != issued.Claims.Iat+120 {
+		t.Fatalf("sid %q session_exp %d, want a session ending at iat+120", issued.Claims.Sid, issued.Claims.SessionExp)
+	}
+
 	c.MaxSessionTTL = 3600
 	after := NewTknSvc(priv, pub, c)
 	renewed, err := after.Renew(issued.AccessToken)

@@ -108,7 +108,7 @@ Token Renewal:
 |---------|---------|--------|
 | `AA_DEFAULT_TTL` | 300 | Default token lifetime in seconds |
 | `AA_MAX_TTL` | 86400 | Hard ceiling on all token lifetimes (0 = no ceiling) |
-| `AA_MAX_SESSION_TTL` | 3600 | Hard end of an agent session, seconds after registration; renewal cannot pass it (`session_exp` claim). Must be > 0 or the broker does not start |
+| `AA_MAX_SESSION_TTL` | 3600 | Hard end of an agent session, seconds after registration; renewal cannot pass it (`session_exp` claim). Must be 1 to 2592000 (30 days) or the broker does not start |
 | `AA_SIGNING_KEY_PATH` | `./signing.key` | Ed25519 key file (persistent across restarts) |
 
 ---

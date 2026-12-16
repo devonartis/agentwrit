@@ -297,6 +297,8 @@ func TestRenew_PreservesChainHash(t *testing.T) {
 		{Agent: "spiffe://test/agent/o/t/a1", Scope: []string{"read:data:*"}, DelegatedAt: time.Now(), Signature: "sig1"},
 	}
 
+	// A chain plus a session is a test-only shape: real delegated tokens have
+	// no session, so Renew refuses them (ErrNoSession) on its own.
 	resp1, err := svc.Issue(IssueReq{
 		Sub:          "spiffe://test.local/agent/orch-1/task-1/delegated",
 		Scope:        []string{"read:data:*"},

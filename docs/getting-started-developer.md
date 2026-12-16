@@ -610,20 +610,24 @@ async function renewToken(broker: string, token: string) {
   return resp.json();
 }
 
-// Renew at 80% TTL
+// Renew at 80% of each token's own lifetime. Near the session end the broker
+// returns shorter tokens, so the delay comes from the latest expires_in.
 let currentToken = "<initial token>";
-let ttl = 300;
 
-const renewalLoop = setInterval(async () => {
-  try {
-    const data = await renewToken(BROKER, currentToken);
-    currentToken = data.access_token;
-    ttl = data.expires_in;
-  } catch {
-    clearInterval(renewalLoop);
-    // Re-register to get a fresh token
-  }
-}, ttl * 0.8 * 1000);
+function scheduleRenewal(ttl: number) {
+  setTimeout(async () => {
+    try {
+      const data = await renewToken(BROKER, currentToken);
+      currentToken = data.access_token;
+      scheduleRenewal(data.expires_in);
+    } catch {
+      // Session limit reached or renewal failed: get a new launch token
+      // from your app and register again.
+    }
+  }, ttl * 0.8 * 1000);
+}
+
+scheduleRenewal(300); // expires_in from registration
 ```
 
 ---

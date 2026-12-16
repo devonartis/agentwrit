@@ -243,6 +243,10 @@ func TestLoad_MaxSessionTTL(t *testing.T) {
 		{"leading space", " 120", 0, true},
 		{"plus sign", "+120", 0, true},
 		{"overflow", "99999999999999999999", 0, true},
+		{"30 days, the largest accepted", "2592000", 2592000, false},
+		{"one second over 30 days", "2592001", 0, true},
+		// Fits in an int but would wrap now+limit negative in TknSvc.Issue.
+		{"largest int64", "9223372036854775807", 0, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -112,6 +112,9 @@ func TestRenew_SessionEnd(t *testing.T) {
 			if _, err := tknSvc.Verify(issued.AccessToken); err != nil {
 				t.Errorf("presented token must stay valid after a refusal, got %v", err)
 			}
+			if tc.wantStatus == http.StatusForbidden {
+				tc.wantAudit += " sid=" + issued.Claims.Sid
+			}
 			found := 0
 			for _, e := range auditLog.Events() {
 				if e.EventType == audit.EventTokenRenewed {

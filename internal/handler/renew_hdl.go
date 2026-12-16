@@ -112,6 +112,10 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if notSaved {
 				reason = "cancellation of the old token was not saved"
 			}
+			// sid marks where a session ended, for an operator following it.
+			if errors.Is(err, token.ErrSessionLimitReached) {
+				reason += " sid=" + claims.Sid
+			}
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
 				fmt.Sprintf("token renewal failed for agent=%s: %s", claims.Sub, reason),
 				audit.WithOutcome("denied"))
@@ -125,7 +129,9 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// The session has reached its end (P0-3): the presented token was not
-		// revoked and works until session_exp. 403, not 401, because the token
+		// revoked and works until session_exp (or had already expired, when the
+		// session's last second passed between Verify and Issue inside Renew).
+		// 403, not 401, because the token
 		// is valid; the wording tells the agent what to do next (its app
 		// issues a new launch token). A token with no session (issued before
 		// P0-3) falls through to the generic 401 below, also not revoked.

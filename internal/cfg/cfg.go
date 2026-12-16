@@ -26,7 +26,7 @@
 //	AA_APP_TOKEN_TTL – app JWT TTL in seconds              (default 1800 / 30 min)
 //	AA_ADMIN_TOKEN_TTL – admin JWT TTL in seconds          (default 300 / 5 min)
 //	AA_MAX_SESSION_TTL – hard end of an agent session, seconds after registration
-//	                   (default 3600; must be a whole number > 0, else the broker does not start)
+//	                   (default 3600; whole number 1..2592000, else the broker does not start)
 package cfg
 
 import (
@@ -75,13 +75,13 @@ type Cfg struct {
 	AdminSecretHash string // bcrypt hash of admin secret (derived at load time)
 	ConfigPath      string // resolved config file path (empty if none found)
 	MaxTTL          int    // AA_MAX_TTL: max token TTL in seconds (default 86400 = 24h, 0 = no limit)
-	MaxSessionTTL   int    // AA_MAX_SESSION_TTL: hard end of an agent session, seconds after registration (default 3600, must be > 0)
+	MaxSessionTTL   int    // AA_MAX_SESSION_TTL: hard end of an agent session, seconds after registration (default 3600, 1..2592000)
 }
 
 // Load reads AA_* environment variables and returns a Cfg with defaults
 // applied for any missing values. Returns an error if the admin secret
 // cannot be hashed or AA_MAX_SESSION_TTL is not a whole number of seconds
-// greater than 0. Other invalid numeric values silently fall back to their
+// from 1 to 30 days. Other invalid numeric values silently fall back to their
 // defaults.
 func Load() (Cfg, error) {
 	// Read config file defaults first.
@@ -153,7 +153,7 @@ func Load() (Cfg, error) {
 	// Hard end of every agent session (P0-3). Read strictly: a bad value
 	// stops the broker (cmd/broker prints FATAL and exits) rather than
 	// falling back, so a typing mistake can never remove the limit.
-	sessionTTL, err := envPositiveIntStrict("AA_MAX_SESSION_TTL", defaultMaxSessionTTL)
+	sessionTTL, err := envPositiveIntStrict("AA_MAX_SESSION_TTL", defaultMaxSessionTTL, maxMaxSessionTTL)
 	if err != nil {
 		return Cfg{}, err
 	}
@@ -168,27 +168,33 @@ func Load() (Cfg, error) {
 // token.
 const defaultMaxSessionTTL = 3600
 
-// envPositiveIntStrict reads a whole number of seconds greater than 0.
+// maxMaxSessionTTL (30 days) is the largest session limit the broker accepts.
+// Without a ceiling a huge value wraps now+limit negative in TknSvc.Issue,
+// which would leave the first token uncapped, and values just below that mean
+// "no limit" in practice.
+const maxMaxSessionTTL = 30 * 24 * 3600
+
+// envPositiveIntStrict reads a whole number of seconds from 1 to limit.
 // Unset or empty returns fallback: docker-compose.yml passes the variable
 // through as ${AA_MAX_SESSION_TTL:-}, which is empty when the operator has not
 // set it, and that must mean "use the default", not "refuse to start".
 // Anything else that is not plain digits (spaces, a sign, a unit such as
-// "1h"), 0, or a number too large for int is an error naming the key.
+// "1h"), 0, or a number above limit is an error naming the key.
 // Used only for AA_MAX_SESSION_TTL; the other numeric settings keep
 // envIntOr's fall-back behavior.
-func envPositiveIntStrict(key string, fallback int) (int, error) {
+func envPositiveIntStrict(key string, fallback, limit int) (int, error) {
 	v := os.Getenv(key)
 	if v == "" {
 		return fallback, nil
 	}
-	bad := fmt.Errorf("%s must be a whole number of seconds greater than 0 (got %q)", key, v)
+	bad := fmt.Errorf("%s must be a whole number of seconds greater than 0 and at most %d (got %q)", key, limit, v)
 	for _, r := range v {
 		if r < '0' || r > '9' {
 			return 0, bad
 		}
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil || n <= 0 {
+	if err != nil || n <= 0 || n > limit {
 		return 0, bad
 	}
 	return n, nil
