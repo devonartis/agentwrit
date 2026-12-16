@@ -24,9 +24,10 @@
 | P04-S7 | App signs in again after expiry | App | curl | PASS | PASS |
 | P04-S8 | SDK agent renews; outside service accepts | Developer | Python SDK | PASS | PASS |
 | Regression | Core contract; sec-l2b integration | Developer | scripts | PASS | PASS |
+| Go 1.26.12 | Bump added to this PR (owner, 16 Dec): gates, govulncheck, rebuild, core contract, S1, S8 agent | Developer | gates, docker, curl, SDK | PASS (`go-1-26-12-recheck.md`) | gates PASS |
 
 ## Open Issues
 
 1. **Known gap, belongs to P0-6:** an operator or app token can delegate its permissions to an agent (`POST /v1/delegate`), and that agent-owned token renews. Proven live in `known-gap-delegation.md`. P0-6 AC-02 ("Only an agent may delegate") closes it.
 2. **No tracked regression runners exist** (`./scripts/gates.sh regression` skips every folder on this branch and on `develop`). See `regression.md`; the core contract and sec-l2b runs are the regression evidence.
-3. **Go 1.26.11 standard library vulnerabilities** (GO-2026-7049, -7051, -7052, fixed in 1.26.12) make the `govulncheck` gate fail on this branch and on `develop`; not caused by P0-4. Filed as devonartis/agentwrit#102.
+3. **Resolved in this PR:** Go 1.26.11 standard library vulnerabilities (GO-2026-7049, -7051, -7052) failed the `govulncheck` gate here and on `develop` (#102). By owner decision the 1.26.12 bump is part of this PR; `govulncheck` now finds none (`go-1-26-12-recheck.md`).

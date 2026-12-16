@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — Go toolchain 1.26.11 → 1.26.12 clears GO-2026-7049, GO-2026-7051, GO-2026-7052 (2026-12-16)
+
+- Bumped the `go.mod` toolchain `go1.26.11` → `go1.26.12` and the Dockerfile builder image `golang:1.26.11-alpine` → `golang:1.26.12-alpine` (digest-pinned). Clears three `net/http` standard-library vulnerabilities that `govulncheck` reports as reachable from the broker and `awrit`: excessive CPU on HTTP/2 trailers (GO-2026-7052), excessive CPU in IDNA processing (GO-2026-7051), and an HTTPS-proxy HTTP/2 connection pooled under the target authority (GO-2026-7049); all fixed in go1.26.12. The `go` language directive stays `1.25.0` (#102).
+
 ### Security — only agent tokens can be renewed (2026-12-15)
 
 - `POST /v1/token/renew` now refuses every token whose owner is not an agent with `403` (`forbidden`, "only agent tokens can be renewed"). Before, operator (admin) and app tokens were renewed too, so a stolen operator or app token could be kept alive forever by renewing it before it expired.
