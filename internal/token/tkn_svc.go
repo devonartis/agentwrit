@@ -247,8 +247,9 @@ func (s *TknSvc) Verify(tokenStr string) (*TknClaims, error) {
 // Renew replaces an agent's token with fresh timestamps and a new JTI.
 //
 // Called by: RenewHdl (POST /v1/token/renew) behind ValMw. Only agents
-// with valid, non-revoked tokens can renew. Admin and app tokens are
-// technically renewable but have no production reason to do so.
+// with valid, non-revoked tokens can renew: RenewHdl refuses operator and
+// app tokens with 403 before calling this (P0-4). This method itself does
+// not check the owner.
 //
 // SEC-A1 — TTL carry-forward: The renewed token preserves the original
 // TTL (Exp - Iat), NOT DefaultTTL. Without this, an agent issued with

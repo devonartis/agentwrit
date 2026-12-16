@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: LicenseRef-PolyForm-Internal-Use-1.0.0
+
+package handler_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/devonartis/agentwrit/internal/audit"
+	"github.com/devonartis/agentwrit/internal/authz"
+	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/handler"
+	"github.com/devonartis/agentwrit/internal/token"
+)
+
+// countingRevoker counts cancel calls so the test can prove a refused
+// renewal leaves the presented token alone (P0-4, D2).
+type countingRevoker struct{ calls int }
+
+func (c *countingRevoker) RevokeByJTI(_ string) error        { c.calls++; return nil }
+func (c *countingRevoker) IsRevoked(_ *token.TknClaims) bool { return false }
+
+// TestRenew_OnlyAgents pins P0-4: POST /v1/token/renew renews agent tokens
+// (including delegated ones) and refuses every other owner with 403, without
+// revoking the presented token, and records the refusal in the audit log.
+func TestRenew_OnlyAgents(t *testing.T) {
+	const agentSub = "spiffe://test.local/agent/orch-1/task-1/abc"
+
+	cases := []struct {
+		name       string
+		sub        string
+		chain      []token.DelegRecord
+		noClaims   bool
+		wantStatus int
+	}{
+		{name: "operator token", sub: "admin", wantStatus: http.StatusForbidden},
+		{name: "app token", sub: "app:app-123", wantStatus: http.StatusForbidden},
+		{name: "agent-like but not a full agent id", sub: "spiffe://test.local/agent/x", wantStatus: http.StatusForbidden},
+		{name: "no claims in context", sub: agentSub, noClaims: true, wantStatus: http.StatusForbidden},
+		{name: "agent token", sub: agentSub, wantStatus: http.StatusOK},
+		{name: "delegated agent token", sub: agentSub, chain: []token.DelegRecord{{
+			Agent: "spiffe://test.local/agent/orch-1/task-1/parent", Scope: []string{"read:data:*"}, DelegatedAt: time.Now(),
+		}}, wantStatus: http.StatusOK},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pub, priv, err := ed25519.GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatalf("generate key: %v", err)
+			}
+			c := cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local"}
+			tknSvc := token.NewTknSvc(priv, pub, c)
+			rev := &countingRevoker{}
+			tknSvc.SetRevoker(rev)
+			auditLog := audit.NewAuditLog(nil)
+			hdl := handler.NewRenewHdl(tknSvc, auditLog)
+
+			issued, err := tknSvc.Issue(token.IssueReq{
+				Sub: tc.sub, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, DelegChain: tc.chain,
+			})
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+
+			req := httptest.NewRequest("POST", "/v1/token/renew", nil)
+			req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+			if !tc.noClaims {
+				req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
+			}
+			w := httptest.NewRecorder()
+			hdl.ServeHTTP(w, req)
+
+			if w.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d; body %s", w.Code, tc.wantStatus, w.Body.String())
+			}
+
+			if tc.wantStatus == http.StatusOK {
+				var out struct {
+					AccessToken string `json:"access_token"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.AccessToken == "" {
+					t.Fatalf("agent renewal returned no new token: %v %s", err, w.Body.String())
+				}
+				return
+			}
+
+			var p struct {
+				Type   string `json:"type"`
+				Detail string `json:"detail"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+				t.Fatalf("body is not JSON: %v", err)
+			}
+			if !strings.HasSuffix(p.Type, "forbidden") || p.Detail != "only agent tokens can be renewed" {
+				t.Errorf("type %q detail %q, want forbidden and the agreed wording", p.Type, p.Detail)
+			}
+			if strings.Contains(w.Body.String(), "access_token") {
+				t.Errorf("refused renewal carries a token: %s", w.Body.String())
+			}
+			if rev.calls != 0 {
+				t.Errorf("refused renewal revoked the presented token (%d revoke calls)", rev.calls)
+			}
+			if _, err := tknSvc.Verify(issued.AccessToken); err != nil {
+				t.Errorf("presented token must stay valid after a refusal, got %v", err)
+			}
+
+			if tc.noClaims {
+				return
+			}
+			var found int
+			for _, e := range auditLog.Events() {
+				if strings.Contains(e.Detail, issued.AccessToken) {
+					t.Errorf("audit entry %s holds the token text", e.EventType)
+				}
+				if e.EventType == audit.EventTokenRenewed {
+					t.Errorf("a token_renewed entry was written for a refused renewal")
+				}
+				if e.EventType == audit.EventTokenRenewalFailed && e.Outcome == "denied" && e.AgentID == tc.sub {
+					found++
+				}
+			}
+			if found != 1 {
+				t.Errorf("want one token_renewal_failed/denied entry for %s, got %d; events %+v", tc.sub, found, auditLog.Events())
+			}
+		})
+	}
+}
