@@ -275,7 +275,7 @@ func TestRequireAnyScope_PassesWhenTokenHasOneOfListedScopes(t *testing.T) {
 	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
-	req := httptest.NewRequest("POST", "/v1/admin/launch-tokens", nil)
+	req := httptest.NewRequest("POST", "/v1/test/any-scope", nil)
 	req.Header.Set("Authorization", "Bearer good-token")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -299,7 +299,7 @@ func TestRequireAnyScope_RejectsWhenTokenHasNone(t *testing.T) {
 	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
-	req := httptest.NewRequest("POST", "/v1/admin/launch-tokens", nil)
+	req := httptest.NewRequest("POST", "/v1/test/any-scope", nil)
 	req.Header.Set("Authorization", "Bearer good-token")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -325,7 +325,7 @@ func TestRequireAnyScope_AdminTokenAlsoPasses(t *testing.T) {
 	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
-	req := httptest.NewRequest("POST", "/v1/admin/launch-tokens", nil)
+	req := httptest.NewRequest("POST", "/v1/test/any-scope", nil)
 	req.Header.Set("Authorization", "Bearer good-token")
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)

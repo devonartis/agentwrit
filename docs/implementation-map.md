@@ -137,7 +137,7 @@ Scope enforcement (on endpoints requiring specific scopes):
   → internal/authz/val_mw.go:RequireAnyScope()
     1. Extract claims from context
     2. Check if any required scope matches any token scope
-    3. Used on POST /v1/admin/launch-tokens (admin OR app scope)
+    3. No route uses it now: it served the operator launch-token route, removed in Dec 2026
 
 Rate limiting:
   → internal/authz/rate_mw.go:RateLimiter

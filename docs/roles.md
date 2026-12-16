@@ -33,13 +33,12 @@ admin:audit:*
 
 | Scope | Routes it opens |
 |---|---|
-| `admin:launch-tokens:*` | `POST /v1/admin/launch-tokens` — create a launch token |
-| `admin:launch-tokens:*` | `POST/GET/PUT/DELETE /v1/admin/apps/*` — register, list, update, deregister apps |
+| `admin:launch-tokens:*` | `POST/GET/PUT/DELETE /v1/admin/apps/*` — register, list, update, deregister apps. The name is historical: since December 2026 this scope guards only app management, because the operator no longer creates launch tokens. |
 | `admin:revoke:*` | `POST /v1/revoke` — kill any token, agent, task, or chain |
 | `admin:audit:*` | `GET /v1/audit/events` — read the full audit trail |
 
 **What it cannot do:**
-- Call `POST /v1/app/launch-tokens` — wrong scope, returns 403
+- Create launch tokens — `POST /v1/app/launch-tokens` returns 403 for an admin token, and the old operator route `POST /v1/admin/launch-tokens` was removed (404)
 - Call agent endpoints (`/v1/token/renew`, `/v1/delegate`) meaningfully — the admin JWT has no `task_id` or `orch_id`, it does not represent an agent identity
 - It expires in **5 minutes** and is not renewable
 
@@ -67,7 +66,6 @@ app:audit:read
 | `app:audit:read` | (reserved for scoped audit access) |
 
 **What it cannot do:**
-- Call `POST /v1/admin/launch-tokens` — wrong scope, returns 403
 - Call `POST /v1/revoke` — no `admin:revoke:*` scope
 - Call `GET /v1/audit/events` — no `admin:audit:*` scope
 - Register or deregister other apps
@@ -100,33 +98,27 @@ write:logs:agent-run-42
 
 ---
 
-## The Central Question: Why Can the Admin Token Create Agents?
+## The Central Question: Why Can't the Admin Token Create Agents?
 
 This is the architectural question the system actually raises. Here is what the code does and why.
 
-Both `POST /v1/admin/launch-tokens` and `POST /v1/app/launch-tokens` call the **same handler** — `handleCreateLaunchToken`. Inside that handler, one check determines the difference:
+Only `POST /v1/app/launch-tokens` creates launch tokens. The operator route `POST /v1/admin/launch-tokens` existed until December 2026 and was removed (it now answers 404). Both routes used to call the same handler, and one check made the difference:
 
 ```go
 // If caller is an app, enforce scope ceiling.
 if strings.HasPrefix(claims.Sub, "app:") {
-    appRec, _ := h.store.GetAppByID(appID)
-    if !authz.ScopeIsSubset(req.AllowedScope, appRec.ScopeCeiling) {
-        // denied — 403
-    }
+    // denied — 403 when the request exceeds the app's ceiling
 }
-// Admin callers: no ceiling check. Pass straight through.
+// Admin callers: no ceiling check. Pass straight through.   <-- removed
 ```
 
-**Admin callers have no scope ceiling check. App callers do.**
+Admin callers had no scope ceiling check, so a launch token made by the operator was never checked against any ceiling, and the agent registered with it belonged to no app. That was a hole in the model, not a feature, so it was closed: **every agent now belongs to an app, and every launch token passes the app's ceiling check.**
 
-The reason is architectural: **the admin is the authority that defines ceilings. It doesn't make sense to check an admin against a ceiling the admin set.** The admin secret is the root of trust. Everything — every app ceiling, every agent credential — traces back to a decision the admin made. Checking the admin against a ceiling would be checking the ceiling-setter against their own ceiling.
+The admin is still the authority that defines ceilings. The admin secret is the root of trust: every app ceiling traces back to a decision the admin made. But the admin sets the ceiling by registering the app. It does not hand out agent credentials itself.
 
-The admin creating launch tokens directly is the **bootstrap and break-glass path**:
-- Before any apps are registered, the admin is the only actor who can get the first agent credentialed
-- In development and testing, registering an app for every test run is unnecessary overhead
-- In an emergency, the admin can bypass the app layer entirely
+To credential the first agent, the operator registers an app (`awrit app register --name NAME --scopes SCOPES`), the app signs in (`POST /v1/app/auth`), and the app creates the launch token. Development and testing use the same path; the dev seed (`AA_SEED_TOKENS=true`) prints only an admin token.
 
-The app creating launch tokens is the **production path**:
+The app creating launch tokens has these properties:
 - The app holds its own credential — the admin secret is not embedded in production software
 - The ceiling is enforced mechanically by the broker — not by developer convention or code review
 - The app's blast radius is contained — if the app credential is compromised, it can only affect agents within its ceiling, not the broker itself
@@ -233,7 +225,6 @@ At every step, authority can never expand. The admin defines what apps can do. A
 | `GET /v1/admin/apps` | ✓ | ✗ | ✗ |
 | `PUT /v1/admin/apps/{id}` | ✓ | ✗ | ✗ |
 | `DELETE /v1/admin/apps/{id}` | ✓ | ✗ | ✗ |
-| `POST /v1/admin/launch-tokens` | ✓ (no ceiling) | ✗ | ✗ |
 | `POST /v1/app/launch-tokens` | ✗ | ✓ (ceiling enforced) | ✗ |
 | `POST /v1/register` | ✗ | ✗ | — (produces agent JWT) |
 | `POST /v1/token/validate` | ✗ | ✗ | ✓ |

@@ -63,9 +63,8 @@
     <rect x="50" y="75" width="200" height="90" rx="8" fill="#e0f2fe" stroke="#1e3a5f" stroke-width="2"/>
     <text x="150" y="100" class="actor-text">Operator (awrit CLI)</text>
     <text x="60" y="118" class="route-text">POST /v1/admin/auth → admin JWT</text>
-    <text x="60" y="131" class="route-text">POST /v1/admin/launch-tokens</text>
-    <text x="60" y="144" class="route-text">CRUD /v1/admin/apps · /v1/revoke</text>
-    <text x="60" y="157" class="route-text">GET  /v1/audit/events</text>
+    <text x="60" y="131" class="route-text">CRUD /v1/admin/apps · /v1/revoke</text>
+    <text x="60" y="144" class="route-text">GET  /v1/audit/events</text>
   </g>
 
   <!-- App -->

@@ -146,7 +146,7 @@ A scope whose action is exactly `admin` or `app` is **reserved** for Admin and A
 | Where | Answer |
 |-------|--------|
 | An app's scope ceiling (`POST`/`PUT /v1/admin/apps`) | 400 `invalid_request`, "admin and app permissions cannot be in an app's limit" |
-| A launch token (`POST /v1/admin/launch-tokens`, `/v1/app/launch-tokens`) | 403 `forbidden`, "admin and app permissions cannot be given to agents" |
+| A launch token (`POST /v1/app/launch-tokens`) | 403 `forbidden`, "admin and app permissions cannot be given to agents" |
 | Agent registration (`POST /v1/register`) | 403 `scope_violation`, "admin and app permissions cannot be given to agents"; the launch token is not used up |
 | Delegation (`POST /v1/delegate`) | 403 `scope_violation`, "admin and app permissions cannot be given to agents" |
 | Renewal of an older agent token that holds one (`POST /v1/token/renew`) | 403 `forbidden`, "admin and app permissions cannot be renewed"; the token expires on its own |
@@ -199,7 +199,7 @@ sequenceDiagram
     end
 ```
 
-**What happens if the caller is admin, not an app?** The ceiling check is skipped. Admin-created launch tokens have no scope constraint. This is the TD-013 question — we'll come back to it.
+**What happens if the caller is admin, not an app?** The admin cannot create launch tokens at all. The operator route `POST /v1/admin/launch-tokens` used to skip this check; it was removed in December 2026 (TD-013, closed) and now answers 404. An admin token calling the app route gets 403.
 
 ### Enforcement Point 2: Agent Registers
 
@@ -260,9 +260,7 @@ ScopeIsSubset check:  admin:revoke:* not covered → ✗ 403 FORBIDDEN
 Audit event:          scope_violation
 ```
 
-Some endpoints accept multiple caller types. `POST /v1/admin/launch-tokens` and `POST /v1/app/launch-tokens` both call the same handler, but with different required scopes:
-- Admin route requires `admin:launch-tokens:*`
-- App route requires `app:launch-tokens:*`
+The launch-token route has one caller type. `POST /v1/app/launch-tokens` requires `app:launch-tokens:*`, and only an app token can use it. (The operator route that used to require `admin:launch-tokens:*` was removed; that scope now guards only app registration and management.)
 
 ---
 
@@ -310,9 +308,9 @@ At every arrow, `ScopeIsSubset` enforces that the new scope is covered by the pr
 
 ---
 
-## Now: The Admin Launch Token Question
+## The Admin Launch Token Question (TD-013 — closed)
 
-With the scope model understood, let's come back to the question: **why would admin need to create launch tokens?**
+With the scope model understood, here is a question that was open until December 2026: **why would admin need to create launch tokens?** The answer turned out to be: it did not, and the route was removed. The rest of this section keeps the reasoning.
 
 ### The Production Path (App Creates Launch Token)
 
@@ -329,53 +327,49 @@ Agent    → registers with launch token
 
 Every scope in the chain is audited, constrained, and traceable back to the app (via `app_id` on the launch token) and ultimately to the operator (who set the ceiling).
 
-### The Admin Path (Admin Creates Launch Token)
+### The Admin Path (removed)
+
+Until December 2026 the operator could also call `POST /v1/admin/launch-tokens`:
 
 ```
 Operator → authenticates, gets Admin JWT with admin:launch-tokens:*
 Operator → creates launch token with [read:data:*, write:data:*, admin:revoke:*]
-           EP1 does NOT fire — caller is admin, not app
-           Launch token has NO scope ceiling check
-           Launch token has NO app_id (empty)
+           EP1 did NOT fire — caller is admin, not app
+           Launch token had NO scope ceiling check
+           Launch token had NO app_id (empty)
 Agent    → registers with launch token
            EP2 fires: requested ⊆ allowed  ✓
            But "allowed" was never constrained
 ```
 
-What's missing:
-- **No ceiling enforcement.** Admin can put any scopes in the launch token — including admin scopes, app scopes, wildcard scopes. There's no check.
-- **No app traceability.** The agent has no `app_id`. In the audit trail, you can see who created the launch token (`created_by: "admin"`) but not which application context the agent belongs to.
-- **No scope attenuation at EP1.** The first enforcement point is skipped entirely. The chain starts at EP2 (agent registration) instead of EP1.
+What was missing:
+- **No ceiling enforcement.** Admin could put any scopes in the launch token. There was no check.
+- **No app traceability.** The agent had no `app_id`. In the audit trail you could see who created the launch token (`created_by: "admin"`) but not which application context the agent belonged to.
+- **No scope attenuation at EP1.** The first enforcement point was skipped entirely. The chain started at EP2 (agent registration) instead of EP1.
 
-### So Why Does It Exist?
+It was kept at first for two reasons: bootstrapping (test the system before any app exists) and emergencies (get an agent running if the app flow is broken). Neither is needed: registering a test app takes one command (`awrit app register --name NAME --scopes SCOPES`).
 
-The admin launch token path serves exactly two purposes:
-
-1. **Bootstrapping.** Before any apps are registered, someone needs to test the system. The operator creates a launch token, registers a test agent, verifies the flow works. This is the "awrit init → create launch token → test" development workflow.
-
-2. **Emergency/debugging.** If something is wrong with the app credential flow and you need to get an agent running immediately, the admin can bypass the app layer entirely.
-
-### What It Should NOT Be Used For
+### What It Should NOT Have Been Used For
 
 Production agent credentialing. In production:
 - Every agent should trace back to an app
 - Every launch token should be constrained by a scope ceiling
 - The audit trail should show the full chain: operator → app → launch token → agent
 
-The admin path breaks all three of these properties.
+The admin path broke all three of these properties.
 
 ### The Design Options (TD-013)
 
-Now the question becomes: what do we do about it?
+The question was what to do about it. These were the options:
 
 | Option | What changes | Trade-off |
 |--------|-------------|-----------|
-| **A. Remove admin launch token creation** | Delete `POST /v1/admin/launch-tokens` | Clean, but breaks the bootstrap/dev workflow. Operator would need to register a dev app first, even for basic testing |
+| **A. Remove admin launch token creation** (chosen, done December 2026) | Delete `POST /v1/admin/launch-tokens` | Clean. The operator registers a dev app first, even for basic testing; the seed no longer prints a launch token |
 | **B. Restrict to dev mode only** | Admin launch tokens only work when `MODE=development` | Production gets the clean model, dev keeps the convenience. Clear boundary |
 | **C. Require app_id parameter** | Admin creating a launch token must specify which app it's for. Ceiling is enforced against that app's ceiling | Preserves admin convenience, adds traceability, enforces ceiling. More complex but most correct |
 | **D. Separate the scope** | Split `admin:launch-tokens:*` into `admin:launch-tokens:create` and `admin:apps:*`. Admin gets app management but not launch token creation by default | Fine-grained, but adds scope complexity |
 
-The answer depends on what matters more: developer convenience during bootstrapping, or a clean security model with no exceptions. Option B is probably the pragmatic choice — you get both, with a clear boundary between dev and production behavior.
+**Outcome:** Option A was chosen and is done. The route answers 404, every launch token now comes from an app inside its ceiling, and every agent belongs to an app. The scope name `admin:launch-tokens:*` was kept (TD-009), so despite its name it now guards only app registration and management.
 
 ---
 
@@ -387,7 +381,7 @@ The answer depends on what matters more: developer convenience during bootstrapp
 - Scopes are checked at four enforcement points: app→launch token, launch token→agent, agent→delegate, and every endpoint access
 - At every step, scope can never expand (same or narrower) — the attenuation invariant
 - Admin scopes (`admin:*:*`), app scopes (`app:*:*`), and task scopes are three distinct families
-- The admin launch token path bypasses EP1 (no ceiling check) — this is a known design question (TD-013), not a bug
+- The operator can no longer create launch tokens: the admin route that bypassed EP1 was removed (TD-013, closed December 2026), so every launch token passes the app's ceiling check
 
 ---
 

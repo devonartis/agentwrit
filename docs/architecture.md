@@ -46,7 +46,7 @@ flowchart TB
         end
 
         subgraph Domain["Domain Layer"]
-            ADMIN_PKG["admin\nAdminSvc + AdminHdl\nLaunch tokens\nAdmin auth"]
+            ADMIN_PKG["admin\nAdminSvc + AdminHdl\nApp management\nAdmin auth"]
             APP_PKG["app\nAppSvc + AppHdl\nApp registration\nApp auth"]
             DELEG["deleg\nDelegSvc\nScope-attenuated\ndelegation"]
             REVOKE["revoke\nRevSvc\n4-level revocation"]
@@ -81,7 +81,7 @@ agentwrit/
 |   |   |-- token.go              # token release command
 |   |   +-- output.go            # Table and JSON output helpers
 |-- internal/
-|   |-- admin/                   # Admin auth, launch tokens
+|   |-- admin/                   # Admin auth, app management
 |   |-- app/                     # App registration, app auth
 |   |-- audit/                   # Hash-chained audit trail
 |   |-- authz/                   # Bearer middleware, scope checking, rate limiter
@@ -112,7 +112,7 @@ Each service is initialized in `cmd/broker/main.go` with explicit constructor in
 |---|---|---|
 | `token` | `cfg`, `keystore` | Config (TTLs, issuer), Ed25519 key pair, revoker interface |
 | `identity` | `store`, `token`, `audit` | Nonce storage, JWT issuance, audit recording |
-| `admin` | `token`, `store`, `audit` | JWT issuance, app/launch-token persistence, audit |
+| `admin` | `token`, `store`, `audit` | JWT issuance, app persistence, audit |
 | `app` | `store`, `token`, `audit` | App persistence, JWT issuance, audit |
 | `authz` | `token`, `revoke`, `audit` | Token verification, revocation checks, scope violation audit |
 | `deleg` | `token`, `store`, `audit`, `keystore` | JWT issuance, chain persistence, audit, signing key |
@@ -155,7 +155,7 @@ Request → RequestID → Logging → MaxBytesBody → SecurityHeaders → [Rout
 
   Public routes:      → Handler (health, challenge, metrics, validate)
   Auth routes:        → ValMw.Wrap → Handler (renew, delegate, release)
-  Admin scope routes: → ValMw.Wrap → RequireScope → Handler (revoke, audit, apps, launch-tokens)
+  Admin scope routes: → ValMw.Wrap → RequireScope → Handler (revoke, audit, apps)
   Rate-limited:       → RateLimiter → Handler (admin/auth, app/auth)
   Registration:       → Handler (launch token validated in body, not Bearer)
 ```
@@ -264,7 +264,7 @@ flowchart LR
 
     MUX --> AUDIT_W["ValMw.Wrap"] --> AUDIT_C["ValMw\n.RequireScope"] --> AUDIT_H["Audit Handler\n(audit/events)"]
 
-    MUX --> SCOPE_W["ValMw.Wrap"] --> SCOPE_C["ValMw\n.RequireScope /\n.RequireAnyScope"] --> ADMIN_H["Scoped POST Handlers\n(revoke, launch-tokens,\nadmin/apps)"]
+    MUX --> SCOPE_W["ValMw.Wrap"] --> SCOPE_C["ValMw\n.RequireScope /\n.RequireAnyScope"] --> ADMIN_H["Scoped POST Handlers\n(revoke, app/launch-tokens,\nadmin/apps)"]
 
     MUX --> RL["RateLimiter\n.Wrap"] --> RL_H["Rate-Limited\n(admin/auth,\napp/auth)"]
 
@@ -286,7 +286,6 @@ flowchart LR
 | `POST /v1/revoke` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`admin:revoke:*`) -> Handler |
 | `GET /v1/audit/events` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`admin:audit:*`) -> Handler |
 | `POST /v1/admin/auth` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> RateLimiter(5/s, burst 10) -> Handler |
-| `POST /v1/admin/launch-tokens` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`admin:launch-tokens:*`) -> Handler |
 | `POST /v1/app/launch-tokens` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`app:launch-tokens:*`) -> Handler |
 | `POST /v1/admin/apps` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`admin:launch-tokens:*`) -> Handler |
 | `GET /v1/admin/apps` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> ValMw.RequireScope(`admin:launch-tokens:*`) -> Handler |
@@ -324,7 +323,7 @@ These are explicit trust boundaries and limitations of the current implementatio
 
 - **Nonce window is 30 seconds.** Nonces expire after 30 seconds. Agents must complete the challenge-response flow within this window. Clock skew between agent and broker can cause failures.
 
-- **Admin secret is the root of trust.** `AA_ADMIN_SECRET` is the single shared secret that bootstraps the entire system. If compromised, an attacker can issue arbitrary launch tokens and app credentials.
+- **Admin secret is the root of trust.** `AA_ADMIN_SECRET` is the single shared secret that bootstraps the entire system. If compromised, an attacker can register apps with any scope ceiling and so obtain app credentials that create launch tokens.
 
 ---
 

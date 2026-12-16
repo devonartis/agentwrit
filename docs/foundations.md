@@ -8,7 +8,7 @@ Without tokens, the flow looks like this:
 
 ```
 Request 1: "I'm the admin, here's my secret. Give me the app list."
-Request 2: "I'm the admin, here's my secret. Create this launch token."
+Request 2: "I'm the admin, here's my secret. Register this app."
 Request 3: "I'm the admin, here's my secret. Revoke this agent."
 ```
 
@@ -19,7 +19,7 @@ With tokens:
 ```
 Request 1: "Here's my secret." → Server verifies → "Here's your token (valid 5 minutes)."
 Request 2: "Here's my token. Give me the app list." → Server checks token → Done.
-Request 3: "Here's my token. Create this launch token." → Server checks token → Done.
+Request 3: "Here's my token. Register this app." → Server checks token → Done.
 Request 4: "Here's my token. Revoke this agent." → Server checks token → Done.
 ```
 

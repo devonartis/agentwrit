@@ -17,8 +17,9 @@ import (
 // An agent presents a launch token, a signed challenge (proving it holds an
 // Ed25519 private key), and its requested scopes. If the launch token is valid
 // and the scopes fit within the token's ceiling, the agent gets a short-lived
-// JWT. This is the only way agents get credentials — there's no direct admin
-// path to issue agent tokens (see TD-013 for why that matters).
+// JWT. This is the only way agents get credentials, and launch tokens come
+// only from a registered app inside its ceiling, so every agent belongs to an
+// app (RM-ADMIN-LT).
 type RegHdl struct {
 	idSvc *identity.IdSvc
 }

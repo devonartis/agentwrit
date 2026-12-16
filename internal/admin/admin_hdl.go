@@ -20,13 +20,12 @@ import (
 
 const hdlCmp = "AdminHdl"
 
-// AdminHdl serves admin auth and launch token creation. Two separate routes
-// hit the same handleCreateLaunchToken handler because both admin and apps
-// can create launch tokens — but with different trust levels. Admin callers
-// have no scope ceiling (they're the operator). App callers are constrained
-// by the app's scope ceiling set at registration, enforced in the handler
-// via authz.ScopeIsSubset. This is the key security boundary for the
-// app→agent delegation chain (see TD-013 for the admin bypass design question).
+// AdminHdl serves operator sign-in (POST /v1/admin/auth) and app launch-token
+// creation (POST /v1/app/launch-tokens). Only apps create launch tokens, each
+// held to the scope ceiling the operator set when registering the app,
+// enforced in the handler via authz.ScopeIsSubset. That ceiling is the key
+// security boundary between an app and the agents it invites. The operator's
+// own launch-token route had no ceiling and was removed (RM-ADMIN-LT, TD-013).
 type AdminHdl struct {
 	adminSvc    *AdminSvc
 	valMw       *authz.ValMw
@@ -59,9 +58,11 @@ func NewAdminHdl(adminSvc *AdminSvc, valMw *authz.ValMw, auditLog *audit.AuditLo
 func (h *AdminHdl) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /v1/admin/auth",
 		h.rateLimiter.Wrap(http.HandlerFunc(h.handleAuth)))
-	mux.Handle("POST /v1/admin/launch-tokens",
-		h.valMw.Wrap(h.valMw.RequireScope("admin:launch-tokens:*",
-			http.HandlerFunc(h.handleCreateLaunchToken))))
+	// Only apps create launch tokens. There is deliberately no operator route
+	// (POST /v1/admin/launch-tokens was removed, RM-ADMIN-LT): it skipped every
+	// app's scope ceiling (TD-013). The operator token keeps
+	// admin:launch-tokens:* (spec D3): despite its name it now guards only the
+	// app-management routes (see app.AppHdl, TD-009).
 	mux.Handle("POST /v1/app/launch-tokens",
 		h.valMw.Wrap(h.valMw.RequireScope("app:launch-tokens:*",
 			http.HandlerFunc(h.handleCreateLaunchToken))))
@@ -140,15 +141,33 @@ func (h *AdminHdl) handleAuth(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// handleCreateLaunchToken — POST /v1/admin/launch-tokens (admin) and
-// POST /v1/app/launch-tokens (app). Same handler, different trust: admin
-// callers pass through unconstrained, app callers have their requested
-// scopes checked against the app's scope ceiling. If an app tries to
-// create a launch token exceeding its ceiling, we deny and audit it.
+// handleCreateLaunchToken — POST /v1/app/launch-tokens. Called by: a
+// registered app (token subject "app:<id>", scope app:launch-tokens:*) to
+// invite one of its own agents. The route's RequireScope also checks the caller
+// kind (P0-6), so the operator and agents never reach this handler. Every
+// launch token is held to the calling app's scope ceiling; a request beyond it
+// is refused and audited. The operator's own route (POST
+// /v1/admin/launch-tokens) skipped that ceiling and was removed (RM-ADMIN-LT,
+// settles TD-013): the operator registers an app and the app invites agents.
 func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Request) {
 	claims := authz.ClaimsFromContext(r.Context())
 	if claims == nil {
 		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "missing authentication", r.URL.Path)
+		return
+	}
+
+	// Only an app creates launch tokens (RM-ADMIN-LT). RequireScope's caller-kind
+	// lock already turns away everyone else on the one route that mounts this
+	// handler; this check states the rule here too, so the handler never issues
+	// a launch token to a non-app caller even if it is mounted elsewhere.
+	if !strings.HasPrefix(claims.Sub, "app:") {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
+				fmt.Sprintf("launch token denied for caller=%s reason=not an app", claims.Sub),
+				audit.WithOutcome("denied"))
+		}
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
+			"launch tokens can only be created by an app", r.URL.Path)
 		return
 	}
 
@@ -158,8 +177,6 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "malformed JSON body", r.URL.Path)
 		return
 	}
-
-	var appID string
 
 	// No launch token may carry an operator (admin:) or app (app:) permission,
 	// whoever asks (P0-6): an agent registered with one could act as the
@@ -178,25 +195,25 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	// If caller is an app, enforce scope ceiling.
-	if strings.HasPrefix(claims.Sub, "app:") {
-		appID = strings.TrimPrefix(claims.Sub, "app:")
-		appRec, err := h.store.GetAppByID(appID)
-		if err != nil {
-			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "app not found", r.URL.Path)
-			return
+	// Every caller is an app (checked above), so the app's limit is always
+	// checked: there is no unchecked path left. A subject that names no stored
+	// app is refused here.
+	appID := strings.TrimPrefix(claims.Sub, "app:")
+	appRec, err := h.store.GetAppByID(appID)
+	if err != nil {
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "app not found", r.URL.Path)
+		return
+	}
+	if !authz.ScopeIsSubset(req.AllowedScope, appRec.ScopeCeiling) {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventScopeCeilingExceeded, claims.Sub, "", "",
+				fmt.Sprintf("app=%s requested=%v ceiling=%v", appID, req.AllowedScope, appRec.ScopeCeiling),
+				audit.WithOutcome("denied"))
 		}
-		if !authz.ScopeIsSubset(req.AllowedScope, appRec.ScopeCeiling) {
-			if h.auditLog != nil {
-				h.auditLog.Record(audit.EventScopeCeilingExceeded, claims.Sub, "", "",
-					fmt.Sprintf("app=%s requested=%v ceiling=%v", appID, req.AllowedScope, appRec.ScopeCeiling),
-					audit.WithOutcome("denied"))
-			}
-			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
-				fmt.Sprintf("requested scopes exceed app ceiling; allowed: %v", appRec.ScopeCeiling),
-				r.URL.Path)
-			return
-		}
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
+			fmt.Sprintf("requested scopes exceed app ceiling; allowed: %v", appRec.ScopeCeiling),
+			r.URL.Path)
+		return
 	}
 
 	resp, err := h.adminSvc.CreateLaunchToken(req, claims.Sub, appID)
