@@ -94,7 +94,7 @@ LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
   -d '{
     "agent_name": "demo-agent",
     "allowed_scope": ["read:data:*"],
-    "ttl": 300
+    "ttl": 30
   }' | jq -r '.launch_token')
 
 echo "Launch token: ${LAUNCH_TOKEN:0:20}..."

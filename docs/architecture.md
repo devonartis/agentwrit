@@ -197,7 +197,7 @@ sequenceDiagram
     ID->>S: 4. ConsumeNonce(nonce)
     ID->>ID: 5. Decode base64 public key (32 bytes)
     ID->>ID: 6. ed25519.Verify(pubKey, nonce, sig)
-    ID->>S: 7. ConsumeLaunchToken() if single-use
+    ID->>S: 7. ConsumeLaunchToken() (always)
     ID->>ID: 8. NewSpiffeId(domain, orch, task, instance)
     ID->>TK: 9. Issue(sub=spiffeID, scope, ttl)
     TK-->>ID: {access_token, expires_in}

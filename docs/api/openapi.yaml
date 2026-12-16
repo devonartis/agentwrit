@@ -353,6 +353,8 @@ paths:
         Only app tokens may call it (the operator's own launch-token route was removed
         in December 2026 and answers 404), and admin: or app: scopes can never
         be put in a launch token (403 forbidden), even if a stored ceiling holds one.
+        A launch token lives at most 30 seconds and works once: a ttl outside 1 to 30,
+        or single_use false, is refused with 400 invalid_request.
       operationId: createLaunchTokenApp
       security:
         - bearerAuth: ["app:launch-tokens:*"]
@@ -995,9 +997,13 @@ components:
           description: Scopes the agent is allowed to request (e.g., ["*:*:*"])
         ttl:
           type: integer
+          minimum: 1
+          maximum: 30
+          default: 30
           description: >
-            Token lifetime in seconds. If omitted, uses the broker default.
-            Capped by AA_MAX_TTL if set.
+            Launch token lifetime in seconds, 1 to 30 (default 30). A value above 30,
+            0 or negative is refused with 400 ("ttl must be between 1 and 30 seconds"),
+            never shortened.
         max_ttl:
           type: integer
           description: >
@@ -1005,10 +1011,11 @@ components:
             Overrides AA_MAX_TTL if set.
         single_use:
           type: boolean
+          default: true
           description: >
-            If true (default), the launch token can only be consumed once.
-            If false, the token can register multiple agents until it expires.
-            Omit to use the default (true).
+            Launch tokens are always single use: the first successful registration
+            consumes it. Omit it or send true; false is refused with 400 ("launch tokens
+            are single use; single_use:false is not allowed"). One launch token per agent.
 
     CreateLaunchTokenResponse:
       type: object

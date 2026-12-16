@@ -134,7 +134,7 @@ pub_b64 = base64.b64encode(pub_raw).decode()
 
 **Possible reasons:**
 - The launch token has expired. Default launch token TTL is 30 seconds.
-- The launch token was already consumed (it is single-use by default).
+- The launch token was already consumed (every launch token works once).
 - The launch token string was copied incorrectly.
 
 **Fix:** Create a new launch token from your app. Only a registered app can create one; the operator route `POST /v1/admin/launch-tokens` was removed and answers 404. If you do not have an app yet, the operator registers one first:
