@@ -21,6 +21,25 @@ set -euo pipefail
 # Install (one-time per clone):
 #   git config core.hooksPath .githooks
 
+# ── No commits on develop or main (issue #129) ────────────────────────────
+# develop and main change only through a GitHub pull request, where CI and the
+# owner's review run. GitHub's protection does not stop administrators, and the
+# agents work through the owner's administrator account, so this is the local
+# guard. Owner, 2026-12-17: "Don't do the work on Deb." pre-push refuses direct
+# pushes to these branches too. `--no-verify` skips both (known gap, story S9).
+BRANCH=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+if [[ "$BRANCH" == "develop" || "$BRANCH" == "main" ]]; then
+  echo ""
+  echo "ERROR: refusing commit — you are on '$BRANCH'."
+  echo ""
+  echo "Work never happens on develop or main; they change only by pull request."
+  echo "Move this work to its own branch cut from develop (your changes come with you):"
+  echo ""
+  echo "  git switch -c <fix|feature|chore|docs>/<short-name>"
+  echo ""
+  exit 1
+fi
+
 # List cached (tracked) files that also match .gitignore patterns.
 # Non-empty output = someone force-added a gitignored path and is about to commit it.
 TRACKED_IGNORED=$(git ls-files -c --exclude-standard --ignored 2>/dev/null || true)
