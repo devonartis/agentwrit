@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Dev guard — no commits on, or direct pushes to, develop and main (2026-12-17)
+
+- `.githooks/pre-commit` refuses a commit while `develop` or `main` is checked out and says to move the work to a branch cut from `develop`.
+- `.githooks/pre-push` refuses a push that would update or delete `develop` or `main` on any remote: they change only by pull request. Pushing and deleting ordinary branches is unchanged.
+- Both run only where `core.hooksPath` is `.githooks`, and `--no-verify` skips them; GitHub's branch protection is the real lock. Stories: `tests/protect-develop-main/`.
+
 ### CI — docs-only changes skip the code checks; docs branches carry docs only (2026-12-17)
 
 - A new first CI job, `changes`, looks at which files a PR or push changes. If every changed file is a `*.md` file or sits under `docs/`, the build, vet, lint, format, unit tests, race tests, gosec, govulncheck, go-mod-verify, Docker build, smoke test and SBOM jobs are skipped. Any other file (Go code, including a comment change; scripts; `.github/`; `Dockerfile`; `go.mod`) runs the full set. A brand-new branch push or a diff CI cannot read also runs the full set.
