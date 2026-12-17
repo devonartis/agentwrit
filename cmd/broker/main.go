@@ -18,9 +18,9 @@
 //	GET    /v1/challenge               – obtain a cryptographic nonce (public)
 //	POST   /v1/register                – agent registration (launch-token auth)
 //	POST   /v1/token/validate          – verify a token (public)
-//	POST   /v1/token/renew             – renew a token (Bearer auth)
-//	POST   /v1/token/release           – agent self-revocation (Bearer auth)
-//	POST   /v1/delegate                – scope-attenuated delegation (Bearer auth)
+//	POST   /v1/token/renew             – renew a token (Bearer auth + DPoP key proof, P0-2)
+//	POST   /v1/token/release           – agent self-revocation (Bearer auth; DPoP key proof for agent tokens bound to a key)
+//	POST   /v1/delegate                – scope-attenuated delegation (Bearer auth; DPoP key proof for agent tokens bound to a key)
 //	POST   /v1/revoke                  – revoke tokens (admin scope)
 //	GET    /v1/audit/events            – query audit trail (admin scope)
 //	POST   /v1/admin/auth              – admin authentication (public)
@@ -152,14 +152,18 @@ func main() {
 	// Middleware
 	valMw := authz.NewValMw(tknSvc, revSvc, auditLog, c.Audience)
 
+	// Proof of the agent's key on renew, release and delegate (P0-2). One
+	// checker for the three routes, so a proof id used on one is used on all.
+	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now)
+
 	// Handlers
 	challengeHdl := handler.NewChallengeHdl(sqlStore)
 	regHdl := handler.NewRegHdl(idSvc)
 	valHdl := handler.NewValHdl(tknSvc, revSvc)
-	renewHdl := handler.NewRenewHdl(tknSvc, auditLog)
+	renewHdl := handler.NewRenewHdl(tknSvc, auditLog, keyProof)
 	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog)
-	releaseHdl := handler.NewReleaseHdl(revSvc, auditLog)
-	delegHdl := handler.NewDelegHdl(delegSvc)
+	releaseHdl := handler.NewReleaseHdl(revSvc, auditLog, keyProof)
+	delegHdl := handler.NewDelegHdl(delegSvc, keyProof)
 	auditHdl := handler.NewAuditHdl(auditLog)
 	healthHdl := handler.NewHealthHdl(version, auditLog, sqlStore)
 	metricsHdl := handler.NewMetricsHdl()
@@ -214,6 +218,10 @@ func main() {
 			}
 			if n := sqlStore.ExpireAgents(); n > 0 {
 				obs.Ok("BROKER", "agent-expiry", "expired agents", fmt.Sprintf("count=%d", n))
+			}
+			// Key-proof ids are kept 30 s (P0-2); drop the passed ones.
+			if n := sqlStore.PruneProofIDs(time.Now()); n > 0 {
+				obs.Ok("BROKER", "proof-id-pruner", "pruned used key-proof ids", fmt.Sprintf("count=%d", n))
 			}
 		}
 	}()

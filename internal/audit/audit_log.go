@@ -42,6 +42,7 @@ const (
 	EventTokenRenewed                   = "token_renewed"
 	EventTokenReleased                  = "token_released"
 	EventTokenRenewalFailed             = "token_renewal_failed"
+	EventKeyProofFailed                 = "key_proof_failed" // renew, release or delegate refused: no valid proof of the agent's key (P0-2); see authz.KeyProofChecker
 	EventDelegationCreated              = "delegation_created"
 	EventResourceAccessed               = "resource_accessed"
 	EventTokenAuthFailed                = "token_auth_failed"

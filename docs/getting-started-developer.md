@@ -15,7 +15,7 @@ Before you write any code, here is what already happened:
 The registration flow gives you full control over your keys. You manage the cryptographic operations explicitly:
 - **App** (registered by the operator) creates a launch token with allowed scopes
 - **Developer** uses the launch token to register and get tokens
-- **Developer** holds their own Ed25519 keys
+- **Developer** holds their own Ed25519 keys, for as long as the agent runs: the token names the key, and renew, release and delegate need a proof signed with it ([Key Proof](#key-proof-keep-your-key))
 
 ## What You Need
 
@@ -26,7 +26,7 @@ The registration flow gives you full control over your keys. You manage the cryp
   - Python 3.8+ with `requests` and `cryptography`
   - Go 1.24+ with the standard library
 
-The [AgentWrit Python SDK](python-sdk.md) handles the full agent lifecycle. This guide covers the raw HTTP API for any language.
+The [AgentWrit Python SDK](python-sdk.md) handles the full agent lifecycle (its v0.3.0 does not send the key proof yet; see that page). This guide covers the raw HTTP API for any language.
 
 ---
 
@@ -367,6 +367,63 @@ function scopeCovers(allowed: string[], required: string): boolean {
 
 Tokens are short-lived (default 5 minutes). Renew before expiry to avoid interruption. When your task completes, you can optionally release the token to signal completion.
 
+### Key Proof (keep your key)
+
+Your token names the key you registered with (`cnf.jkt`). Release, renewal and delegation need, beside the Bearer token, a fresh proof signed with that key in a `DPoP` header, so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Keep `private_key` from registration for as long as the agent runs, and build a new proof for every call (one use, one token, one route, 30 seconds). Full rules: [API: Key proof](api.md#key-proof-dpop-header).
+
+```python
+import base64, hashlib, json, secrets, time
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+def b64url(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+def dpop_proof(private_key, method, url, access_token):
+    """Key proof for one call: method + full URL + the Bearer token it goes with."""
+    x = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    header = {"typ": "dpop+jwt", "alg": "EdDSA",
+              "jwk": {"kty": "OKP", "crv": "Ed25519", "x": b64url(x)}}
+    payload = {"jti": secrets.token_hex(16), "htm": method, "htu": url,
+               "iat": int(time.time()),
+               "ath": b64url(hashlib.sha256(access_token.encode()).digest())}
+    signing_input = (b64url(json.dumps(header).encode()) + "." +
+                     b64url(json.dumps(payload).encode()))
+    return signing_input + "." + b64url(private_key.sign(signing_input.encode()))
+```
+
+The same in Go (standard library only):
+
+```go
+// dpopProof builds a key proof for one call, signed with the agent's registered key.
+func dpopProof(priv ed25519.PrivateKey, method, url, token string) (string, error) {
+	enc := base64.RawURLEncoding
+	pub := priv.Public().(ed25519.PublicKey)
+	header, err := json.Marshal(map[string]any{
+		"typ": "dpop+jwt", "alg": "EdDSA",
+		"jwk": map[string]string{"kty": "OKP", "crv": "Ed25519", "x": enc.EncodeToString(pub)},
+	})
+	if err != nil {
+		return "", err
+	}
+	jti := make([]byte, 16)
+	if _, err := rand.Read(jti); err != nil {
+		return "", err
+	}
+	ath := sha256.Sum256([]byte(token))
+	payload, err := json.Marshal(map[string]any{
+		"jti": hex.EncodeToString(jti), "htm": method, "htu": url,
+		"iat": time.Now().Unix(), "ath": enc.EncodeToString(ath[:]),
+	})
+	if err != nil {
+		return "", err
+	}
+	input := enc.EncodeToString(header) + "." + enc.EncodeToString(payload)
+	return input + "." + enc.EncodeToString(ed25519.Sign(priv, []byte(input))), nil
+}
+```
+
+A refused proof answers 401 with `error_code` `invalid_key_proof` and leaves the token as it was; see [Troubleshooting](troubleshooting.md).
+
 ### Token Release
 
 When your agent completes its task, call the release endpoint to signal completion. This is optional but recommended for:
@@ -380,11 +437,13 @@ import requests
 
 BROKER = "https://broker.internal.company.com"
 
-def release_token(broker, token):
-    """Signal token release when task completes."""
+def release_token(broker, token, private_key):
+    """Signal token release when task completes (with key proof)."""
+    url = f"{broker}/v1/token/release"
     resp = requests.post(
-        f"{broker}/v1/token/release",
-        headers={"Authorization": f"Bearer {token}"}
+        url,
+        headers={"Authorization": f"Bearer {token}",
+                 "DPoP": dpop_proof(private_key, "POST", url, token)}
     )
 
     if resp.status_code == 204:
@@ -393,20 +452,26 @@ def release_token(broker, token):
         print(f"Release failed: {resp.status_code}")
 
 # When your task is done
-release_token(BROKER, your_token)
+release_token(BROKER, your_token, private_key)
 ```
 
-Response: 204 No Content (or 401 if token is invalid/expired).
+Response: 204 No Content (or 401 if token is invalid/expired, or 401 `invalid_key_proof` if the proof is missing or invalid; then the token is not released).
 
 ### Token Release in Go
 
 ```go
-func releaseToken(brokerURL, token string) error {
-	req, err := http.NewRequest(http.MethodPost, brokerURL+"/v1/token/release", nil)
+func releaseToken(brokerURL, token string, priv ed25519.PrivateKey) error {
+	url := brokerURL + "/v1/token/release"
+	proof, err := dpopProof(priv, http.MethodPost, url, token)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("DPoP", proof)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -434,11 +499,13 @@ import time
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://broker.internal.company.com")
 
-def renew_token(broker, token):
-    """Renew a token before it expires."""
+def renew_token(broker, token, private_key):
+    """Renew a token before it expires (with key proof)."""
+    url = f"{broker}/v1/token/renew"
     resp = requests.post(
-        f"{broker}/v1/token/renew",
-        headers={"Authorization": f"Bearer {token}"},
+        url,
+        headers={"Authorization": f"Bearer {token}",
+                 "DPoP": dpop_proof(private_key, "POST", url, token)},
     )
     resp.raise_for_status()
     return resp.json()
@@ -455,7 +522,7 @@ while True:
     time.sleep(ttl * 0.8)
 
     try:
-        data = renew_token(BROKER, token)
+        data = renew_token(BROKER, token, private_key)
         token = data["access_token"]
         ttl = data["expires_in"]
         print(f"Renewed, new TTL: {ttl}s")
@@ -477,14 +544,14 @@ sequenceDiagram
     App->>B: POST /v1/register<br/>(initial registration)
     B-->>App: token (TTL=300s)
     Note over App: Work for 240s (80% of 300)
-    App->>B: POST /v1/token/renew<br/>Authorization: Bearer <token>
+    App->>B: POST /v1/token/renew<br/>Authorization: Bearer <token><br/>DPoP: <key proof>
     B-->>App: new token (TTL=300s)
     Note over App: Work for 240s
-    App->>B: POST /v1/token/renew
+    App->>B: POST /v1/token/renew (with key proof)
     B-->>App: new token (TTL=300s)
 ```
 
-If renewal fails with 401 or 403, your token was expired or revoked, or your session has reached its end. Re-register with a new launch token from your app to get a fresh token.
+If renewal fails with 401 `invalid_key_proof`, the proof was refused and your token is unchanged: build a fresh proof and retry. If renewal fails with another 401 or a 403, your token was expired or revoked, or your session has reached its end. Re-register with a new launch token from your app to get a fresh token.
 
 Renewal does not go on forever. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default, the token's `session_exp` claim). Near the end a renewed token is shorter than usual, so always use the returned `expires_in`. Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"` and your current token keeps working until then. Registering again with a new launch token starts a new session.
 
@@ -496,12 +563,18 @@ type renewResp struct {
 	ExpiresIn   int    `json:"expires_in"`
 }
 
-func renewToken(brokerURL, token string) (*renewResp, error) {
-	req, err := http.NewRequest(http.MethodPost, brokerURL+"/v1/token/renew", nil)
+func renewToken(brokerURL, token string, priv ed25519.PrivateKey) (*renewResp, error) {
+	url := brokerURL + "/v1/token/renew"
+	proof, err := dpopProof(priv, http.MethodPost, url, token)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("DPoP", proof)
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -521,14 +594,14 @@ func renewToken(brokerURL, token string) (*renewResp, error) {
 	return &out, nil
 }
 
-func renewalLoop(brokerURL, token string, ttl int) error {
+func renewalLoop(brokerURL, token string, ttl int, priv ed25519.PrivateKey) error {
 	currentToken := token
 	currentTTL := ttl
 
 	for {
 		time.Sleep(time.Duration(float64(currentTTL) * 0.8 * float64(time.Second)))
 
-		renewed, err := renewToken(brokerURL, currentToken)
+		renewed, err := renewToken(brokerURL, currentToken, priv)
 		if err != nil {
 			return err
 		}
@@ -599,12 +672,30 @@ console.log(`Registered as ${agent_id}, token expires in ${expires_in}s`);
 ### Token Renewal
 
 ```typescript
+import nacl from "tweetnacl";
+import { createHash, randomBytes } from "node:crypto";
+
 const BROKER = process.env.AGENTWRIT_BROKER_URL || "https://broker.internal.company.com";
 
+const b64url = (b: Uint8Array) => Buffer.from(b).toString("base64url");
+
+// Key proof (DPoP header) for one call, signed with the key pair `kp` from registration.
+function dpopProof(kp: nacl.SignKeyPair, method: string, url: string, token: string): string {
+  const header = { typ: "dpop+jwt", alg: "EdDSA", jwk: { kty: "OKP", crv: "Ed25519", x: b64url(kp.publicKey) } };
+  const payload = {
+    jti: randomBytes(16).toString("hex"), htm: method, htu: url,
+    iat: Math.floor(Date.now() / 1000),
+    ath: b64url(createHash("sha256").update(token).digest()),
+  };
+  const input = `${b64url(Buffer.from(JSON.stringify(header)))}.${b64url(Buffer.from(JSON.stringify(payload)))}`;
+  return `${input}.${b64url(nacl.sign.detached(Buffer.from(input), kp.secretKey))}`;
+}
+
 async function renewToken(broker: string, token: string) {
-  const resp = await fetch(`${broker}/v1/token/renew`, {
+  const url = `${broker}/v1/token/renew`;
+  const resp = await fetch(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${token}`, DPoP: dpopProof(kp, "POST", url, token) },
   });
   if (!resp.ok) throw new Error(`Renewal failed: ${resp.status}`);
   return resp.json();

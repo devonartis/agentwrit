@@ -10,9 +10,9 @@ Step-by-step instructions for AgentWrit workflows, organized by role.
 |------|----------|------|-----------|
 | Register Agent | `POST /v1/register` | Developer | Broker |
 | Validate a Token | `POST /v1/token/validate` | Developer | Broker |
-| Renew a Token | `POST /v1/token/renew` | Developer | Broker |
-| Release a Token | `POST /v1/token/release` | Developer | Broker |
-| Delegate a Token | `POST /v1/delegate` | Developer | Broker |
+| Renew a Token | `POST /v1/token/renew` (with key proof) | Developer | Broker |
+| Release a Token | `POST /v1/token/release` (with key proof) | Developer | Broker |
+| Delegate a Token | `POST /v1/delegate` (with key proof) | Developer | Broker |
 | Check Broker Health | `GET /v1/health` | Developer | Broker |
 | Authenticate as Admin | `POST /v1/admin/auth` | Operator | Broker |
 | Register App | `POST /v1/admin/apps` | Operator | Broker |
@@ -80,11 +80,13 @@ def register_agent(broker, launch_token, orch_id, task_id, requested_scope):
         "requested_scope": requested_scope,
     })
     reg_resp.raise_for_status()
-    return reg_resp.json()
+    # Keep the private key: the token names it, and renew, release and
+    # delegate need a proof signed with it (see "Build a key proof" below).
+    return reg_resp.json(), private_key
 
 # Register agent
 try:
-    data = register_agent(
+    data, private_key = register_agent(
         BROKER,
         launch_token="launch_token_from_operator",
         orch_id="orch-pipeline-001",
@@ -123,6 +125,36 @@ except requests.exceptions.HTTPError as e:
 
 ---
 
+### Build a Key Proof
+
+Renewing, releasing and delegating need, beside the Bearer token, a fresh proof signed with the private key the agent registered with, in a `DPoP` header. The token names that key (`cnf.jkt`), so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Build a new proof for every call: it works once (per broker process), for one token, on one route, for 30 seconds. Full rules: [API: Key proof](api.md#key-proof-dpop-header).
+
+**Python helper (used by the examples below):**
+
+```python
+import base64, hashlib, json, secrets, time
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+def b64url(b: bytes) -> str:
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+def dpop_proof(private_key, method, url, access_token):
+    """Key proof for one call: method + full URL + the Bearer token it goes with."""
+    x = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    header = {"typ": "dpop+jwt", "alg": "EdDSA",
+              "jwk": {"kty": "OKP", "crv": "Ed25519", "x": b64url(x)}}
+    payload = {"jti": secrets.token_hex(16), "htm": method, "htu": url,
+               "iat": int(time.time()),
+               "ath": b64url(hashlib.sha256(access_token.encode()).digest())}
+    signing_input = (b64url(json.dumps(header).encode()) + "." +
+                     b64url(json.dumps(payload).encode()))
+    return signing_input + "." + b64url(private_key.sign(signing_input.encode()))
+```
+
+**If the proof is refused:** 401 with `error_code` `invalid_key_proof` and header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. The token is not cancelled; fix the proof and retry. See [Troubleshooting](troubleshooting.md).
+
+---
+
 ### Release a Token
 
 Signal task completion by releasing your token. This is optional but creates an explicit audit trail entry.
@@ -136,23 +168,25 @@ import requests
 
 BROKER = "http://localhost:8080"
 
-def release_token(broker, token):
-    """Release a token when task is complete."""
+def release_token(broker, token, private_key):
+    """Release a token when task is complete (with key proof)."""
+    url = f"{broker}/v1/token/release"
     resp = requests.post(
-        f"{broker}/v1/token/release",
-        headers={"Authorization": f"Bearer {token}"}
+        url,
+        headers={"Authorization": f"Bearer {token}",
+                 "DPoP": dpop_proof(private_key, "POST", url, token)}
     )
 
     if resp.status_code == 204:
         return True
     elif resp.status_code == 401:
-        raise RuntimeError("Token invalid or expired")
+        raise RuntimeError(f"Token invalid or expired, or key proof refused: {resp.text}")
     else:
         raise RuntimeError(f"Release failed: {resp.status_code}")
 
 # When task completes
 try:
-    release_token(BROKER, your_token)
+    release_token(BROKER, your_token, private_key)
     print("Task completed and token released")
 except RuntimeError as e:
     print(f"Release failed: {e}")
@@ -166,6 +200,7 @@ except RuntimeError as e:
 |--------|---------|--------|
 | 204 | Success | Token has been released |
 | 401 | Token invalid or expired | Token cannot be released (already expired or revoked) |
+| 401 `invalid_key_proof` | Key proof missing or invalid | Token is still valid; send a fresh proof signed with the agent's key |
 
 ---
 
@@ -347,6 +382,8 @@ Renew a token before it expires. The renewed token has fresh timestamps but main
 
 **Renewal stops at the session end.** Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default); the token's `session_exp` claim says when. Near the end a renewed token is shorter than usual (`expires_in` tells you how long). Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"`; your current token keeps working until then. To carry on, ask your app for a new launch token and register again, which starts a new session.
 
+**Renewal needs a key proof** signed with the agent's registered key (see [Build a Key Proof](#build-a-key-proof)). The renewed token names the same key. A missing or invalid proof answers 401 `invalid_key_proof` and leaves the token as it was.
+
 **Python example (simple renewal):**
 
 ```python
@@ -354,13 +391,17 @@ import requests
 
 BROKER = "http://localhost:8080"
 
-def renew_token(broker, token):
-    """Renew a token. Returns new token data or raises on failure."""
+def renew_token(broker, token, private_key):
+    """Renew a token (with key proof). Returns new token data or raises on failure."""
+    url = f"{broker}/v1/token/renew"
     resp = requests.post(
-        f"{broker}/v1/token/renew",
-        headers={"Authorization": f"Bearer {token}"},
+        url,
+        headers={"Authorization": f"Bearer {token}",
+                 "DPoP": dpop_proof(private_key, "POST", url, token)},
     )
 
+    if resp.status_code == 401 and resp.json().get("error_code") == "invalid_key_proof":
+        raise RuntimeError("Key proof refused -- check the key and the clock, then retry")
     if resp.status_code == 401:
         raise RuntimeError("Token expired -- re-register to get a new one")
     if resp.status_code == 403:
@@ -373,7 +414,7 @@ def renew_token(broker, token):
 # Simple renewal
 token = "<your_current_access_token>"
 try:
-    data = renew_token(BROKER, token)
+    data = renew_token(BROKER, token, private_key)
     new_token = data["access_token"]
     new_ttl = data["expires_in"]
     print(f"Renewed. New TTL: {new_ttl}s")
@@ -393,9 +434,10 @@ BROKER = "http://localhost:8080"
 class TokenManager:
     """Manages token renewal for long-running tasks."""
 
-    def __init__(self, broker, token):
+    def __init__(self, broker, token, private_key):
         self.broker = broker
         self.token = token
+        self.private_key = private_key  # the key the agent registered with
         self.expires_at = 0
         self.lock = threading.Lock()
         self._renew_loop_thread = None
@@ -415,9 +457,11 @@ class TokenManager:
     def _refresh_token(self):
         """Refresh the token via renewal."""
         try:
+            url = f"{self.broker}/v1/token/renew"
             resp = requests.post(
-                f"{self.broker}/v1/token/renew",
-                headers={"Authorization": f"Bearer {self.token}"},
+                url,
+                headers={"Authorization": f"Bearer {self.token}",
+                         "DPoP": dpop_proof(self.private_key, "POST", url, self.token)},
                 timeout=5
             )
             if resp.status_code in (401, 403):
@@ -462,7 +506,7 @@ class TokenManager:
 # Usage
 # Assuming you already have a token from registration
 current_token = "<your_access_token>"
-manager = TokenManager(BROKER, current_token)
+manager = TokenManager(BROKER, current_token, private_key)
 manager.start_renewal_loop()
 
 # In your main loop, get the token whenever needed
@@ -486,6 +530,7 @@ manager.stop()
 
 ```typescript
 import fetch from 'node-fetch';
+import { createHash, randomBytes, sign, KeyObject } from 'node:crypto';
 
 const BROKER = "http://localhost:8080";
 
@@ -494,12 +539,29 @@ interface TokenData {
   expires_in: number;
 }
 
-type RegisterFresh = () => Promise<TokenData>;
+// registerFresh registers again and returns the new token and the key it registered with.
+type RegisterFresh = () => Promise<TokenData & { privateKey: KeyObject }>;
+
+const b64url = (b: Buffer) => b.toString('base64url');
+
+// Key proof (DPoP header) for one call, signed with the agent's registered Ed25519 key.
+function dpopProof(privateKey: KeyObject, method: string, url: string, token: string): string {
+  const { x } = privateKey.export({ format: 'jwk' }) as { x: string };
+  const header = { typ: 'dpop+jwt', alg: 'EdDSA', jwk: { kty: 'OKP', crv: 'Ed25519', x } };
+  const payload = {
+    jti: randomBytes(16).toString('hex'), htm: method, htu: url,
+    iat: Math.floor(Date.now() / 1000),
+    ath: b64url(createHash('sha256').update(token).digest()),
+  };
+  const input = `${b64url(Buffer.from(JSON.stringify(header)))}.${b64url(Buffer.from(JSON.stringify(payload)))}`;
+  return `${input}.${b64url(sign(null, Buffer.from(input), privateKey))}`;
+}
 
 class TokenManager {
   private broker: string;
   private registerFresh: RegisterFresh;
   private token: string | null = null;
+  private privateKey: KeyObject | null = null;
   private expiresAt: number = 0;
   private renewalTimer: NodeJS.Timeout | null = null;
 
@@ -520,12 +582,14 @@ class TokenManager {
   }
 
   private async refresh(): Promise<void> {
-    if (this.token) {
+    if (this.token && this.privateKey) {
       try {
-        const response = await fetch(`${this.broker}/v1/token/renew`, {
+        const url = `${this.broker}/v1/token/renew`;
+        const response = await fetch(url, {
           method: 'POST',
           headers: {
             'Authorization': `Bearer ${this.token}`,
+            'DPoP': dpopProof(this.privateKey, 'POST', url, this.token),
             'Content-Type': 'application/json',
           },
           signal: AbortSignal.timeout(5000),
@@ -557,6 +621,7 @@ class TokenManager {
     // orch_id, task_id, and requested_scope.
     const data = await this.registerFresh();
     this.token = data.access_token;
+    this.privateKey = data.privateKey;
     this.expiresAt = Date.now() / 1000 + data.expires_in;
   }
 
@@ -587,9 +652,10 @@ class TokenManager {
 }
 
 // Usage: wire in the same registration helper you use during startup.
-const registerFreshToken = async (): Promise<TokenData> => {
-  // This callback may need to fetch a fresh launch token if your launch
-  // tokens are single-use (the broker defaults to single_use=true).
+const registerFreshToken = async (): Promise<TokenData & { privateKey: KeyObject }> => {
+  // This callback needs a fresh launch token each time (launch tokens are
+  // single use). registerAgent must return the token and the private key it
+  // registered with: renewal proves that key.
   return registerAgent(BROKER, getLaunchToken(), "orch-001", "task-001", ["read:data:*"]);
 };
 
@@ -610,7 +676,8 @@ manager.stop();
 
 | Status | Meaning | Action |
 |--------|---------|--------|
-| 401 | Token expired, or issued before session ends existed | Re-run the full registration flow with a fresh launch token |
+| 401 | Token expired, or issued before session ends or key binding existed | Re-run the full registration flow with a fresh launch token |
+| 401 `invalid_key_proof` | Key proof missing or invalid (wrong key, old or reused proof, wrong URL, clock more than about 30 seconds off) | The token is still valid: build a fresh proof with the registered key and retry |
 | 403 | Session end reached (`"session limit reached; register again"`) | Expected for long work: get a new launch token from your app and register again; the current token works until `session_exp` |
 | 403 | Token revoked | Re-run the full registration flow with a fresh launch token; investigate with operator |
 | 502 | Broker unreachable | Retry with exponential backoff |
@@ -676,7 +743,7 @@ Delegation lets your agent issue a token to another registered agent with the sa
 
 The delegated token also never outlives yours: if you ask for a longer `ttl` than your token has left, you get what is left, and `expires_in` tells you how long it really is. You cannot delegate to yourself or back to an agent that handed this access to you, and a delegated token cannot be renewed — when the work needs more time, delegate again from your own (renewed) token.
 
-**What's happening:** Delegation creates a new token signed by the broker, with a reference back to your token in the delegation chain. This allows you to hand off work to another agent without exposing your full token. The chain is cryptographically verified; each entry's scope must be covered by the delegator's scope.
+**What's happening:** Delegation creates a new token signed by the broker, with a reference back to your token in the delegation chain. This allows you to hand off work to another agent without exposing your full token. The chain is cryptographically verified; each entry's scope must be covered by the delegator's scope. The call needs a key proof signed with your registered key ([Build a Key Proof](#build-a-key-proof)), and the new token names the receiving agent's registered key: only that agent can hand it on or release it.
 
 **Python example:**
 
@@ -685,11 +752,13 @@ import requests
 
 BROKER = "http://localhost:8080"
 
-def delegate_token(broker, my_token, delegate_agent_id, scope, ttl=60):
-    """Delegate a scope-attenuated token to another agent (equal or narrower)."""
+def delegate_token(broker, my_token, private_key, delegate_agent_id, scope, ttl=60):
+    """Delegate a scope-attenuated token to another agent (equal or narrower), with key proof."""
+    url = f"{broker}/v1/delegate"
     resp = requests.post(
-        f"{broker}/v1/delegate",
-        headers={"Authorization": f"Bearer {my_token}"},
+        url,
+        headers={"Authorization": f"Bearer {my_token}",
+                 "DPoP": dpop_proof(private_key, "POST", url, my_token)},
         json={
             "delegate_to": delegate_agent_id,
             "scope": scope,
@@ -717,6 +786,7 @@ try:
     result = delegate_token(
         BROKER,
         my_token,
+        private_key,  # the key you registered with
         delegate_agent_id,
         scope=["read:data:users"],  # Narrower than read:data:*
         ttl=60
@@ -761,6 +831,8 @@ JWT claims; it is not returned as a top-level JSON response field.
 
 ```typescript
 import fetch from 'node-fetch';
+import { KeyObject } from 'node:crypto';
+// dpopProof: the helper from the renewal example above.
 
 const BROKER = "http://localhost:8080";
 
@@ -778,14 +850,17 @@ interface DelegationResponse {
 async function delegateToken(
   broker: string,
   myToken: string,
+  privateKey: KeyObject,
   delegateAgentId: string,
   scope: string[],
   ttl: number = 60
 ): Promise<DelegationResponse> {
-  const response = await fetch(`${broker}/v1/delegate`, {
+  const url = `${broker}/v1/delegate`;
+  const response = await fetch(url, {
     method: 'POST',
     headers: {
       'Authorization': `Bearer ${myToken}`,
+      'DPoP': dpopProof(privateKey, 'POST', url, myToken),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -817,6 +892,7 @@ try {
   const result = await delegateToken(
     BROKER,
     "<your_access_token_with_read:data:*>",
+    privateKey,  // the key you registered with
     "spiffe://agentwrit.local/agent/orch-001/task-002/abc123",
     ["read:data:users"],
     60
@@ -850,6 +926,7 @@ try {
 | 403 | Scope escalation or widening attempted | Ensure delegated scope does not widen your scope (equal or narrower is accepted) |
 | 404 | Delegate agent not found in broker | Verify the agent's SPIFFE ID is correct and it has registered |
 | 401 | Your token is invalid or expired | Renew or re-register to get a fresh token |
+| 401 `invalid_key_proof` | Key proof missing or invalid | Build a fresh proof with your registered key and retry; no token was issued |
 
 ---
 
@@ -870,13 +947,16 @@ BROKER = "http://localhost:8080"
 def acquire_token(broker, launch_token_provider, orch_id, task_id, requested_scope):
     """Acquire a fresh token by re-running the full registration flow."""
     launch_token = launch_token_provider()
-    return register_agent(
+    data, _private_key = register_agent(
         broker,
         launch_token=launch_token,
         orch_id=orch_id,
         task_id=task_id,
         requested_scope=requested_scope,
     )
+    # This example only calls resource servers, so the key is not kept;
+    # keep it if the agent will renew, release or delegate.
+    return data
 
 def handle_token_expiration(broker_url, launch_token_provider, orch_id, task_id, scope):
     """Decorator: handle token expiration and retry requests."""
@@ -1817,6 +1897,7 @@ except Exception as e:
 | `agent_registered` | New agent registered with broker |
 | `launch_token_issued` | Launch token created by operator |
 | `launch_token_reused` | A used launch token was presented again (outcome `denied`; detail names the app); a likely leaked launch token |
+| `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route and the reason). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
 **Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute `SHA256(prev_hash | id | timestamp | event_type | agent_id | task_id | orch_id | detail)` for each event and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.

@@ -187,6 +187,8 @@ awrit token release --token <jwt>
 
 Release (self-revoke) an agent token. The token being released must be provided via the `--token` flag. This endpoint allows agents to revoke their own tokens or operators to test the release flow.
 
+**Key-bound agent tokens cannot be released with this command.** Since key binding, every agent token names the agent's key (`cnf.jkt`), and releasing it needs a proof signed with that key (see [API: Key proof](api.md#key-proof-dpop-header)). `awrit` does not hold the agent's key and sends no proof, so the broker answers 401 (`invalid_key_proof`) and the token stays valid. The agent releases its own token with a key proof; an operator who needs to cancel an agent token uses `awrit revoke --level token --target <jti>`. This command still releases tokens that name no key (agent tokens issued before key binding).
+
 When a token is released, it is added to the revocation list. Subsequent requests with that token are rejected (HTTP 403).
 
 Calling this endpoint multiple times with the same token is idempotent: the second and subsequent calls succeed with no additional side effects.
@@ -228,7 +230,7 @@ awrit token release --token "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiSldUIn0...."
 
 **API Endpoint:**
 
-`POST /v1/token/release`
+`POST /v1/token/release` (a key-bound agent token also needs a key proof, which `awrit` does not send)
 
 **Authentication:**
 
@@ -238,6 +240,7 @@ This endpoint uses the token being released as its credential (Bearer auth). Unl
 
 - `204 No Content` — Token released successfully (or already revoked)
 - `400 Bad Request` — Invalid or malformed token
+- `401 Unauthorized` (`invalid_key_proof`) — The token names the agent's key and no key proof was sent; the token is not released. Use `awrit revoke --level token --target <jti>`
 - `403 Forbidden` — Token has been revoked (when trying to use a revoked token for authentication)
 
 ---

@@ -898,3 +898,97 @@ func TestRegister_ReuseWithoutAppIDNamesNone(t *testing.T) {
 	}
 	checkReuseEvent(t, evts[0], "none", lt)
 }
+
+// TestRegister_BindsKey pins P0-2: the registered token names the key whose
+// signature registration just verified (cnf.jkt = RFC 7638 thumbprint), so
+// only the holder of that key can later renew, release or delegate it.
+// Security review M1: a key with no real private key behind it (small-order
+// points) can make a fixed signature verify, so the token's key binding would
+// mean nothing. Registration refuses such keys with the existing bad-key error.
+func TestRegister_RefusesUnusableKey(t *testing.T) {
+	idSvc, sqlStore, _ := setupIdSvc(t)
+	identityKey := append([]byte{1}, make([]byte, 31)...)
+	zeroKey := make([]byte, 32)
+	fixedSig := append(append([]byte{}, identityKey...), make([]byte, 32)...)
+	for _, tc := range []struct {
+		name string
+		key  []byte
+	}{{"identity key", identityKey}, {"all-zero key", zeroKey}} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Find a nonce the fixed signature verifies for with this key,
+			// so the refusal comes from the key check, not the signature.
+			var nonce string
+			for i := 0; i < 256 && nonce == ""; i++ {
+				n := sqlStore.CreateNonce()
+				nb, _ := hex.DecodeString(n)
+				if ed25519.Verify(tc.key, nb, fixedSig) {
+					nonce = n
+				}
+			}
+			if nonce == "" {
+				t.Fatal("no nonce verified the fixed signature; test setup broken")
+			}
+			lt := createLaunchToken(t, sqlStore, []string{"read:Customers:*"})
+			resp, err := idSvc.Register(RegisterReq{
+				LaunchToken: lt, Nonce: nonce,
+				PublicKey: base64.StdEncoding.EncodeToString(tc.key),
+				Signature: base64.StdEncoding.EncodeToString(fixedSig),
+				OrchID:    "orch-1", TaskID: "task-1", RequestedScope: []string{"read:Customers:1"},
+			})
+			if !errors.Is(err, ErrInvalidPublicKey) || resp != nil {
+				t.Fatalf("Register = %v, %v; want nil, ErrInvalidPublicKey", resp != nil, err)
+			}
+		})
+	}
+}
+
+func TestRegister_BindsKey(t *testing.T) {
+	idSvc, sqlStore, _ := setupIdSvc(t)
+	cases := []struct {
+		name      string
+		badSig    bool
+		wantError error
+	}{
+		{name: "first key"},
+		{name: "second key"},
+		{name: "signature from another key: no token", badSig: true, wantError: ErrInvalidSignature},
+	}
+	seen := map[string]bool{}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lt := createLaunchToken(t, sqlStore, []string{"read:Customers:*"})
+			nonce := sqlStore.CreateNonce()
+			agentPub, agentPriv, _ := ed25519.GenerateKey(rand.Reader)
+			pubB64, sigB64 := signNonce(t, nonce, agentPriv)
+			if tc.badSig {
+				_, otherPriv, _ := ed25519.GenerateKey(rand.Reader)
+				_, sigB64 = signNonce(t, nonce, otherPriv)
+			}
+			resp, err := idSvc.Register(RegisterReq{
+				LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
+				OrchID: "orch-1", TaskID: "task-1", RequestedScope: []string{"read:Customers:1"},
+			})
+			if tc.wantError != nil {
+				if !errors.Is(err, tc.wantError) || resp != nil {
+					t.Fatalf("Register = %v, %v; want nil, %v", resp, err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Register: %v", err)
+			}
+			claims, err := idSvc.tknSvc.Verify(resp.AccessToken)
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			want := token.Thumbprint(agentPub)
+			if claims.Cnf == nil || claims.Cnf.Jkt != want {
+				t.Fatalf("cnf = %+v, want jkt %q", claims.Cnf, want)
+			}
+			if seen[want] {
+				t.Errorf("two keys gave the same fingerprint %q", want)
+			}
+			seen[want] = true
+		})
+	}
+}
