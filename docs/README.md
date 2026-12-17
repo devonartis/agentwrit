@@ -58,16 +58,16 @@ Lookup documentation for endpoints, CLI commands, and internals.
 
 ---
 
-## Live Demos
+## Demos (on hold)
 
-See AgentWrit in action with the [Python SDK](python-sdk.md) demo applications:
+The two demo applications were built on the [Python SDK](python-sdk.md). They are on hold until the SDK is reworked:
 
 | Demo | What it shows |
 |------|-------------|
 | **[MedAssist AI](demos.md)** | Healthcare multi-agent pipeline — clinical, prescription, and billing agents operating under strict scope isolation with LLM tool-calling, delegation, and per-patient scoping |
 | **[Support Ticket Zero-Trust](demos.md)** | Three LLM-driven agents processing support tickets with broker-issued scoped credentials, streaming execution via SSE, and natural token expiry |
 
-Both demos run against a real AgentWrit broker and show the full credential lifecycle: agent registration, scope enforcement, delegation, renewal, release, and revocation.
+Once they are back, both show the full credential lifecycle: agent registration, scope enforcement, delegation, renewal, release, and revocation.
 
 ---
 
