@@ -17,7 +17,7 @@
 [![SPIFFE](https://img.shields.io/badge/Identity-SPIFFE-0F9D58)](https://spiffe.io/)
 
 > [!IMPORTANT]
-> **Building in public.** The broker core and [Python SDK](https://github.com/devonartis/agentwrit-python) are stable and in daily use. For anything non-lab, pin to a versioned tag like `v2.0.0` or a commit-pinned digest like `main-899e4ca3` — `:latest` moves with every `main` commit and will change without notice. Issues are welcome; external PRs are paused until the contribution workflow is ready. See [CHANGELOG.md](CHANGELOG.md) for what shipped recently.
+> **Building in public.** The broker is under active development and its security is still being hardened, so behaviour can change between releases. The Python SDK and its demos are on hold while they are reworked for these changes ([why](#sdks-and-demos)); use the [REST API](docs/api.md) in the meantime. For anything non-lab, pin to a versioned tag like `v2.0.0` or a commit-pinned digest like `main-899e4ca3` — `:latest` moves with every `main` commit and will change without notice. Issues are welcome; external PRs are paused until the contribution workflow is ready. See [CHANGELOG.md](CHANGELOG.md) for what shipped recently.
 
 ---
 
@@ -106,8 +106,7 @@ You now have a launch token. It expires 30 seconds after it is created and works
 
 | I want to... | Go to |
 |---|---|
-| Register an agent with this launch token (Python SDK) | [Python SDK →](docs/python-sdk.md) |
-| See the raw HTTP registration flow (curl + openssl) | [Getting Started walkthrough →](docs/getting-started-user.md) |
+| Register an agent with this launch token (curl + openssl) | [Getting Started walkthrough →](docs/getting-started-user.md) |
 | Build from source or use Docker Compose instead | [Other install options →](#other-install-options) |
 | Understand what just happened (auth model, SPIFFE IDs, scopes) | [Concepts →](docs/concepts.md) |
 
@@ -115,7 +114,7 @@ You now have a launch token. It expires 30 seconds after it is created and works
 
 ## How it works
 
-AgentWrit implements the [Ephemeral Agent Credentialing v1.3](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.3.md) security pattern — an 8-component architecture purpose-built for autonomous AI agents. The pattern was developed as part of the [AI Security Blueprints](https://github.com/devonartis/AI-Security-Blueprints) project and AgentWrit is its reference implementation.
+AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4-technical.md) security pattern (Technical Edition; a plain-language [Executive Edition](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4.md) covers the same pattern for leaders) — an 8-component architecture purpose-built for autonomous AI agents. The pattern was developed as part of the [AI Security Blueprints](https://github.com/devonartis/AI-Security-Blueprints) project and AgentWrit is its reference implementation.
 
 <p align="center">
   <img src="docs/diagrams/architecture-overview.svg" alt="AgentWrit Architecture Overview" width="100%">
@@ -148,49 +147,17 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.3](https://github.com
 
 ---
 
-## See it in action — MedAssist AI Demo
+## SDKs and demos
 
-The Python SDK includes **MedAssist AI**: a FastAPI web app where a local LLM dynamically creates broker agents with per-patient scoped credentials. You see scope enforcement, cross-patient denial, delegation, and audit — all in a real-time trace.
+> [!NOTE]
+> **The Python SDK and its demos (including MedAssist AI) are on hold while we rework them.** The broker now asks agents to prove they hold their own key before a token can be renewed, released or handed to another agent, so whoever copies a token cannot stretch its life or pass it on. The last published SDK (`agentwrit` 0.3.0 on PyPI) was built before that change: it can still register agents, but the broker refuses its renew, release and delegate calls. Rather than point you at something that half works, we no longer link to the SDK or its demos until they are rebuilt for the current broker. They will come back once the broker's security work settles.
 
-| What you'll see | What it proves |
-|---|---|
-| Agents spawn on demand per LLM tool call | Dynamic agent creation works |
-| Each agent scoped to one patient ID | Per-resource scope isolation |
-| LLM asks for wrong patient → `scope_denied` | Scope enforcement catches cross-boundary access |
-| Clinical agent delegates to prescription agent | Delegation with scope attenuation |
-| Tokens renew and release at end of encounter | Full lifecycle management |
+**What to use now:** the broker's [REST API](docs/api.md). The [Getting Started walkthrough](docs/getting-started-user.md) registers an agent and uses its token with curl and openssl; [Common Tasks](docs/common-tasks.md#build-a-key-proof) shows how to build the key proof, and the [API reference](docs/api.md#key-proof-dpop-header) explains what renew, release and delegate now require. For a working Python example of signing that proof, see the [key-proof test client](tests/p0-2-key-bound-tokens/client/README.md).
 
-**Run it:** [MedAssist AI demo →](docs/demos.md) · [Beginner's guide →](docs/demos.md) · [Presenter's guide →](docs/demos.md)
-
----
-
-## SDKs
-
-| Language | Repo | Install | Status |
-|----------|------|---------|--------|
-| **Python** | [agentwrit-python](docs/python-sdk.md) | `pip install agentwrit` | v0.3.0 — 15 acceptance tests passing |
-| **TypeScript** | Coming soon | — | Planned |
-
-```python
-from agentwrit import AgentWritApp
-
-# The SDK hides the Ed25519 challenge-response flow
-agent = AgentWritApp(broker_url="http://localhost:8080").register(
-    launch_token=LAUNCH_TOKEN,
-    task_id="read-customer-42",
-    requested_scope=["read:data:customers:42"],
-)
-
-# Use the token at your resource server
-response = httpx.get(url, headers=agent.bearer_header)
-
-# Done — release the credential
-agent.release()
-```
-
-> **Key proof:** renew, release and delegate now need a proof signed with the agent's own key (`DPoP` header), so a copied token cannot be renewed, released or handed on ([limits](docs/api.md#key-proof-limits)). The published Python SDK 0.3.0 does not send this proof yet: its `renew()`, `release()` and `delegate()` calls are refused (401 `invalid_key_proof`) until the SDK is updated. See [API: Key proof](docs/api.md#key-proof-dpop-header).
-
-**Full SDK docs:** [Python SDK →](docs/python-sdk.md)
+| Language | Status |
+|----------|--------|
+| **Python** | Being reworked for key proofs; not available for now |
+| **TypeScript** | Planned |
 
 ---
 
@@ -325,8 +292,6 @@ go test ./... -short       # Unit tests only
 | Follow common workflows | [Common Tasks →](docs/common-tasks.md) |
 | Debug an issue | [Troubleshooting →](docs/troubleshooting.md) |
 | See real-world integration patterns | [Integration Patterns →](docs/integration-patterns.md) |
-| Use the Python SDK | [Python SDK →](docs/python-sdk.md) |
-| Run the MedAssist demo | [MedAssist AI →](docs/demos.md) |
 | Read the FAQ | [FAQ →](docs/faq.md) |
 | Report a security vulnerability | [Security Policy →](SECURITY.md) |
 | Read the changelog | [CHANGELOG →](CHANGELOG.md) |
