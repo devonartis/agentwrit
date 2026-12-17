@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs — README points at blueprint v1.4; Python SDK and demos on hold (2026-12-17)
+
+- The README now links the Ephemeral Agent Credentialing v1.4 pattern (Technical Edition, same 8 components) and its v1.4 Executive Edition, instead of v1.3.
+- The Python SDK and its demos (including MedAssist AI) are on hold while they are reworked for key proofs, and the README no longer links to them. The published SDK 0.3.0 can still register agents, but the broker refuses its renew, release and delegate calls (see the entry below). Use the REST API meanwhile; the README links the getting-started walkthrough, how to build a key proof, and a Python example that signs the proof.
+- The README's top note no longer says the SDK is stable and in daily use.
+
 ### Security (breaking) — renewing, releasing or handing on an agent token needs the agent's own key (2026-12-16)
 
 - Agent tokens now name the key the agent registered with: `cnf.jkt`, the RFC 7638 thumbprint of the agent's Ed25519 public key. `POST /v1/token/validate` shows it in the claims. A delegated token names the receiving agent's key, not the giver's. Operator and app tokens carry no `cnf`.
