@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### CI — docs-only changes skip the code checks; docs branches carry docs only (2026-12-17)
+
+- A new first CI job, `changes`, looks at which files a PR or push changes. If every changed file is a `*.md` file or sits under `docs/`, the build, vet, lint, format, unit tests, race tests, gosec, govulncheck, go-mod-verify, Docker build, smoke test and SBOM jobs are skipped. Any other file (Go code, including a comment change; scripts; `.github/`; `Dockerfile`; `go.mod`) runs the full set. A brand-new branch push or a diff CI cannot read also runs the full set.
+- The cheap guards still run on docs-only changes: contamination, no-tracked-ignored, gate-parity, changelog and dependency review. `gates-passed` treats skipped jobs as passed.
+- A branch named `docs/*` that changes anything besides docs fails CI: docs work and code work never share a docs branch.
+
 ### Docs — README points at blueprint v1.4; Python SDK and demos on hold (2026-12-17)
 
 - The README now links the Ephemeral Agent Credentialing v1.4 pattern (Technical Edition, same 8 components) and its v1.4 Executive Edition, instead of v1.3.
