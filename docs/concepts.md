@@ -421,7 +421,7 @@ Scope attenuation rules at each delegation hop:
 
 ## Pattern Component → Code Reference
 
-All 8 components of the [Ephemeral Agent Credentialing v1.3](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.3.md) pattern are implemented:
+All 8 components of the [Ephemeral Agent Credentialing v1.4](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4-technical.md) pattern are implemented:
 
 | # | Pattern Component | Go Packages | Key Endpoints |
 |---|---|---|---|
