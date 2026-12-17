@@ -123,7 +123,7 @@ Yes. The PolyForm Internal Use License 1.0.0 means:
 
 Yes — for your own internal use. The source code is public. You can build your own Vault bridge, OIDC exchange, scope telemetry, or anything else. Modify the code, extend it, deploy it internally. The only restriction is you can't resell it or offer it as a hosted service to others.
 
-The [EAC v1.3 pattern](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.3.md) is fully public. The code is public. The ideas are free. Build what you need.
+The [EAC v1.4 pattern](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4-technical.md) is fully public. The code is public. The ideas are free. Build what you need.
 
 ---
 
