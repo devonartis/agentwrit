@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs — blueprint links point at v1.4 (2026-12-17)
+
+- `docs/concepts.md`, `docs/faq.md` and the title of `docs/implementation-map.md` now name Ephemeral Agent Credentialing v1.4 (Technical Edition, same 8 components) instead of v1.3.
+
 ### Dev guard — no commits on, or direct pushes to, develop and main (2026-12-17)
 
 - `.githooks/pre-commit` refuses a commit while `develop` or `main` is checked out and says to move the work to a branch cut from `develop`.

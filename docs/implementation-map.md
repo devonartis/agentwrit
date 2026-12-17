@@ -1,4 +1,4 @@
-# Implementation Map — Ephemeral Agent Credentialing v1.3
+# Implementation Map — Ephemeral Agent Credentialing v1.4
 
 Trace every component of the security pattern to the exact Go file, function, and HTTP endpoint that implements it.
 
