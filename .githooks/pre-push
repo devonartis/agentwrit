@@ -39,6 +39,22 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   # Skip --dry-run
   [[ "$local_ref" == "refs/stash" ]] && continue
 
+  # ── No direct pushes to develop or main (issue #129) ────────────────────
+  # They change only through a GitHub pull request. GitHub's branch protection
+  # does not stop administrators, so `git push origin HEAD:develop` from an
+  # admin account would skip CI and review; this refuses it, and refuses
+  # deleting them. Ordinary branches (including deleting merged ones) are not
+  # affected. `--no-verify` skips this (known gap, story S9).
+  if [[ "$remote_ref" == "refs/heads/develop" || "$remote_ref" == "refs/heads/main" ]]; then
+    echo ""
+    echo "ERROR: push rejected — '${remote_ref#refs/heads/}' changes only by pull request."
+    echo ""
+    echo "Push your own branch instead and open a PR:"
+    echo "  git push -u origin <your-branch>"
+    echo ""
+    exit 1
+  fi
+
   # Compare the new version (local) against the old version (remote).
   # If remote_sha is all zeros, the ref is being created — compare against empty tree.
   if [[ "$remote_sha" == "0000000000000000000000000000000000000000" ]]; then
