@@ -1,29 +1,6 @@
 # AgentWrit Demos
 
-Two complete demo apps ship with the [Python SDK repo](https://github.com/devonartis/agentwrit-python) (`demo/` and `demo2/`). Both run against a live broker via Docker Compose and published images. Each spawns real broker agents with per-task scoped credentials so you can watch scope enforcement, delegation, and TTL expiry on real traffic.
-
-## Run them
-
-The Compose file lives in the SDK repo. It pulls three published images — the broker plus both demos — so nothing needs building:
-
-| Service | Image | Port |
-|---|---|---|
-| Broker | `devonartis/agentwrit:latest` | 8080 |
-| MedAssist | `devonartis/agentwrit-medassist:latest` | 5000 |
-| Support Tickets | `devonartis/agentwrit-support-tickets:latest` | 5001 |
-
-```bash
-git clone https://github.com/devonartis/agentwrit-python.git
-cd agentwrit-python
-
-# Both demos drive an LLM to pick tools. Point at any OpenAI-compatible endpoint.
-export LLM_API_KEY="sk-..."          # or a local vLLM / llama.cpp server via LLM_BASE_URL
-
-docker compose up -d broker medassist          # MedAssist → http://localhost:5000
-docker compose up -d broker support-tickets    # Support Tickets → http://localhost:5001
-```
-
-Each demo auto-registers itself with the broker on startup — no manual app setup. See [`demo/README.md`](https://github.com/devonartis/agentwrit-python/blob/main/demo/README.md) and [`demo2/README.md`](https://github.com/devonartis/agentwrit-python/blob/main/demo2/README.md) for scenario playbooks and code maps.
+> **On hold.** The two demo apps were built on the [Python SDK](python-sdk.md). They are on hold until the SDK is reworked for the broker's key-proof change, so their run steps are removed from this page. Once they are back, each one spawns real broker agents with per-task scoped credentials, so you can watch scope enforcement, delegation, and TTL expiry on real traffic.
 
 ## MedAssist AI
 

@@ -69,12 +69,12 @@ This is a real gap and a great feature idea. The audit infrastructure is already
 
 ### Where are the SDKs? The broker works but custom HTTP is an adoption barrier.
 
-The Python SDK is **live** — [`agentwrit`](https://pypi.org/project/agentwrit/) v0.3.0 on PyPI (`pip install agentwrit` or `uv add agentwrit`), MIT-licensed, source at [`devonartis/agentwrit-python`](https://github.com/devonartis/agentwrit-python). TypeScript SDK is next. For other languages it's custom HTTP against the [API reference](api.md).
+The Python SDK is **on hold** while it is reworked for the broker's key-proof change: the published 0.3.0 can register agents but cannot renew, release or hand on tokens. For now use the [API reference](api.md) directly. TypeScript SDK is next; other languages are custom HTTP against the same reference.
 
-The API is clean — JSON in/out, RFC 7807 errors — and the Python SDK takes most integrations to a handful of lines. See the [Python SDK guide](python-sdk.md).
+The API is clean — JSON in/out, RFC 7807 errors — and the Python SDK (on hold) used to take most integrations to a handful of lines. Its [guide](python-sdk.md) is kept for reference.
 
 **Related docs:**
-- [Python SDK](python-sdk.md) — the live client, install and API surface
+- [Python SDK](python-sdk.md) — on hold; kept for reference
 - [API Reference](api.md) — every endpoint, request/response shapes, error codes, rate limits
 - [Getting Started: Developer](getting-started-developer.md) — building an agent that authenticates with AgentWrit
 
@@ -102,9 +102,9 @@ So agents with valid tokens keep working during a broker restart. They just can'
 
 ### Where's the end-to-end example? Show an agent getting a credential, calling a real API, credential expiring.
 
-Shipped. Two end-to-end demos run via Docker Compose against a live broker — MedAssist (healthcare) and Support Tickets (three-agent pipeline). An LLM picks tools, the app spawns scoped agents on demand, and you watch scope denials, delegation, and TTL expiry on real traffic.
+Built and on hold. Two end-to-end demos, MedAssist (healthcare) and Support Tickets (three-agent pipeline), are on hold until the Python SDK is reworked. An LLM picks tools, the app spawns scoped agents on demand, and you watch scope denials, delegation, and TTL expiry on real traffic.
 
-- [Demos](demos.md) — run steps, published images, what each one proves
+- [Demos](demos.md) — what each one proves; on hold
 - [Real-World Scenarios](scenarios.md) — the components in production contexts
 
 ---
