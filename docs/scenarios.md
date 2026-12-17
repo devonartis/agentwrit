@@ -2,7 +2,7 @@
 
 These scenarios show how the Ephemeral Agent Credentialing components work together in production deployments with real API calls.
 
-**Want to run a real demo?** The [Python SDK](python-sdk.md) includes two working demo applications that implement these patterns against a live broker:
+**Demos are on hold.** Two demo applications built on the [Python SDK](python-sdk.md) implement these patterns; they return when the SDK is reworked:
 - [MedAssist AI](demos.md) — healthcare multi-agent pipeline with scope isolation, delegation, and LLM tool-calling
 - [Support Ticket Zero-Trust](demos.md) — three LLM-driven agents with streaming execution and natural token expiry
 

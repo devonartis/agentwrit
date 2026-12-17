@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs — Python SDK and demos marked on hold; no links to the private SDK repo (2026-12-17)
+
+- `docs/python-sdk.md` and `docs/demos.md` carry an "on hold" note: the SDK and its demos are being reworked for key proofs, and the published 0.3.0 cannot renew, release or delegate. The install command and demo run steps are removed from those pages.
+- `docs/faq.md`, `docs/README.md`, `docs/scenarios.md`, `docs/agentwrit-explained.md` and `docs/getting-started-user.md` no longer call the SDK or demos "live" and no longer link `agentwrit-python`, which is private.
+
 ### Docs — blueprint links point at v1.4 (2026-12-17)
 
 - `docs/concepts.md`, `docs/faq.md` and the title of `docs/implementation-map.md` now name Ephemeral Agent Credentialing v1.4 (Technical Edition, same 8 components) instead of v1.3.

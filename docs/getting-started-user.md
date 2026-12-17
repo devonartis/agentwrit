@@ -387,8 +387,8 @@ If you're deploying AgentWrit in production:
 - **[Getting Started: Operator](getting-started-operator.md)** -- Deploy the broker, manage scopes, configure persistence
 - **[Architecture](architecture.md)** -- Understand the internals and security design
 
-### See It In a Real App
-Want to see AgentWrit in a full application instead of raw curl commands?
+### See It In a Real App (on hold)
+The two demo applications are on hold until the Python SDK is reworked. Until then, the curl walkthrough above is the way in.
 - **[MedAssist AI Demo](demos.md)** -- Healthcare multi-agent pipeline with LLM tool-calling, delegation, and per-patient scoping
 - **[Support Ticket Demo](demos.md)** -- Three agents processing support tickets with streaming execution and natural token expiry
 

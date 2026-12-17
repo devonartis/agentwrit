@@ -1,12 +1,8 @@
 # AgentWrit Python SDK
 
-The Python client for the broker is live: **[`agentwrit`](https://pypi.org/project/agentwrit/) v0.3.0** on PyPI (MIT, Python 3.10+), source at [`devonartis/agentwrit-python`](https://github.com/devonartis/agentwrit-python). It wraps the broker's Ed25519 challenge-response registration flow into simple calls — you don't manage nonces, signatures, or token renewal manually.
+> **On hold.** The Python SDK is being reworked for the broker's key-proof change. The published package, `agentwrit` v0.3.0 on PyPI, can still register agents, but the broker refuses its renew, release and delegate calls. Until the SDK is rebuilt, use the [REST API](api.md) directly. The code on this page describes 0.3.0 as it was and is kept for reference.
 
-```bash
-uv add agentwrit          # or: pip install agentwrit
-```
-
-The SDK pulls in `httpx` and `cryptography` automatically.
+The SDK wraps the broker's Ed25519 challenge-response registration flow into simple calls. It pulls in `httpx` and `cryptography` automatically.
 
 ## Five lines
 
