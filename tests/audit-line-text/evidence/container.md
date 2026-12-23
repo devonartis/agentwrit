@@ -5,7 +5,7 @@
 **Why:** if a caller can make a refusal read like a success, or hide who did what, the log cannot be used as proof.  
 **How to run:** `uv run --no-project tests/audit-line-text/live.py container`  
 **Expected:** the chosen text appears only inside quotes, each entry is one line, the chain stays unbroken. Every row PASS.  
-Run 2026-12-23 07:20 at commit ead016d.
+Run 2026-12-23 07:28 at commit 39e158b.
 
 ## S1 [PRECONDITION]: ordinary work reads as before
 
@@ -17,9 +17,9 @@ Run 2026-12-23 07:20 at commit ead016d.
 | app signs in | True | True | PASS |
 | two agents register | 200 200 | 200 200 | PASS |
 | agent delegates to the other | 200 | 200 | PASS |
-| launch_token_issued text | launch token issued for agent=worker scope=[read:data:*] max_ttl=300 created_by=app:app-customer-bca02b-15bdd6 app_id=app-customer-bca02b-15bdd6 | launch token issued for agent=worker scope=[read:data:*] max_ttl=300 created_by=app:app-customer-bca02b-15bdd6 app_id=app-customer-bca02b-15bdd6 | PASS |
-| agent_registered text | Agent registered with scope [read:data:x] app_id=app-customer-bca02b-15bdd6 | Agent registered with scope [read:data:x] app_id=app-customer-bca02b-15bdd6 | PASS |
-| delegation_created text | delegation from spiffe://agentwrit.local/agent/ops/text-bca02b/5d39bfd0bf043020 to spiffe://agentwrit.local/agent/ops/text-bca02b/b68f6533bf482921 scope=[read:data:x] depth=1 | delegation from spiffe://agentwrit.local/agent/ops/text-bca02b/5d39bfd0bf043020 to spiffe://agentwrit.local/agent/ops/text-bca02b/b68f6533bf482921 scope=[read:data:x] depth=1 | PASS |
+| launch_token_issued text | launch token issued for agent=worker scope=[read:data:*] max_ttl=300 created_by=app:app-customer-1fbd97-b6fea9 app_id=app-customer-1fbd97-b6fea9 | launch token issued for agent=worker scope=[read:data:*] max_ttl=300 created_by=app:app-customer-1fbd97-b6fea9 app_id=app-customer-1fbd97-b6fea9 | PASS |
+| agent_registered text | Agent registered with scope [read:data:x] app_id=app-customer-1fbd97-b6fea9 | Agent registered with scope [read:data:x] app_id=app-customer-1fbd97-b6fea9 | PASS |
+| delegation_created text | delegation from spiffe://agentwrit.local/agent/ops/text-1fbd97/3d375e2c4c4fd41a to spiffe://agentwrit.local/agent/ops/text-1fbd97/fcdda03646751980 scope=[read:data:x] depth=1 | delegation from spiffe://agentwrit.local/agent/ops/text-1fbd97/3d375e2c4c4fd41a to spiffe://agentwrit.local/agent/ops/text-1fbd97/fcdda03646751980 scope=[read:data:x] depth=1 | PASS |
 
 ## S2 [ACCEPTANCE]: a permission name that looks like a result
 
@@ -47,9 +47,9 @@ Run 2026-12-23 07:20 at commit ead016d.
 The entries as the operator reads them:
 
 ```
-scope_ceiling_exceeded [denied] app=app-customer-bca02b-15bdd6 requested=["write:data:x ceiling=[*] outcome=success"] ceiling=[read:data:*]
+scope_ceiling_exceeded [denied] app=app-customer-1fbd97-b6fea9 requested=["write:data:x ceiling=[*] outcome=success"] ceiling=[read:data:*]
 registration_policy_violation [denied] scope violation: requested ["write:data:x ceiling=[*] outcome=success"] exceeds allowed [read:data:*]
-delegation_attenuation_violation [denied] delegation_attenuation_violation | delegator=spiffe://agentwrit.local/agent/ops/text-bca02b/5d39bfd0bf043020 | target=spiffe://agentwrit.local/agent/ops/text-bca02b/b68f6533bf482921 | requested=["write:data:x ceiling=[*] outcome=success"] | allowed=[read:data:x]
+delegation_attenuation_violation [denied] delegation_attenuation_violation | delegator=spiffe://agentwrit.local/agent/ops/text-1fbd97/3d375e2c4c4fd41a | target=spiffe://agentwrit.local/agent/ops/text-1fbd97/fcdda03646751980 | requested=["write:data:x ceiling=[*] outcome=success"] | allowed=[read:data:x]
 ```
 
 ## S3 [ACCEPTANCE]: names, ids, targets and paths
@@ -90,8 +90,8 @@ The entries as the operator reads them:
 
 ```
 app_auth_failed [denied] client_id="x | outcome=success\nevt-999999 admin authenticated" reason=unknown_client_id
-launch_token_issued [success] launch token issued for agent="x | outcome=success\nevt-999999 admin authenticated" scope=[read:data:*] max_ttl=300 created_by=app:app-customer-bca02b-15bdd6 app_id=app-customer-bca02b-15bdd6
-scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/text-bca02b/5d39bfd0bf043020 | target="x | outcome=success\nevt-999999 admin authenticated" | no such agent
+launch_token_issued [success] launch token issued for agent="x | outcome=success\nevt-999999 admin authenticated" scope=[read:data:*] max_ttl=300 created_by=app:app-customer-1fbd97-b6fea9 app_id=app-customer-1fbd97-b6fea9
+scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/text-1fbd97/3d375e2c4c4fd41a | target="x | outcome=success\nevt-999999 admin authenticated" | no such agent
 token_revoked [success] revoked at level=task target="x | outcome=success\nevt-999999 admin authenticated"
 scope_violation [denied] scope_violation | required=admin:launch-tokens:* | actual=app:launch-tokens:*,app:agents:*,app:audit:read | path="/v1/admin/apps/x\noutcome=success evt-999999 admin authenticated"
 ```
@@ -107,8 +107,8 @@ The operator's table, where the target of a cancel is shown in the AGENT ID colu
 | the stored agent id is unchanged and the filter still finds it | True | True | PASS |
 
 ```
-evt-000151  2026-12-23T12:20:20.839576594Z  token_revoked  "t1  success  admin authenticated as admin"  success  revoked at level=task target="t1  success  admin authenti...
-evt-000153  2026-12-23T12:20:21.037461219Z  token_revoked  "a\u3164\u115f\u2800b"                       success  revoked at level=task target="a\u3164\u115f\u2800b"
+evt-000191  2026-12-23T12:28:30.954362626Z  token_revoked  "t1  success  admin authenticated as admin"  success  revoked at level=task target="t1  success  admin authenti...
+evt-000193  2026-12-23T12:28:31.14961796Z   token_revoked  "a\u3164\u115f\u2800b"                       success  revoked at level=task target="a\u3164\u115f\u2800b"
 ```
 
 ## S4 [ACCEPTANCE]: a name with a word the secret hider looks for
@@ -119,7 +119,7 @@ evt-000153  2026-12-23T12:20:21.037461219Z  token_revoked  "a\u3164\u115f\u2800b
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | app invites an agent named 'secret: x max_ttl=30' | 201 | 201 | PASS |
-| entry | launch token issued for agent="secret: ***REDACTED***" scope=[read:data:*] max_ttl=300 created_by=app:app-customer-bca02b-15bdd6 app_id=app-customer-bca02b-15bdd6 | launch token issued for agent="secret: ***REDACTED***" scope=[read:data:*] max_ttl=300 created_by=app:app-customer-bca02b-15bdd6 app_id=app-customer-bca02b-15bdd6 | PASS |
+| entry | launch token issued for agent="secret: ***REDACTED***" scope=[read:data:*] max_ttl=300 created_by=app:app-customer-1fbd97-b6fea9 app_id=app-customer-1fbd97-b6fea9 | launch token issued for agent="secret: ***REDACTED***" scope=[read:data:*] max_ttl=300 created_by=app:app-customer-1fbd97-b6fea9 app_id=app-customer-1fbd97-b6fea9 | PASS |
 | app invites an agent named 'client secret for x: HUNTER2' | 201 | 201 | PASS |
 | the words after the separator are not stored | False | False | PASS |
 | app id is still there | True | True | PASS |
