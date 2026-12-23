@@ -250,6 +250,7 @@ This endpoint uses the token being released as its credential. `awrit` sends it 
 **Synopsis:**
 ```
 awrit revoke --level <level> --target <target>
+awrit revoke --level task --app <app-id> --target <task-id>
 ```
 
 **Description:**
@@ -258,7 +259,7 @@ Revoke tokens at various granularity levels. Supports four revocation scopes:
 
 - **token** — Revoke a specific token by its JTI (JWT ID). Tokens handed on from it keep working
 - **agent** — Revoke all tokens issued to an agent (by SPIFFE ID), and every token handed on through that agent by delegation, at any depth. A target of `app:<app-id>` stops an app's own tokens, its agents and what they handed on; to get rid of an app use `awrit app remove`, which does this too
-- **task** — Revoke all tokens of a task's agents (by task ID), and every token handed to one of them or on through one of them by delegation, at any depth. Nobody can hand access to an agent of that task afterwards
+- **task** — Revoke all tokens of one app's agents on a task (by app ID and task ID), and every token handed to one of them or on through one of them by delegation, at any depth. Nobody can hand access to an agent of that task afterwards. Apps choose their own task names, so `--app` is required; another app's task of the same name keeps working. Agent tokens issued before tokens named their app are stopped by any app's cancel of their task name, and task cancels made before `--app` existed keep stopping that name in every app
 - **chain** — Revoke a root agent's own token and every token handed down from it. Use **agent** to also stop what an agent in the middle of a chain was handed and passed on
 
 Revocation is idempotent: revoking already-revoked tokens or targets returns success.
@@ -269,6 +270,7 @@ Revocation is idempotent: revoking already-revoked tokens or targets returns suc
 |------|------|---------|-------------|
 | `--level` | string | (required) | Revocation granularity: `token`, `agent`, `task`, or `chain`. |
 | `--target` | string | (required) | Identifier based on level: JTI (token), SPIFFE ID (agent/chain), `app:<app-id>` (agent), or task ID (task). |
+| `--app` | string | (required for `task`) | App ID whose task to revoke, as shown by `awrit app list`. A removed app is accepted. Only for `--level task`; refused with the other levels. |
 
 After a successful `--level token`, a reminder is printed on stderr. It is not printed with `--json`, and stdout holds only the result:
 
@@ -283,6 +285,7 @@ Only this one token was stopped. Tokens handed on from it keep working. To stop 
 | REVOKED | true if any tokens were revoked; false if none were found |
 | LEVEL | Revocation level used |
 | TARGET | The target identifier that was revoked |
+| APP | The app whose task was revoked, as the broker answered it. Only for `--level task`. Empty means that the broker is older than this `awrit`: it ignored `--app` and revoked the task in every app |
 | COUNT | Number of tokens revoked |
 
 **Output (JSON):**
@@ -308,9 +311,9 @@ Revoke all tokens issued to an agent (e.g., after compromise):
 awrit revoke --level agent --target "spiffe://example.com/agent/crawler"
 ```
 
-Revoke all tokens for a task, and all access handed to or by its agents:
+Revoke all tokens for one app's task, and all access handed to or by its agents:
 ```bash
-awrit revoke --level task --target "task-456"
+awrit revoke --level task --app "app-my-pipeline-a1b2c3" --target "task-456"
 ```
 
 Revoke a root agent's own token and every token handed down from it:
@@ -336,10 +339,13 @@ awrit revoke --level agent --target "spiffe://example.com/agent/crawler" --json
 }
 ```
 
+For `--level task` the body also holds `"app_id"`.
+
 **Status Codes:**
 
 - `200 OK` — Revocation processed (may have revoked 0 or more tokens)
 - `400 Bad Request` — Invalid level or malformed target
+- `404 Not Found` — The broker never had the app given with `--app`; nothing was revoked
 - `401 Unauthorized` — Admin secret missing or invalid
 
 ---

@@ -234,7 +234,7 @@ A token with `cnf.jkt` is reported valid only with a proof that is signed by tha
 
 `cnf.jkt` names the agent's own key: the RFC 7638 thumbprint (base64url SHA-256) of the Ed25519 public key the agent registered with. It appears on agent tokens only, including delegated ones, where it names the receiving agent's key, not the giver's. Every use of the token needs a proof signed with this key (see [Key proof](#key-proof-dpop-header)). Operator and app tokens carry no `cnf`; agent tokens issued before this field existed carry none either.
 
-`app_id` names the app the agent belongs to, as in the app's own record. It appears on agent tokens only, including renewed and delegated ones, and it is what lets removing an app stop its agents. Operator and app tokens carry no `app_id` (an app token's `sub` already names the app); agent tokens issued before this field existed carry none either, and renewing one does not add it.
+`app_id` names the app the agent belongs to, as in the app's own record. It appears on agent tokens only, including renewed and delegated ones, and it is what lets removing an app stop its agents and a task cancel reach one app's task only. Operator and app tokens carry no `app_id` (an app token's `sub` already names the app); agent tokens issued before this field existed carry none either, and renewing one does not add it.
 
 **Response 200 (invalid or revoked):**
 
@@ -613,7 +613,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 |---|---|---|---|---|
 | `agent_name` | string | Yes | -- | Name of the agent this token is for |
 | `orch_id` | string | Yes | -- | Orchestrator name the agent will carry. 1 to 128 letters, digits, dot, dash or underscore |
-| `task_id` | string | Yes | -- | Task name the agent will carry, same format. Task-level revocation targets it |
+| `task_id` | string | Yes | -- | Task name the agent will carry, same format. Task-level revocation targets it, together with the app |
 | `allowed_scope` | string[] | Yes | -- | Scope ceiling for the agent |
 | `max_ttl` | int | No | 300, or the app's `token_ttl` if that is lower | Longest agent token this launch token can give, in seconds: 1 to the app's `token_ttl`. `0`, a negative value or one above `token_ttl` is refused with 400 |
 | `single_use` | bool | No | true | Launch tokens are always single use: consumed by the first successful registration. Only `true` is accepted; `false` is refused with 400. |
@@ -672,7 +672,12 @@ An `agent` cancel reaches further than the agent's own tokens: every token hande
 
 The `agent` level also takes an app, written `app:<app_id>`: it stops the app's own tokens, every agent of that app and everything those agents handed on. This is the entry the broker saves when an app is removed. Used directly, it cannot be undone and the app stays registered but every token it gets is refused, so remove the app instead.
 
-A `task` cancel stops every token of the task's agents, and every token whose access passed through one of them, as giver or receiver, at any depth. If A (task-a) hands access to B (task-b), a cancel of either task stops the handed-on token. A cancel of task-b leaves A's own token and what A handed to other agents working. It holds after a broker restart. Nobody can hand access to an agent whose task is revoked (403, see [POST /v1/delegate](#post-v1delegate)).
+A `task` cancel names the app as well as the task (`app_id`), because apps choose their own task names and two apps can use the same one. It stops every token of that app's agents on the task, and every token whose access passed through one of them, as giver or receiver, at any depth. If A (task-a) hands access to B (task-b), a cancel of either task stops the handed-on token. A cancel of task-b leaves A's own token and what A handed to other agents working. It holds after a broker restart. Nobody can hand access to an agent whose task is revoked (403, see [POST /v1/delegate](#post-v1delegate)). Another app's task of the same name keeps working. Two cases reach further, because the app is not known:
+
+- A task cancel saved before `app_id` was required names no app. It keeps stopping that task name in every app.
+- An agent token issued before tokens carried `app_id` names no app. Any app's cancel of its task name stops it.
+
+A removed app is accepted. An app the broker never had answers 404 and nothing is cancelled. If the broker cannot look the app up because of a database problem, it goes ahead with the cancel and writes a warning to its log, so check the `app_id` in the answer.
 
 A `chain` cancel stops the tree that starts at the target agent's own access: that agent's own token and every token whose delegation chain starts with it. Other agents' own registration tokens keep working, and so does a token the target was handed by another agent. If the target is in the middle of a chain A → B → C (cancel B), only B's own registration token and what B handed on from it are stopped; what A handed to B, and what B passed to C from that, keep working. To stop those, use `agent`, which covers everything `chain` covers and more.
 
@@ -684,6 +689,7 @@ A `chain` cancel stops the tree that starts at the target agent's own access: th
 |---|---|---|---|
 | `level` | string | Yes | One of: `token`, `agent`, `task`, `chain` |
 | `target` | string | Yes | JTI (`token`), SPIFFE ID or `app:<app_id>` (`agent`), task ID (`task`), or root delegator agent ID (`chain`) |
+| `app_id` | string | For `task` only | The app whose task to cancel. Required for level `task`, refused with 400 for the other levels |
 
 **Response 200:**
 
@@ -692,6 +698,7 @@ A `chain` cancel stops the tree that starts at the target agent's own access: th
 | `revoked` | bool | Always `true` on success |
 | `level` | string | The revocation level applied |
 | `target` | string | The revocation target |
+| `app_id` | string | The app whose task was cancelled (level `task` only) |
 | `count` | int | Number of entries affected |
 
 **Error responses:**
@@ -699,6 +706,9 @@ A `chain` cancel stops the tree that starts at the target agent's own access: th
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Missing level/target, or invalid revocation level |
+| 400 | `invalid_request` | Level `task` without `app_id`. Detail: `"app_id is required for level task: name the app whose task to revoke"`. Nothing is cancelled |
+| 400 | `invalid_request` | `app_id` with another level. Detail: `"app_id is only for level task; remove it to revoke at this level"`. Nothing is cancelled |
+| 404 | `not_found` | The broker never had an app with this `app_id`. Detail: `"app not found; nothing was revoked"` |
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:revoke:*` scope, or the caller is not the operator |
 | 500 | `internal_error` | Revocation failed |
@@ -716,6 +726,25 @@ curl -X POST http://localhost:8080/v1/revoke \
   "revoked": true,
   "level": "token",
   "target": "a1b2c3d4e5f67890...",
+  "count": 1
+}
+```
+
+Cancelling a task:
+
+```bash
+curl -X POST http://localhost:8080/v1/revoke \
+  -H "Authorization: Bearer <admin-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"level": "task", "app_id": "app-my-pipeline-a1b2c3", "target": "task-001"}'
+```
+
+```json
+{
+  "revoked": true,
+  "level": "task",
+  "target": "task-001",
+  "app_id": "app-my-pipeline-a1b2c3",
   "count": 1
 }
 ```

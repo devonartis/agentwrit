@@ -24,7 +24,7 @@ Step-by-step instructions for AgentWrit workflows, organized by role.
 | Get Broker Metrics | `GET /v1/metrics` | Operator | Broker |
 | Register App (awrit) | `awrit app register --name NAME --scopes SCOPES` | Operator | CLI |
 | List Apps (awrit) | `awrit app list` | Operator | CLI |
-| Revoke Tokens (awrit) | `awrit revoke --level <level> --target <target>` | Operator | CLI |
+| Revoke Tokens (awrit) | `awrit revoke --level <level> --target <target>` (`--app <app-id>` for a task) | Operator | CLI |
 | Query Audit Trail (awrit) | `awrit audit events [--filters]` | Operator | CLI |
 
 ---
@@ -1394,7 +1394,7 @@ except requests.exceptions.RequestException as e:
 |-------|------|----------|-------------|
 | `agent_name` | string | Yes | Agent identifier |
 | `orch_id` | string | Yes | Orchestrator name the agent will carry. One path segment: letters, digits, dot, dash or underscore |
-| `task_id` | string | Yes | Task name the agent will carry, same format. Task-level revocation targets it |
+| `task_id` | string | Yes | Task name the agent will carry, same format. Task-level revocation targets it, together with the app |
 | `allowed_scope` | string[] | Yes | Maximum scope agents can request (principle of least privilege) |
 | `max_ttl` | int | No | Maximum agent token lifetime in seconds, 1 to the app's `token_ttl` (default 300, or `token_ttl` if lower) |
 | `single_use` | boolean | No | Always single use: the first successful registration consumes the token. Omit it or send `true`; `false` is refused with 400. |
@@ -1425,7 +1425,7 @@ except requests.exceptions.RequestException as e:
 
 AgentWrit provides four revocation levels, each with a different blast radius. Use the narrowest level that addresses the incident.
 
-**What's happening:** Revocation is cryptographically verified: revoked tokens are immediately rejected on the next validation. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one task and the access handed to or by its agents, or a root agent's token and everything handed down from it.
+**What's happening:** Revocation is cryptographically verified: revoked tokens are immediately rejected on the next validation. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one app's task and the access handed to or by its agents, or a root agent's token and everything handed down from it.
 
 **Using awrit (recommended):**
 
@@ -1438,8 +1438,9 @@ awrit revoke --level token --target a1b2c3d4e5f6...
 # Agent-level: revoke all tokens for one agent, and every token handed on through it
 awrit revoke --level agent --target spiffe://agentwrit.local/agent/orch/task/instance
 
-# Task-level: revoke all tokens for a task, and all access handed to or by its agents
-awrit revoke --level task --target task-001
+# Task-level: revoke all tokens for one app's task, and all access handed to or by its agents
+# (awrit app list shows the app IDs; another app's task-001 keeps working)
+awrit revoke --level task --app app-my-pipeline-a1b2c3 --target task-001
 
 # Chain-level: revoke a root agent's own token and every token handed down from it
 awrit revoke --level chain --target spiffe://agentwrit.local/agent/orch/task/instance
@@ -1514,6 +1515,7 @@ curl -s -X POST "$BROKER/v1/revoke" \
 set -e
 
 BROKER="http://localhost:8080"
+APP_ID="app-my-pipeline-a1b2c3"   # the app whose task it is
 TASK_ID="task-001"
 
 # Authenticate
@@ -1522,11 +1524,11 @@ ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
-# Revoke all tokens for this task
+# Revoke all tokens for this app's task
 curl -s -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -d "{\"level\": \"task\", \"target\": \"$TASK_ID\"}" \
+  -d "{\"level\": \"task\", \"app_id\": \"$APP_ID\", \"target\": \"$TASK_ID\"}" \
   | python3 -m json.tool
 ```
 
@@ -1560,18 +1562,18 @@ import requests
 
 BROKER = "http://localhost:8080"
 
-def revoke_tokens(broker, admin_token, level, target):
-    """Revoke tokens at the specified level."""
+def revoke_tokens(broker, admin_token, level, target, app_id=None):
+    """Revoke tokens at the specified level. app_id: for level "task" only, and required there."""
+    body = {"level": level, "target": target}
+    if app_id:
+        body["app_id"] = app_id
     resp = requests.post(
         f"{broker}/v1/revoke",
         headers={
             "Authorization": f"Bearer {admin_token}",
             "Content-Type": "application/json",
         },
-        json={
-            "level": level,
-            "target": target,
-        }
+        json=body,
     )
 
     if resp.status_code == 400:
@@ -1579,7 +1581,7 @@ def revoke_tokens(broker, admin_token, level, target):
     if resp.status_code == 401:
         raise ValueError("Admin token invalid or expired")
     if resp.status_code == 404:
-        raise ValueError(f"Target not found: {target}")
+        raise ValueError(f"App not found, nothing was revoked: {app_id}")
 
     resp.raise_for_status()
     return resp.json()
@@ -1608,13 +1610,14 @@ try:
 except ValueError as e:
     print(f"✗ Revocation failed: {e}")
 
-# Example: revoke all tokens for a task
+# Example: revoke all tokens for one app's task
 try:
     result = revoke_tokens(
         BROKER,
         admin_token="<admin_token>",
         level="task",
-        target="task-001"
+        target="task-001",
+        app_id="app-my-pipeline-a1b2c3"
     )
     print(f"✓ Revoked {result['count']} token(s) for task")
 except ValueError as e:
@@ -1644,7 +1647,7 @@ flowchart TD
     T4["Delegation chain exploited"]
     R1["Token-level revocation<br/><i>target = JTI</i>"]
     R2["Agent-level revocation<br/><i>target = SPIFFE ID</i>"]
-    R3["Task-level revocation<br/><i>target = task_id</i>"]
+    R3["Task-level revocation<br/><i>target = task_id, plus app_id</i>"]
     R4["Chain-level revocation<br/><i>target = root delegator SPIFFE ID</i>"]
 
     Q --> T1 --> R1
@@ -1665,9 +1668,9 @@ flowchart TD
 
 | Status | Meaning | Action |
 |--------|---------|--------|
-| 400 | Invalid target or level | Verify target format matches the level (JTI for token, SPIFFE ID for agent/chain, task_id for task) |
+| 400 | Invalid target or level | Verify target format matches the level (JTI for token, SPIFFE ID for agent/chain, task_id for task). Level `task` also needs `app_id`; the other levels refuse it |
 | 401 | Admin token invalid | Re-authenticate and get a fresh admin token |
-| 404 | Target not found | Verify the target exists in the system |
+| 404 | The app named for a task revocation does not exist. Nothing was revoked | Check the ID with `awrit app list` |
 | 409 | Already revoked | The target was previously revoked; operation is idempotent (safe to retry) |
 
 ---
@@ -2202,16 +2205,16 @@ ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
 echo "[INCIDENT] Revoking all tokens for compromised task..."
 
 # Step 1: Revoke all tokens for the affected task
+APP_ID="affected-app"
 TASK_ID="task-compromised"
 curl -s -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -d "{\"level\": \"task\", \"target\": \"$TASK_ID\"}" | python3 -m json.tool
+  -d "{\"level\": \"task\", \"app_id\": \"$APP_ID\", \"target\": \"$TASK_ID\"}" | python3 -m json.tool
 
 echo "[INCIDENT] Revoked all tokens for $TASK_ID"
 
 # Step 2: Restrict app scope ceiling to minimal permissions
-APP_ID="affected-app"
 curl -s -X PUT "$BROKER/v1/admin/apps/$APP_ID" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -2238,7 +2241,7 @@ from datetime import datetime, timedelta
 
 BROKER = "http://localhost:8080"
 
-def emergency_incident_response(broker, admin_secret, compromised_task_id, affected_app_id=None):
+def emergency_incident_response(broker, admin_secret, compromised_task_id, affected_app_id):
     """Execute emergency incident response: revoke tokens and restrict app scope."""
 
     print(f"[{datetime.utcnow().isoformat()}] EMERGENCY INCIDENT RESPONSE INITIATED")
@@ -2261,7 +2264,7 @@ def emergency_incident_response(broker, admin_secret, compromised_task_id, affec
         revoke_resp = requests.post(
             f"{broker}/v1/revoke",
             headers={"Authorization": f"Bearer {admin_token}"},
-            json={"level": "task", "target": compromised_task_id}
+            json={"level": "task", "app_id": affected_app_id, "target": compromised_task_id}
         )
         revoke_resp.raise_for_status()
         revocation_count = revoke_resp.json()["count"]
@@ -2271,18 +2274,17 @@ def emergency_incident_response(broker, admin_secret, compromised_task_id, affec
         return False
 
     # Step 3: Restrict affected app scope to read-only
-    if affected_app_id:
-        try:
-            app_resp = requests.put(
-                f"{broker}/v1/admin/apps/{affected_app_id}",
-                headers={"Authorization": f"Bearer {admin_token}"},
-                json={"scopes": ["read:data:*"]}
-            )
-            app_resp.raise_for_status()
-            print(f"[✓] Restricted app {affected_app_id} to read-only scope")
-        except requests.exceptions.RequestException as e:
-            print(f"[✗] App scope restriction failed: {e}")
-            return False
+    try:
+        app_resp = requests.put(
+            f"{broker}/v1/admin/apps/{affected_app_id}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+            json={"scopes": ["read:data:*"]}
+        )
+        app_resp.raise_for_status()
+        print(f"[✓] Restricted app {affected_app_id} to read-only scope")
+    except requests.exceptions.RequestException as e:
+        print(f"[✗] App scope restriction failed: {e}")
+        return False
 
     # Step 4: Audit trail check
     try:
@@ -2311,8 +2313,7 @@ def emergency_incident_response(broker, admin_secret, compromised_task_id, affec
 
     print(f"[{datetime.utcnow().isoformat()}] EMERGENCY RESPONSE COMPLETE")
     print("[!] Tokens for the compromised task have been revoked.")
-    if affected_app_id:
-        print(f"[!] App {affected_app_id} is now read-only.")
+    print(f"[!] App {affected_app_id} is now read-only.")
     print("[!] Investigate and restore normal scope settings once the incident is resolved.")
 
     return True

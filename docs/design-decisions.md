@@ -286,7 +286,7 @@ When something goes wrong, you need to kill credentials. But "something going wr
 
 - One token was leaked → kill that token
 - An agent is misbehaving → kill all its tokens
-- A task has gone off the rails → kill all agents on that task
+- A task has gone off the rails → kill all of that app's agents on that task
 - A delegation chain is compromised → kill everything that traces back to the root
 
 ### Why Not Just Token-Level Revocation?
@@ -299,7 +299,7 @@ If you can only revoke individual tokens, and an agent has renewed 3 times (3 JT
 |-------|--------|--------------|-----------------|
 | `token` | JTI | One specific credential | A token leaked in a log. Kill it, everything else keeps running |
 | `agent` | SPIFFE ID | Every credential this agent holds, and everything it handed on | The agent is compromised or behaving incorrectly |
-| `task` | task_id | Every credential for this task, across all agents, and all access handed to or by them | The task itself is wrong — cancel everything working on it |
+| `task` | App ID and task_id | Every credential for this app's task, across all its agents, and all access handed to or by them. Apps choose their own task names, so the name alone could also hit another app | The task itself is wrong — cancel everything the app has working on it |
 | `chain` | Root delegator agent ID | The root's own token and every token handed down from it | Agent A delegated to B, B delegated to C. A is compromised — kill A's own token and the ones handed to B and C. B's and C's own registration tokens keep working |
 
 Each level is checked on every authenticated request. The revocation check runs through all four maps in order: token → agent → task → chain. If any match, the request is rejected with 401.

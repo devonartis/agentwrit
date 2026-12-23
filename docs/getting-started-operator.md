@@ -178,7 +178,7 @@ awrit app remove --id <app-id>       # also stops its agents and what they hande
 # Revocation
 awrit revoke --level token  --target <jti>
 awrit revoke --level agent  --target spiffe://...
-awrit revoke --level task   --target task-001
+awrit revoke --level task   --app <app-id> --target task-001
 awrit revoke --level chain  --target spiffe://...
 
 # Token Release
@@ -497,7 +497,7 @@ Launch token fields:
 |-------|-------------|
 | `agent_name` | Descriptive label stored with the launch token for operator context and auditability. |
 | `orch_id` | Required. The orchestrator the app is launching this agent from. One path segment: letters, digits, dot, dash or underscore. |
-| `task_id` | Required. The task this agent is for, same format. The agent's ID, token and audit entries carry both names, and task-level revocation targets `task_id`. |
+| `task_id` | Required. The task this agent is for, same format. The agent's ID, token and audit entries carry both names, and task-level revocation targets `task_id` together with the app. |
 | `allowed_scope` | Maximum scopes the agent can request during registration. |
 | `max_ttl` | Maximum token TTL (seconds) the agent can request, at most the app's `token_ttl`. Default: 300, or `token_ttl` if lower. |
 | `single_use` | Launch tokens are always single use: consumed by the first successful registration. Omit it or send `true`; `false` is refused with 400. |

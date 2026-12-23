@@ -251,8 +251,10 @@ paths:
         - level=token: revoke specific JTI
         - level=agent: revoke all tokens for an agent, and every token handed on through it;
           with target app:<app_id>, the app's own tokens, its agents and what they handed on
-        - level=task: revoke all tokens of a task's agents, and every token whose access
-          passed through one of them, as giver or receiver, at any depth
+        - level=task: revoke all tokens of one app's agents on a task, and every token whose
+          access passed through one of them, as giver or receiver, at any depth. app_id names
+          the app and is required. An app the broker never had answers 404; a removed app is
+          accepted
         - level=chain: revoke the root agent's own token and every token handed down from it
       operationId: revokeTokens
       security:
@@ -276,6 +278,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
         "503":
           $ref: "#/components/responses/NotSaved"
 
@@ -992,14 +996,20 @@ components:
             Revocation level:
             - token: revoke a specific JTI
             - agent: revoke all tokens for an agent, and every token handed on through it
-            - task: revoke all tokens of a task's agents, and every token whose access
-              passed through one of them, as giver or receiver, at any depth
+            - task: revoke all tokens of one app's agents on a task (app_id names the app), and
+              every token whose access passed through one of them, as giver or receiver, at any
+              depth
             - chain: revoke the root agent's own token and every token handed down from it
         target:
           type: string
           description: >
             Target identifier: JTI (for level=token), agent ID or app:<app_id> (for level=agent),
             task ID (for level=task), or root delegator agent ID (for level=chain)
+        app_id:
+          type: string
+          description: >
+            The app whose task to revoke. Required for level=task, because apps choose their own
+            task names; refused with 400 for the other levels.
 
     RevokeResponse:
       type: object
@@ -1014,6 +1024,9 @@ components:
         target:
           type: string
           description: Target that was revoked
+        app_id:
+          type: string
+          description: The app whose task was revoked (level=task only)
         count:
           type: integer
           description: Number of tokens revoked
@@ -1130,7 +1143,7 @@ components:
           maxLength: 128
           description: >
             Task name the agent will carry, same format as orch_id. Task-level
-            revocation targets it.
+            revocation targets it, together with the app.
         allowed_scope:
           type: array
           items:
