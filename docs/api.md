@@ -95,7 +95,7 @@ sequenceDiagram
 Three mechanisms are used, depending on the endpoint:
 
 1. **None** -- Public endpoints (health, metrics, challenge, validate, token validate, admin auth)
-2. **Bearer token** -- JWT in the `Authorization: Bearer <token>` header. The `ValMw` middleware verifies signature, checks revocation, and injects claims into context.
+2. **Access token** -- JWT in the `Authorization` header. App and operator tokens use `Authorization: Bearer <token>`. Agent tokens (they name a key, `cnf.jkt`) use `Authorization: DPoP <token>` with a [key proof](#key-proof-dpop-header) where the endpoint requires one. The wrong scheme answers `401` "invalid authorization scheme" and is audited as `token_auth_failed`, not `key_proof_failed`. The `ValMw` middleware verifies signature, checks revocation, and injects claims into context. Where an endpoint below says "Bearer token" and an agent token is used, send it as `DPoP`.
 3. **Launch token** -- Passed in the request body field `launch_token` during agent registration. Not a Bearer token.
 
 Some endpoints require specific scopes in addition to a valid Bearer token. These are noted per-endpoint below.
@@ -191,6 +191,11 @@ Verify a token and return its claims. Also checks revocation status.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `token` | string | Yes | JWT string to validate |
+| `proof` | string | For agent tokens | The `DPoP` header your service received with the token |
+| `method` | string | For agent tokens | Method of the request your service received, for example `GET` |
+| `url` | string | For agent tokens | Full URL of that request, built from **your service's own configured address** and the path, never from the `Host` header or anything else the caller controls |
+
+A token with `cnf.jkt` is reported valid only with a proof that is signed by that key, was made for this `method` and `url` (query and fragment are ignored), names this token, is at most 30 seconds old and has not been used. Operator and app tokens need only `token`.
 
 **Response 200 (valid):**
 
@@ -216,7 +221,7 @@ Verify a token and return its claims. Also checks revocation status.
 
 `sid` and `session_exp` appear on agent tokens only. `sid` names the agent's session (set at registration, the same on every renewal). `session_exp` is the session's hard end (Unix seconds, registration time + `AA_MAX_SESSION_TTL`): no token of the session is valid after it. Operator, app and delegated tokens carry neither.
 
-`cnf.jkt` names the agent's own key: the RFC 7638 thumbprint (base64url SHA-256) of the Ed25519 public key the agent registered with. It appears on agent tokens only, including delegated ones, where it names the receiving agent's key, not the giver's. Renew, release and delegate need a proof signed with this key (see [Key proof](#key-proof-dpop-header)). Operator and app tokens carry no `cnf`; agent tokens issued before this field existed carry none either.
+`cnf.jkt` names the agent's own key: the RFC 7638 thumbprint (base64url SHA-256) of the Ed25519 public key the agent registered with. It appears on agent tokens only, including delegated ones, where it names the receiving agent's key, not the giver's. Every use of the token needs a proof signed with this key (see [Key proof](#key-proof-dpop-header)). Operator and app tokens carry no `cnf`; agent tokens issued before this field existed carry none either.
 
 **Response 200 (invalid or revoked):**
 
@@ -229,6 +234,18 @@ Verify a token and return its claims. Also checks revocation status.
 
 > **Note:** Error messages are intentionally generic to prevent information leakage. The broker does not distinguish between expired, revoked, malformed, or otherwise invalid tokens in its client-facing error responses.
 
+**Response 200 (proof missing or invalid):**
+
+```json
+{
+  "valid": false,
+  "error": "proof of the agent's key is missing or invalid",
+  "error_code": "invalid_key_proof"
+}
+```
+
+The broker records the reason in the audit trail as `key_proof_failed`; the token is not cancelled.
+
 **Error responses:**
 
 | Status | Type | Condition |
@@ -236,9 +253,10 @@ Verify a token and return its claims. Also checks revocation status.
 | 400 | `invalid_request` | Missing `token` field or malformed JSON |
 
 ```bash
+# $PROOF and the URL come from the request your service received
 curl -X POST http://localhost:8080/v1/token/validate \
   -H "Content-Type: application/json" \
-  -d '{"token": "eyJ..."}'
+  -d "{\"token\": \"$TOKEN\", \"proof\": \"$PROOF\", \"method\": \"GET\", \"url\": \"https://reports.example.com/data\"}"
 ```
 
 ---
@@ -289,7 +307,7 @@ curl -X POST http://localhost:8080/v1/admin/auth \
 
 ---
 
-### Agent Endpoints (Bearer token required)
+### Agent Endpoints (access token required)
 
 ---
 
@@ -354,19 +372,21 @@ curl -X POST http://localhost:8080/v1/register \
 
 #### Key proof (DPoP header)
 
-An agent token names the agent's own key (`cnf.jkt`, see [POST /v1/token/validate](#post-v1tokenvalidate)). Renewing it, releasing it or handing it on (`POST /v1/token/renew`, `POST /v1/token/release`, `POST /v1/delegate`) needs, beside the unchanged `Authorization: Bearer` header, a fresh proof signed with that key in a `DPoP` header. A copied token cannot be renewed, released or handed on without the key, within the [limits](#key-proof-limits) below. The proof is an RFC 9449 DPoP proof using Ed25519 only.
+An agent token names the agent's own key (`cnf.jkt`, see [POST /v1/token/validate](#post-v1tokenvalidate)). Using it needs, beside `Authorization: DPoP <token>`, a fresh proof signed with that key in a `DPoP` header: on `POST /v1/token/renew`, `POST /v1/token/release` and `POST /v1/delegate`, and at any outside service, which passes the proof to [validate](#post-v1tokenvalidate). A copied token is refused without the key, within the [limits](#key-proof-limits) below. The proof is an RFC 9449 DPoP proof using Ed25519 only.
 
 The agent keeps the Ed25519 private key it registered with. For each call it builds a compact JWS `header.payload.signature`, each part base64url without padding:
 
 | Part | Content |
 |---|---|
 | Header | `{"typ":"dpop+jwt","alg":"EdDSA","jwk":{"kty":"OKP","crv":"Ed25519","x":"<base64url public key>"}}` |
-| Payload | `{"jti":"<random, 16-128 characters>","htm":"POST","htu":"<full URL of the call>","iat":<now, Unix seconds>,"ath":"<base64url SHA-256 of the access token>"}` |
+| Payload | `{"jti":"<random, 16-128 characters>","htm":"<method of the call>","htu":"<full URL of the call>","iat":<now, Unix seconds>,"ath":"<base64url SHA-256 of the access token>"}` |
 | Signature | Ed25519 signature of the ASCII bytes `header.payload` |
 
-The broker accepts a proof only if: there is exactly one `DPoP` header of at most 8192 bytes; `typ` is `dpop+jwt` and `alg` is `EdDSA`; the `jwk` is an Ed25519 public key (no `d`, and not one of a few degenerate keys the broker refuses) whose RFC 7638 thumbprint equals the token's `cnf.jkt`; the signature is valid; `htm` is the request method and the path of `htu` is the request path (host, port, query and fragment are not compared, so a broker behind a proxy works); `iat` is at most 30 seconds old and at most 5 seconds ahead of the broker's clock; `ath` matches the Bearer token; and the proof has not been used before. A proof works once (per broker process; forgotten at restart), for one token, on one route, for 30 seconds.
+The broker accepts a proof only if: there is exactly one `DPoP` header of at most 8192 bytes; `typ` is `dpop+jwt` and `alg` is `EdDSA`; the `jwk` is an Ed25519 public key (no `d`, and not one of a few degenerate keys the broker refuses) whose RFC 7638 thumbprint equals the token's `cnf.jkt`; the signature is valid; `htm` is the request method and `htu` is the address of that request (scheme, host, port and path are compared, with the default port filled in; query and fragment are not); `iat` is at most 30 seconds old and at most 5 seconds ahead of the broker's clock; `ath` matches the access token; and the proof has not been used before. A proof works once (per broker process; forgotten at restart), for one token, on one method and address, for 30 seconds.
 
-Every failure answers `401` with the header `WWW-Authenticate: DPoP error="invalid_dpop_proof"` and this body; the token is not cancelled or changed:
+**The broker's own address.** On the broker's routes `htu` must be `AA_PUBLIC_URL` (including any path prefix in it) followed by the route. If `AA_PUBLIC_URL` is unset, only a loopback host (`localhost`, `127.0.0.1`, `::1`) with the broker's own scheme (`https` when `AA_TLS_MODE` is `tls` or `mtls`, else `http`) and its listen port `AA_PORT` (default 8080) is accepted, and the broker warns at startup. An agent that reaches the broker by a service name, a domain, a remapped port (for example `AA_HOST_PORT` other than 8080) or a proxy needs it set. Once it is set, only that one address works: `localhost` is then refused. There is no switch to turn the check off.
+
+On the broker's routes every failure answers `401` with the header `WWW-Authenticate: DPoP error="invalid_dpop_proof"` and this body; the token is not cancelled or changed:
 
 ```json
 {
@@ -384,12 +404,15 @@ The reason is recorded in the audit trail as `key_proof_failed`. Tokens without 
 
 ##### Key proof limits
 
-Key binding stops a copied token from being renewed, released or handed on. It has these limits:
+Key binding stops a copied token from being used without the agent's key. It has these limits:
 
 - **Tokens from before the upgrade.** An agent token issued before key binding names no key. Until it expires it can still be released or delegated without a proof; it cannot be renewed.
 - **One broker process.** The list of used proofs is kept in memory. It is cleared when the broker restarts and is not shared between several broker processes, so "works once" holds within one running broker.
-- **The body is not signed.** The proof covers the method, the path and the token, not the request body. On `POST /v1/delegate`, the receiving agent and scope in the body are not part of the proof.
-- **Proof and token together.** The proof protects against someone who has only the token. Anyone who obtains an unused proof together with its token can use that proof once within its 30 seconds. Do not log the `DPoP` header, and send it only over TLS.
+- **The body is not signed.** The proof covers the method, the address and the token, not the request body. On `POST /v1/delegate`, the receiving agent and scope in the body are not part of the proof.
+- **Proof and token together.** The proof protects against someone who has only the token. Anyone who obtains an unused proof together with its token can use that proof once within its 30 seconds, for the same method and address. Do not log the `DPoP` header, and send it only over TLS.
+- **What a service that receives a proof can do.** A dishonest service holds a real token and a proof made for its own address. The broker's routes refuse that proof because it names another address, and it cannot make new ones. It could show the unused pair, within 30 seconds, to anything that accepts a proof for that same method and address. A service that accepts agent tokens must take `url` from its own configuration, and two services must not share an address.
+- **One validation per proof.** If a gateway and the backend behind it both call validate for the same request, the second call is refused as a replay. Validate in one place.
+- **Services must call validate with the proof.** A service that only checks the token's signature itself gets no protection from key binding.
 
 Building a proof in Python (`cryptography` package):
 
@@ -426,7 +449,7 @@ Only agent tokens can be renewed. Operator (admin) and app tokens are refused wi
 
 Renewal stops at the session end. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (default 3600). The renewed token keeps the same `sid` and `session_exp` and never ends after `session_exp`: near the end, `expires_in` is shorter than the original lifetime. Once the presented token already ends at `session_exp`, renewal is refused with 403 and the token keeps working until then. To continue, the agent's app creates a new launch token and the agent registers again, which starts a new session.
 
-**Auth:** Bearer token (validated by `ValMw`) and a [key proof](#key-proof-dpop-header) in the `DPoP` header, signed with the agent's registered key. The renewed token names the same key.
+**Auth:** `Authorization: DPoP <token>` (validated by `ValMw`) and a [key proof](#key-proof-dpop-header) in the `DPoP` header, signed with the agent's registered key. The renewed token names the same key.
 
 **Request body:** None (token is read from Authorization header)
 
@@ -441,7 +464,7 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 
 | Status | Type | Condition |
 |---|---|---|
-| 401 | `unauthorized` | Missing, invalid, expired, or revoked Bearer token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again), or an agent token issued before key binding (it has no `cnf`; same: not revoked, the agent registers again). Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 401 | `unauthorized` | Missing, invalid, expired, or revoked token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again), or an agent token issued before key binding (it has no `cnf`; same: not revoked, the agent registers again). Error detail: `"token renewal failed"` (generic, no internal details leaked). |
 | 401 | `unauthorized`, `error_code` `invalid_key_proof` | The key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. Not revoked; the agent sends a correct proof. |
 | 403 | `forbidden` | The agent's session has reached its end: the presented token already ends at `session_exp`. Detail: `"session limit reached; register again"`. No new token is issued and the presented token is not revoked; it works until `session_exp`. Get a new launch token from the app and register again. |
 | 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
@@ -452,7 +475,7 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 ```bash
 # DPOP: a proof for POST http://localhost:8080/v1/token/renew and this token
 curl -X POST http://localhost:8080/v1/token/renew \
-  -H "Authorization: Bearer eyJ..." \
+  -H "Authorization: DPoP eyJ..." \
   -H "DPoP: $DPOP"
 ```
 
@@ -469,7 +492,7 @@ curl -X POST http://localhost:8080/v1/token/renew \
 
 Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated. The new token names the receiving agent's registered key (`cnf.jkt`), not the giver's: only the receiver can renew, release or hand it on.
 
-**Auth:** Bearer token (validated by `ValMw`) and, for an agent token that names a key, a [key proof](#key-proof-dpop-header) in the `DPoP` header, checked before the body is read.
+**Auth:** `Authorization: DPoP <token>` (validated by `ValMw`) and a [key proof](#key-proof-dpop-header) in the `DPoP` header, checked before the body is read.
 
 ```mermaid
 sequenceDiagram
@@ -477,8 +500,8 @@ sequenceDiagram
     participant BR as Broker
     participant B as Agent B (delegate)
 
-    A->>BR: POST /v1/delegate<br/>Bearer: agent-a-token, DPoP: proof (A's key)<br/>{"delegate_to", "scope", "ttl"}
-    BR->>BR: Verify Bearer (ValMw)
+    A->>BR: POST /v1/delegate<br/>DPoP agent-a-token, DPoP: proof (A's key)<br/>{"delegate_to", "scope", "ttl"}
+    BR->>BR: Verify token (ValMw)
     BR->>BR: Check key proof against cnf.jkt
     BR->>BR: Check depth < 5
     BR->>BR: ScopeIsSubset(requested, delegator)
@@ -531,7 +554,7 @@ Each `DelegRecord`:
 ```bash
 # DPOP: a proof for POST http://localhost:8080/v1/delegate, signed with the delegator's key
 curl -X POST http://localhost:8080/v1/delegate \
-  -H "Authorization: Bearer <delegator-token>" \
+  -H "Authorization: DPoP <delegator-token>" \
   -H "DPoP: $DPOP" \
   -H "Content-Type: application/json" \
   -d '{
@@ -980,7 +1003,7 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 
 **Auth:** Bearer token (any valid token — no admin scope required). An agent token that names a key (`cnf.jkt`) also needs a [key proof](#key-proof-dpop-header) in the `DPoP` header, signed with that key, so a copied token cannot be used to cancel the agent's work. Operator and app tokens, and agent tokens issued before key binding, are released without a proof.
 
-**Request body:** None (the Bearer token in the Authorization header identifies the token to release)
+**Request body:** None (the token in the Authorization header identifies the token to release)
 
 **Response 204:** No Content (success)
 
@@ -1000,7 +1023,7 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 ```bash
 # DPOP: a proof for POST http://localhost:8080/v1/token/release and this token
 curl -X POST http://localhost:8080/v1/token/release \
-  -H "Authorization: Bearer eyJ..." \
+  -H "Authorization: DPoP eyJ..." \
   -H "DPoP: $DPOP"
 ```
 

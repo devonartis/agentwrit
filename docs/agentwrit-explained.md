@@ -114,7 +114,7 @@ sequenceDiagram
         App-->>Agent: Deliver launch token
         Agent->>Broker: 5. GET /v1/challenge → sign nonce → POST /v1/register
         Broker-->>Agent: Agent JWT (task TTL)
-        Agent->>RS: 6. Bearer token → do work
+        Agent->>RS: 6. Token + key proof → do work
         RS->>Broker: POST /v1/token/validate
         Broker-->>RS: Valid ✓ scopes: ["read:data:*"]
     end

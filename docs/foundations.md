@@ -181,7 +181,7 @@ Tokens are not magic. Understanding their limits is as important as understandin
 
 **A token cannot enforce what you do with the data.** A token with `read:data:customers` proves the holder is allowed to read customer data. It doesn't prevent the holder from leaking that data somewhere else. Token-based authorization is about access control, not data loss prevention.
 
-**A token cannot prove the holder is the original recipient.** If Agent A's token is stolen and used by an attacker, the token itself doesn't know. This is why AgentWrit uses challenge-response registration (proving key possession) and why mutual authentication exists — to verify both ends of a communication. For the broker's own token actions, the agent token names the key the agent registered with (`cnf.jkt`), and renew, release and delegate need a fresh proof signed with that key (a `DPoP` header). A copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)); until it expires it still works wherever only the token is checked.
+**A token cannot prove the holder is the original recipient.** If Agent A's token is stolen and used by an attacker, the token itself doesn't know. This is why AgentWrit uses challenge-response registration (proving key possession) and why mutual authentication exists — to verify both ends of a communication. The agent token names the key the agent registered with (`cnf.jkt`), and using it needs a fresh proof signed with that key (a `DPoP` header), at the broker and at any service that checks with `POST /v1/token/validate` ([limits](api.md#key-proof-limits)). A copy is still accepted by a service that only checks the signature itself.
 
 **A token cannot revoke itself automatically.** When a task finishes, the token doesn't disappear. The agent should call `POST /v1/token/release` (with a key proof) to self-revoke. If the agent crashes without releasing, the token remains valid until it expires. This is acceptable because the TTL is short (minutes, not hours).
 
@@ -227,7 +227,7 @@ With the foundation of what tokens are and why they matter, here's what AgentWri
 
 ### JWT Tokens (Admin, App, Agent, Delegated)
 
-EdDSA-signed, self-contained, carry scopes and identity. These are the "real" tokens — they're what gets presented in the `Authorization: Bearer {token}` header on every authenticated request.
+EdDSA-signed, self-contained, carry scopes and identity. These are the "real" tokens — they're what gets presented in the `Authorization: DPoP {token}` header (with a `DPoP` proof) by agents, and in `Authorization: Bearer {token}` by apps and operators.
 
 Four variants exist, differing only in their `sub` (subject) and `scope` claims:
 

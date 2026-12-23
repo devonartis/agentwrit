@@ -6,7 +6,7 @@ These scenarios show how the Ephemeral Agent Credentialing components work toget
 - [MedAssist AI](demos.md) — healthcare multi-agent pipeline with scope isolation, delegation, and LLM tool-calling
 - [Support Ticket Zero-Trust](demos.md) — three LLM-driven agents with streaming execution and natural token expiry
 
-**Key proof in these examples:** every agent token names the key the agent registered with. Renew, release and delegate send, beside the Bearer token, a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (Python helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof); Go helper in [Getting Started: Developer](getting-started-developer.md#key-proof-keep-your-key)). Each agent keeps its private key for as long as it runs. A copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)).
+**Key proof in these examples:** every agent token names the key the agent registered with. Renew, release and delegate send, beside `Authorization: DPoP <token>`, a `DPoP` header built by `dpop_proof(private_key, method, url, token)` (Python helper in [Common Tasks: Build a Key Proof](common-tasks.md#build-a-key-proof); Go helper in [Getting Started: Developer](getting-started-developer.md#key-proof-keep-your-key)). Each agent keeps its private key for as long as it runs. A copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)).
 
 ---
 
@@ -89,7 +89,7 @@ class LoanPipeline:
         for token, key in [(reader_token, reader_key), (scorer_token, scorer_key),
                            (writer_token, writer_key)]:
             requests.post(url,
-                headers={"Authorization": f"Bearer {token}",
+                headers={"Authorization": f"DPoP {token}",
                          "DPoP": dpop_proof(key, "POST", url, token)})
 
         # ━━━ Component 5: Immutable Audit ━━━
@@ -188,7 +188,7 @@ DELEGATE = f"{BROKER}/v1/delegate"
 
 # Config reader gets narrowed scope
 config_reader = requests.post(DELEGATE,
-    headers={"Authorization": f"Bearer {orchestrator_token}",
+    headers={"Authorization": f"DPoP {orchestrator_token}",
              "DPoP": dpop_proof(orchestrator_key, "POST", DELEGATE, orchestrator_token)},
     json={
         "delegate_to": "spiffe://agentwrit.local/agent/deploy/task-42/config-reader",
@@ -200,7 +200,7 @@ config_reader_token = config_reader.json()["access_token"]
 
 # Deployer gets narrowed scope
 deployer = requests.post(DELEGATE,
-    headers={"Authorization": f"Bearer {orchestrator_token}",
+    headers={"Authorization": f"DPoP {orchestrator_token}",
              "DPoP": dpop_proof(orchestrator_key, "POST", DELEGATE, orchestrator_token)},
     json={
         "delegate_to": "spiffe://agentwrit.local/agent/deploy/task-42/deployer",
@@ -278,7 +278,7 @@ agent_token, agent_key = spawn_agent(  # token + the key it is bound to
 # A consultation that runs long must renew:
 RENEW = f"{BROKER}/v1/token/renew"
 renewed = requests.post(RENEW,
-    headers={"Authorization": f"Bearer {agent_token}",
+    headers={"Authorization": f"DPoP {agent_token}",
              "DPoP": dpop_proof(agent_key, "POST", RENEW, agent_token)})
 agent_token = renewed.json()["access_token"]
 # New token preserves the original 300s TTL (clamped by MaxTTL) and the key
@@ -289,7 +289,7 @@ agent_token = renewed.json()["access_token"]
 # Consultation ends — agent releases its token
 RELEASE = f"{BROKER}/v1/token/release"
 requests.post(RELEASE,
-    headers={"Authorization": f"Bearer {agent_token}",
+    headers={"Authorization": f"DPoP {agent_token}",
              "DPoP": dpop_proof(agent_key, "POST", RELEASE, agent_token)})
 
 # If the agent is compromised mid-consultation:
@@ -441,7 +441,7 @@ class FraudDetectionPipeline:
         # Release needs a key proof signed with the agent's own key
         url = f"{self.broker}/v1/token/release"
         requests.post(url,
-            headers={"Authorization": f"Bearer {token}",
+            headers={"Authorization": f"DPoP {token}",
                      "DPoP": dpop_proof(key, "POST", url, token)})
 
     def _spawn_agent(self, app_token, name, scope, task_id, ttl=300):
@@ -552,7 +552,7 @@ flowchart TB
 # Key proof signed with central's registered key
 DELEGATE = f"{BROKER}/v1/delegate"
 northeast = requests.post(DELEGATE,
-    headers={"Authorization": f"Bearer {central_token}",
+    headers={"Authorization": f"DPoP {central_token}",
              "DPoP": dpop_proof(central_key, "POST", DELEGATE, central_token)},
     json={
         "delegate_to": regional_northeast_id,
@@ -568,7 +568,7 @@ northeast_chain = northeast.json()["delegation_chain"]
 # northeast_token names the Northeast agent's own registered key, so only
 # that agent can hand it on: the proof is signed with northeast_key.
 boston = requests.post(DELEGATE,
-    headers={"Authorization": f"Bearer {northeast_token}",
+    headers={"Authorization": f"DPoP {northeast_token}",
              "DPoP": dpop_proof(northeast_key, "POST", DELEGATE, northeast_token)},
     json={
         "delegate_to": branch_boston_id,
@@ -730,11 +730,16 @@ func main() {
 	fmt.Printf("Token expires in: %.0fs\n", expiresIn)
 	fmt.Printf("Token: %s...\n", token[:40])
 
-	// ━━━ Component 3: Use token on authenticated endpoints ━━━
-	// The broker validates this token on every request:
-	// format → alg=EdDSA → kid check → Ed25519 signature → claims → revocation
+	// ━━━ Component 3: What a resource server does with the agent's request ━━━
+	// The agent sends "Authorization: DPoP <token>" and a DPoP proof; the server
+	// passes both to the broker with the method and URL it served. The broker
+	// checks signature, claims, revocation and the proof.
+	const serviceURL = "https://reports.example.com/data"
 	req, _ := http.NewRequest("POST", broker+"/v1/token/validate",
-		jsonBody(map[string]string{"token": token}))
+		jsonBody(map[string]string{
+			"token": token, "method": "GET", "url": serviceURL,
+			"proof": keyProof(privKey, "GET", serviceURL, token),
+		}))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -746,7 +751,7 @@ func main() {
 	// ━━━ Component 2: Renew before expiry ━━━
 	// The token names privKey (cnf.jkt): renewal needs a proof signed with it.
 	renewReq, _ := http.NewRequest("POST", broker+"/v1/token/renew", nil)
-	renewReq.Header.Set("Authorization", "Bearer "+token)
+	renewReq.Header.Set("Authorization", "DPoP "+token)
 	renewReq.Header.Set("DPoP", keyProof(privKey, "POST", broker+"/v1/token/renew", token))
 	renewResp, _ := http.DefaultClient.Do(renewReq)
 	defer renewResp.Body.Close()
@@ -759,7 +764,7 @@ func main() {
 
 	// ━━━ Component 4: Release token when done ━━━
 	releaseReq, _ := http.NewRequest("POST", broker+"/v1/token/release", nil)
-	releaseReq.Header.Set("Authorization", "Bearer "+token)
+	releaseReq.Header.Set("Authorization", "DPoP "+token)
 	releaseReq.Header.Set("DPoP", keyProof(privKey, "POST", broker+"/v1/token/release", token))
 	http.DefaultClient.Do(releaseReq)
 	fmt.Println("Token released — task complete (Component 5: audit event recorded)")
@@ -829,7 +834,7 @@ func jsonBody(v interface{}) io.Reader {
 | `hex.DecodeString(nonce)` | 1. Challenge-Response | `encoding/hex` |
 | `ed25519.Sign(privKey, nonceBytes)` | 1. Cryptographic Proof | `crypto/ed25519` |
 | `POST /v1/register` | 1+2. Identity + Token | `net/http`, `encoding/json` |
-| `Authorization: Bearer` | 3. Zero-Trust | `net/http` |
+| `Authorization: DPoP` + `DPoP` proof | 3. Zero-Trust | `net/http` |
 | `POST /v1/token/renew` (with key proof) | 2+4. Renewal + Revocation | `net/http`, `crypto/sha256` |
 | `POST /v1/token/release` (with key proof) | 4+5. Release + Audit | `net/http` |
 

@@ -234,13 +234,13 @@ awrit token release --token "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiSldUIn0...."
 
 **Authentication:**
 
-This endpoint uses the token being released as its credential (Bearer auth). Unlike other awrit commands, it does not use the admin secret. This allows agents to revoke their own tokens or operators to test revocation with an agent's token.
+This endpoint uses the token being released as its credential. `awrit` sends it as `Bearer`. Unlike other awrit commands, it does not use the admin secret. This allows agents to revoke their own tokens or operators to test revocation with an agent's token.
 
 **Status Codes:**
 
 - `204 No Content` — Token released successfully
 - `400 Bad Request` — Invalid or malformed token
-- `401 Unauthorized` (`invalid_key_proof`) — The token names the agent's key and no key proof was sent; the token is not released. Use `awrit revoke --level token --target <jti>`
+- `401 Unauthorized` (`invalid authorization scheme`) — The token names the agent's key, so it must be sent as `DPoP` with a key proof; the token is not released. Use `awrit revoke --level token --target <jti>`
 - `401 Unauthorized` (`token verification failed`) — The token is already released, revoked, expired or otherwise not accepted
 
 ---
