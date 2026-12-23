@@ -679,7 +679,7 @@ manager.stop();
 | 401 | Token expired, or issued before session ends or key binding existed | Re-run the full registration flow with a fresh launch token |
 | 401 `invalid_key_proof` | Key proof missing or invalid (wrong key, old or reused proof, wrong URL, clock more than about 30 seconds off) | The token is still valid: build a fresh proof with the registered key and retry |
 | 403 | Session end reached (`"session limit reached; register again"`) | Expected for long work: get a new launch token from your app and register again; the current token works until `session_exp` |
-| 403 | Token revoked | Re-run the full registration flow with a fresh launch token; investigate with operator |
+| 401 | Token revoked (answered like any other token the broker does not accept) | Re-run the full registration flow with a fresh launch token; ask your operator to check the audit log |
 | 502 | Broker unreachable | Retry with exponential backoff |
 | 503 | Broker unavailable | Retry with exponential backoff; use stale token if available locally |
 

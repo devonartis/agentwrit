@@ -189,9 +189,9 @@ Release (self-revoke) an agent token. The token being released must be provided 
 
 **Key-bound agent tokens cannot be released with this command.** Since key binding, every agent token names the agent's key (`cnf.jkt`), and releasing it needs a proof signed with that key (see [API: Key proof](api.md#key-proof-dpop-header)). `awrit` does not hold the agent's key and sends no proof, so the broker answers 401 (`invalid_key_proof`) and the token stays valid. The agent releases its own token with a key proof; an operator who needs to cancel an agent token uses `awrit revoke --level token --target <jti>`. This command still releases tokens that name no key (agent tokens issued before key binding).
 
-When a token is released, it is added to the revocation list. Subsequent requests with that token are rejected (HTTP 403).
+When a token is released, it is added to the revocation list. Subsequent requests with that token are rejected (HTTP 401) and recorded in the audit log as `token_revoked_access`.
 
-Calling this endpoint multiple times with the same token is idempotent: the second and subsequent calls succeed with no additional side effects.
+Running the command again is safe: the broker refuses the token with 401 `"token verification failed"`, and `awrit` reports that there is nothing to release and exits 0. The broker gives that answer for any token it does not accept, so the message does not say which of released, revoked or expired applies. Any other error exits non-zero.
 
 **Flags:**
 
@@ -205,15 +205,15 @@ Calling this endpoint multiple times with the same token is idempotent: the seco
 Token released successfully.
 ```
 
-Or if already released:
+Or if the token is no longer active:
 
 ```
-Token already released (revoked).
+Token is not active (already released, revoked or expired) — nothing to release.
 ```
 
 **Output (JSON):**
 
-JSON output mode is not applicable to this command. The response is a simple HTTP 204 No Content on success. Both fresh releases and already-revoked tokens exit with status 0.
+JSON output mode is not applicable to this command. A fresh release (HTTP 204) and a token that is no longer active both exit with status 0.
 
 **Examples:**
 
@@ -238,10 +238,10 @@ This endpoint uses the token being released as its credential (Bearer auth). Unl
 
 **Status Codes:**
 
-- `204 No Content` — Token released successfully (or already revoked)
+- `204 No Content` — Token released successfully
 - `400 Bad Request` — Invalid or malformed token
 - `401 Unauthorized` (`invalid_key_proof`) — The token names the agent's key and no key proof was sent; the token is not released. Use `awrit revoke --level token --target <jti>`
-- `403 Forbidden` — Token has been revoked (when trying to use a revoked token for authentication)
+- `401 Unauthorized` (`token verification failed`) — The token is already released, revoked, expired or otherwise not accepted
 
 ---
 
@@ -771,7 +771,7 @@ ADMIN_SECRET=$2a$12$...bcrypt.hash.here...
    Confirm that revocation events appear in the audit trail.
 
 4. **(Optional) Check if the agent can still authenticate:**
-   Attempt to use the agent. It should receive a 403 Unauthorized on the next request.
+   Attempt to use the agent. It should receive a 401 Unauthorized on the next request, and the audit log should show `token_revoked_access`.
 
 ### Token Lifecycle Monitoring
 

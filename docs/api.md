@@ -722,7 +722,7 @@ The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | Event Type | Description |
 |---|---|
 | `token_auth_failed` | Bad signature, expired, or malformed JWT presented |
-| `token_revoked_access` | Revoked token used on any endpoint |
+| `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator. The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
@@ -990,10 +990,10 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 401 | `unauthorized`, `error_code` `invalid_key_proof` | The token names a key and the key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. The token is not released. |
-| 403 | `insufficient_scope` | Token already revoked |
+| 401 | `unauthorized` | The token is already released, revoked or expired. Detail: `"token verification failed"` |
 | 503 | `service_unavailable` | The release could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is still valid; release it again until you get 204. |
 
-**Idempotency:** Releasing an already-released token returns 403 (token already revoked via the ValMw middleware). The `awrit` CLI treats this as idempotent success.
+**Retrying a release:** releasing an already-released token returns 401 `"token verification failed"`, the same answer as for any token the broker does not accept. Each retry is recorded as `token_revoked_access`. The `awrit` CLI reports that there is nothing to release and exits 0.
 
 **Audit event:** `token_released` with the agent's SPIFFE ID and JTI.
 
