@@ -9,8 +9,9 @@
 //   - agent: revoke all tokens belonging to a SPIFFE agent ID, and every
 //     token handed on through that agent, at any depth. With app:<app id> as
 //     the target: the app's own tokens and every token of its agents.
-//   - task:  revoke all tokens of a task's agents, and every token whose
-//     access passed through one of them, as giver or receiver, at any depth.
+//   - task:  revoke all tokens of a task's agents in one app, and every token
+//     whose access passed through one of them, as giver or receiver, at any
+//     depth. Apps pick their own task names, so the cancel names the app.
 //   - chain: revoke a root agent's own token and every token handed down
 //     from it, by the root delegator's agent ID.
 //
@@ -24,6 +25,7 @@ package revoke
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/devonartis/agentwrit/internal/identity"
@@ -36,7 +38,8 @@ type RevocationStore interface {
 	SaveRevocation(level, target string) error
 }
 
-// Sentinel errors returned by [RevSvc.Revoke] and [RevSvc.RevokeByJTI].
+// Sentinel errors returned by [RevSvc.Revoke], [RevSvc.RevokeTask] and
+// [RevSvc.RevokeByJTI].
 //
 // ErrNotSaved means the database write failed. Handlers turn it into a 503
 // so the caller knows the cancel is not permanent and must be retried; it is
@@ -47,6 +50,7 @@ var (
 	ErrInvalidLevel  = errors.New("invalid revocation level")
 	ErrMissingTarget = errors.New("missing revocation target")
 	ErrNotSaved      = errors.New("revocation not saved")
+	ErrMissingApp    = errors.New("missing app for a task revocation")
 )
 
 // RevSvc maintains in-memory revocation lists at four levels (token, agent,
@@ -56,11 +60,14 @@ var (
 // that carries a token, so one slow save would stop the whole broker.
 type RevSvc struct {
 	mu     sync.RWMutex
-	tokens map[string]bool // JTI → revoked
-	agents map[string]bool // agent SPIFFE ID → revoked
-	tasks  map[string]bool // task_id → revoked
-	chains map[string]bool // root delegator agent ID → revoked
-	store  RevocationStore
+	tokens map[string]bool  // JTI → revoked
+	agents map[string]bool  // agent SPIFFE ID → revoked
+	tasks  map[appTask]bool // app and task_id → revoked
+	// taskNames holds every canceled task_id whatever its app, for tokens that
+	// name no app (see taskCanceled).
+	taskNames map[string]bool
+	chains    map[string]bool // root delegator agent ID → revoked
+	store     RevocationStore
 
 	// byJTI makes [RevSvc.RevokeByJTI] save one token at a time, so a crowd of
 	// renewing agents is one waiting save to the database, not hundreds, and
@@ -71,6 +78,10 @@ type RevSvc struct {
 	saving map[string]chan struct{}
 }
 
+// appTask is one app's task. An empty app is a cancel saved before cancels named
+// one (ADR 031): it stops the task in every app, as it did when it was given.
+type appTask struct{ app, task string }
+
 // NewRevSvc returns an empty revocation service ready for use. If store is
 // non-nil, every Revoke call writes through to the persistence backend.
 func NewRevSvc(store RevocationStore) *RevSvc {
@@ -78,12 +89,13 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 		panic("rev_svc: RevocationStore must not be nil")
 	}
 	return &RevSvc{
-		tokens: make(map[string]bool),
-		agents: make(map[string]bool),
-		tasks:  make(map[string]bool),
-		chains: make(map[string]bool),
-		store:  store,
-		saving: make(map[string]chan struct{}),
+		tokens:    make(map[string]bool),
+		agents:    make(map[string]bool),
+		tasks:     make(map[appTask]bool),
+		taskNames: make(map[string]bool),
+		chains:    make(map[string]bool),
+		store:     store,
+		saving:    make(map[string]chan struct{}),
 	}
 }
 
@@ -91,7 +103,8 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 // revocation entry. It checks all four levels in order: token (JTI),
 // agent (subject, any earlier holder in the delegation chain, or the app the
 // agent belongs to), task (task_id, or the task of the subject or any earlier
-// holder), and chain (the root of the token's delegation tree).
+// holder, in the app the token names), and chain (the root of the token's
+// delegation tree).
 // It returns true if any match is found.
 //
 // It waits only when this same token is being released or renewed right now
@@ -141,17 +154,19 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 	// Check task-level: the token's task, and the task of every agent the
 	// access passed through (ADR 033). A handed-on token names only the task of
 	// the agent that started the chain; the others are in the agents' IDs, so
-	// this also covers tokens issued before the rule. This runs on every request
-	// that carries a token, so no ID is parsed while no task is canceled.
+	// this also covers tokens issued before the rule. The token's own app counts
+	// for every holder, because access is handed on only inside one app
+	// (deleg.DelegSvc.Delegate). This runs on every request that carries a token,
+	// so no ID is parsed while no task is canceled.
 	if len(s.tasks) > 0 {
-		if claims.TaskId != "" && s.tasks[claims.TaskId] {
+		if claims.TaskId != "" && s.taskCanceled(claims.AppId, claims.TaskId) {
 			return true
 		}
-		if s.taskOfAgentCanceled(claims.Sub) {
+		if s.taskOfAgentCanceled(claims.AppId, claims.Sub) {
 			return true
 		}
 		for _, rec := range claims.DelegChain {
-			if s.taskOfAgentCanceled(rec.Agent) {
+			if s.taskOfAgentCanceled(claims.AppId, rec.Agent) {
 				return true
 			}
 		}
@@ -173,14 +188,24 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 // taskOfAgentCanceled is for [RevSvc.IsRevoked], which holds mu. An ID that is
 // not an agent's names no task and never matches: operator and app tokens have
 // such a subject, and for them a task cancel means nothing.
-func (s *RevSvc) taskOfAgentCanceled(agentID string) bool {
+func (s *RevSvc) taskOfAgentCanceled(app, agentID string) bool {
 	_, task, _, err := identity.ParseSpiffeId(agentID)
-	return err == nil && s.tasks[task]
+	return err == nil && s.taskCanceled(app, task)
+}
+
+// taskCanceled is for [RevSvc.IsRevoked], which holds mu. An agent token issued
+// before tokens named their app has none, so nobody can say whose task it is:
+// any app's cancel of that task name stops it. Stopping too much is safer than
+// missing one, and such tokens end with their session.
+func (s *RevSvc) taskCanceled(app, task string) bool {
+	return s.tasks[appTask{app, task}] || s.tasks[appTask{"", task}] || (app == "" && s.taskNames[task])
 }
 
 // Revoke adds a revocation entry at the specified level for the given
-// target. Valid levels are "token", "agent", "task", and "chain". The
-// target is the JTI, SPIFFE ID, task_id, or root agent ID respectively.
+// target. Valid levels are "token", "agent", and "chain". The target is the
+// JTI, SPIFFE ID, or root agent ID respectively. A task has its own method,
+// [RevSvc.RevokeTask]: here "task" is refused with [ErrMissingApp], so that no
+// caller cancels a task in every app by leaving the app out.
 // It returns the count of entries affected (always 1 on success) and an
 // error if the level is invalid or the target is empty.
 //
@@ -196,11 +221,58 @@ func (s *RevSvc) Revoke(level, target string) (int, error) {
 	if target == "" {
 		return 0, ErrMissingTarget
 	}
+	if level == "task" {
+		return 0, ErrMissingApp
+	}
 
 	if !s.mark(level, target) {
 		return 0, ErrInvalidLevel
 	}
+	return s.save(level, target)
+}
 
+// RevokeTask cancels one app's task: its agents, what they were handed and what
+// they handed on (ADR 031, ADR 033). Another app's task of the same name keeps
+// working. Like [RevSvc.Revoke] it marks memory first and keeps the mark when
+// the save fails.
+//
+// Called by: the operator's cancel route, which checks that the app exists; an
+// unknown app is not noticed here.
+//
+// It is saved as level "task", target <app>/<task>. Neither an app ID
+// (app.AppSvc.RegisterApp) nor a task (one segment of an agent ID) can hold a
+// slash. A broker from before this reads the entry as a task of that whole name,
+// which no agent has, so it stops nobody there.
+func (s *RevSvc) RevokeTask(app, task string) (int, error) {
+	if task == "" {
+		return 0, ErrMissingTarget
+	}
+	if app == "" {
+		return 0, ErrMissingApp
+	}
+	target := app + "/" + task
+	s.mark("task", target)
+	return s.save("task", target)
+}
+
+// HoldTask stops the tokens that name this app and task, in memory only. The
+// cancel route calls it before it looks the app up, because an app that keeps
+// the database busy could otherwise hold off its own cancel, and then calls
+// [RevSvc.RevokeTask] to finish. If the app turns out not to exist the entry
+// stays: no token names such an app, so it stops nobody. For the same reason it
+// leaves out tokens that name no app, which a mistyped app must not stop. An
+// empty app would mean every app, so it does nothing.
+func (s *RevSvc) HoldTask(app, task string) {
+	if app == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.tasks[appTask{app, task}] = true
+}
+
+// save writes an entry that is already in memory.
+func (s *RevSvc) save(level, target string) (int, error) {
 	if s.store != nil {
 		if err := s.store.SaveRevocation(level, target); err != nil {
 			obs.Warn("REVOKE", "svc", "persistence failed", "level="+level, "target="+target, "err="+err.Error())
@@ -220,13 +292,25 @@ func (s *RevSvc) mark(level, target string) bool {
 	case "agent":
 		s.agents[target] = true
 	case "task":
-		s.tasks[target] = true
+		s.markTask(target)
 	case "chain":
 		s.chains[target] = true
 	default:
 		return false
 	}
 	return true
+}
+
+// markTask reads a task entry in its saved form. The caller holds mu. No slash
+// means it was saved before cancels named the app. A target an operator mistyped
+// back then may hold one; it stopped nobody then and matches no app now.
+func (s *RevSvc) markTask(target string) {
+	app, task, named := strings.Cut(target, "/")
+	if !named {
+		app, task = "", target
+	}
+	s.tasks[appTask{app, task}] = true
+	s.taskNames[task] = true
 }
 
 // RevokeByJTI revokes a single token by its JTI. This implements
@@ -311,7 +395,7 @@ func (s *RevSvc) LoadFromEntries(entries []struct{ Level, Target string }) {
 		case "agent":
 			s.agents[e.Target] = true
 		case "task":
-			s.tasks[e.Target] = true
+			s.markTask(e.Target)
 		case "chain":
 			s.chains[e.Target] = true
 		}

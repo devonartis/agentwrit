@@ -17,20 +17,26 @@ import (
 // the agent records are gone and only the tokens and the saved cancel remain.
 // The broker helpers are in removed_app_agents_test.go.
 
-// cancelTask cancels a task the way awrit does, with an operator token.
-func (b *broker) cancelTask(t *testing.T, task string) {
+// cancelTask cancels a task of one app the way awrit does, with an operator token.
+func (b *broker) cancelTask(t *testing.T, appID, task string) {
+	t.Helper()
+	if code, _ := b.revoke(t, `{"level":"task","target":"`+task+`","app_id":"`+appID+`"}`); code != http.StatusOK {
+		t.Fatalf("cancel task %s of %s: status %d", task, appID, code)
+	}
+}
+
+// revoke posts the operator's request as it is and gives the status and answer.
+func (b *broker) revoke(t *testing.T, body string) (int, string) {
 	t.Helper()
 	op, err := b.tkn.Issue(token.IssueReq{Sub: "admin", Scope: []string{"admin:revoke:*"}, TTL: 300})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest(http.MethodPost, "/v1/revoke", strings.NewReader(`{"level":"task","target":"`+task+`"}`))
+	r := httptest.NewRequest(http.MethodPost, "/v1/revoke", strings.NewReader(body))
 	r.Header.Set("Authorization", "Bearer "+op.AccessToken)
 	rec := httptest.NewRecorder()
 	b.h.ServeHTTP(rec, r)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("cancel task %s: status %d", task, rec.Code)
-	}
+	return rec.Code, rec.Body.String()
 }
 
 // handOn delegates and gives the receiver with the token it was handed.
@@ -90,7 +96,7 @@ func TestTaskCancel_StopsHandedOnAccess(t *testing.T) {
 		}
 	}
 
-	b.cancelTask(t, "task-b")
+	b.cancelTask(t, appID, "task-b")
 
 	for _, phase := range []string{"at once", "after a restart"} {
 		if phase == "after a restart" {
@@ -127,7 +133,7 @@ func TestTaskCancel_StopsHandedOnAccess(t *testing.T) {
 	}
 
 	// The giver's task, canceled after the restart, for a token from before it.
-	b.cancelTask(t, "task-a")
+	b.cancelTask(t, appID, "task-a")
 	if b.valid(t, leadToBackup) || b.valid(t, lead) {
 		t.Error("the giver's task is canceled, but its token or what it handed on still works")
 	}

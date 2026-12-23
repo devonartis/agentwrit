@@ -93,7 +93,7 @@ func newTestBroker(t *testing.T) *testBroker {
 	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now, kpPublicURL()) // P0-2, as main.go
 	valHdl := handler.NewValHdl(tknSvc, revSvc, keyProof)
 	renewHdl := handler.NewRenewHdl(tknSvc, auditLog, keyProof)
-	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog)
+	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog, sqlStore)
 	delegHdl := handler.NewDelegHdl(delegSvc, keyProof)
 	auditHdl := handler.NewAuditHdl(auditLog)
 	healthHdl := handler.NewHealthHdl("test", auditLog, sqlStore)
@@ -1182,7 +1182,7 @@ func TestRevocation_TaskLevel_DeniesAccess(t *testing.T) {
 	taskID := claims["task_id"].(string)
 
 	// Revoke at task level.
-	revokeBody := jsonBody(t, map[string]string{"level": "task", "target": taskID})
+	revokeBody := jsonBody(t, map[string]string{"level": "task", "target": taskID, "app_id": claims["app_id"].(string)})
 	revokeReq := httptest.NewRequest("POST", "/v1/revoke", revokeBody)
 	revokeReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	b.do(revokeReq)

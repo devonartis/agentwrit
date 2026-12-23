@@ -100,7 +100,11 @@ func TestBusyDatabase_RemoveAndCancelWorkFirstTry(t *testing.T) {
 			t.Errorf("remove %s: %v", id, err)
 		}
 		for _, level := range levels {
-			if _, err := b.revs.Revoke(level, fmt.Sprintf("%s-%d", level, i)); err != nil {
+			cancel := b.revs.Revoke
+			if level == "task" {
+				cancel = func(_, task string) (int, error) { return b.revs.RevokeTask(staying, task) }
+			}
+			if _, err := cancel(level, fmt.Sprintf("%s-%d", level, i)); err != nil {
 				t.Errorf("cancel %s %d: %v", level, i, err)
 			}
 		}
@@ -126,7 +130,7 @@ func TestBusyDatabase_RemoveAndCancelWorkFirstTry(t *testing.T) {
 		for level, claims := range map[string]token.TknClaims{
 			"token": {Jti: fmt.Sprintf("token-%d", i), Sub: "x"},
 			"agent": {Jti: "x", Sub: fmt.Sprintf("agent-%d", i)},
-			"task":  {Jti: "x", Sub: "x", TaskId: fmt.Sprintf("task-%d", i)},
+			"task":  {Jti: "x", Sub: "x", TaskId: fmt.Sprintf("task-%d", i), AppId: staying},
 			"chain": {Jti: "x", Sub: fmt.Sprintf("chain-%d", i)},
 		} {
 			if !b.revs.IsRevoked(&claims) {

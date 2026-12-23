@@ -32,6 +32,8 @@ func TestDelegate_RevokedAccess(t *testing.T) {
 		{"receiver's task", "task", "task-b", "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		{"receiver as an agent", "agent", receiver, "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		{"another task", "task", "task-c", "app-a", nil, ""},
+		// Named as app/task; the other rows cancel in app-a, the giver's app.
+		{"the same tasks, but in another app", "task", "app-b/task-b app-b/task-a app-b/" + tokenTask, "app-a", nil, ""},
 		{"receiver at chain level: what others hand it keeps working", "chain", receiver, "app-a", nil, ""},
 		// The giver's token was checked before Delegate is called; these cancels
 		// land in between, so the whole new token has to be asked about.
@@ -42,7 +44,7 @@ func TestDelegate_RevokedAccess(t *testing.T) {
 		{"meanwhile: an earlier holder as an agent", "agent", first, "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		{"meanwhile: an earlier holder's task", "task", "task-f", "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		// Answered as unknown, so a caller learns nothing about another app.
-		{"receiver's task, but another app's agent", "task", "task-b", "app-b", ErrDelegateNotFound, "not in the same app"},
+		{"receiver's task, but another app's agent", "task", "app-b/task-b", "app-b", ErrDelegateNotFound, "not in the same app"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -64,8 +66,18 @@ func TestDelegate_RevokedAccess(t *testing.T) {
 			if err != nil {
 				t.Fatalf("issue: %v", err)
 			}
-			if _, err := revSvc.Revoke(tc.level, tc.target); err != nil {
-				t.Fatalf("revoke: %v", err)
+			for _, target := range strings.Fields(tc.target) {
+				var err error
+				if tc.level != "task" {
+					_, err = revSvc.Revoke(tc.level, target)
+				} else if appID, task, ok := strings.Cut(target, "/"); ok {
+					_, err = revSvc.RevokeTask(appID, task)
+				} else {
+					_, err = revSvc.RevokeTask("app-a", target)
+				}
+				if err != nil {
+					t.Fatalf("revoke: %v", err)
+				}
 			}
 
 			resp, err := delegSvc.Delegate(iss.Claims, DelegReq{DelegateTo: receiver, Scope: []string{"read:data:*"}})

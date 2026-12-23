@@ -89,7 +89,7 @@ func TestRevoke_InvalidLevel(t *testing.T) {
 func TestRevoke_MissingTarget(t *testing.T) {
 	svc := NewRevSvc(nopRevStore{})
 	for _, level := range []string{"token", "agent", "task", "chain"} {
-		_, err := svc.Revoke(level, "")
+		_, err := cancel(svc, level, "app-a", "")
 		if err != ErrMissingTarget {
 			t.Fatalf("level %q: expected ErrMissingTarget, got %v", level, err)
 		}
@@ -99,7 +99,7 @@ func TestRevoke_MissingTarget(t *testing.T) {
 func TestRevoke_AllLevels(t *testing.T) {
 	svc := NewRevSvc(nopRevStore{})
 	for _, level := range []string{"token", "agent", "task", "chain"} {
-		n, err := svc.Revoke(level, "target-"+level)
+		n, err := cancel(svc, level, "app-a", "target-"+level)
 		if err != nil {
 			t.Fatalf("level %q: unexpected error: %v", level, err)
 		}
@@ -135,9 +135,9 @@ func TestIsRevoked_Agent(t *testing.T) {
 
 func TestIsRevoked_Task(t *testing.T) {
 	svc := NewRevSvc(nopRevStore{})
-	claims := &token.TknClaims{Jti: "jti-3", Sub: "agent-b", TaskId: "task-42"}
+	claims := &token.TknClaims{Jti: "jti-3", Sub: "agent-b", TaskId: "task-42", AppId: "app-a"}
 
-	_, _ = svc.Revoke("task", "task-42") //nolint:errcheck // test setup
+	_, _ = svc.RevokeTask("app-a", "task-42") //nolint:errcheck // test setup
 	if !svc.IsRevoked(claims) {
 		t.Fatal("should be revoked after task-level revocation")
 	}
@@ -288,7 +288,7 @@ func TestRevoke_SaveFails_ReturnsErrNotSaved(t *testing.T) {
 	}{
 		{"token", "jti-1", &token.TknClaims{Jti: "jti-1"}},
 		{"agent", "agent-1", &token.TknClaims{Sub: "agent-1"}},
-		{"task", "task-1", &token.TknClaims{TaskId: "task-1"}},
+		{"task", "task-1", &token.TknClaims{TaskId: "task-1", AppId: "app-a"}},
 		{"chain", "root-1", &token.TknClaims{DelegChain: []token.DelegRecord{{Agent: "root-1"}}}},
 	}
 	for _, tc := range cases {
@@ -296,7 +296,7 @@ func TestRevoke_SaveFails_ReturnsErrNotSaved(t *testing.T) {
 			ms := &mockRevStore{err: errors.New("database is locked")}
 			svc := NewRevSvc(ms)
 
-			n, err := svc.Revoke(tc.level, tc.target)
+			n, err := cancel(svc, tc.level, "app-a", tc.target)
 
 			if n != 0 {
 				t.Errorf("count = %d, want 0", n)
@@ -451,7 +451,7 @@ func TestRevoke_AppReachesItsAgents(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ms := &mockRevStore{}
 			svc := NewRevSvc(ms)
-			if _, err := svc.Revoke(tc.level, tc.target); err != nil {
+			if _, err := cancel(svc, tc.level, canceled, tc.target); err != nil {
 				t.Fatal(err)
 			}
 			restarted := NewRevSvc(nopRevStore{})

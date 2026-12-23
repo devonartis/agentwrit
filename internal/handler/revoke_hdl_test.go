@@ -88,10 +88,14 @@ func requireNotSaved503(t *testing.T, rec *httptest.ResponseRecorder) {
 
 func postRevoke(t *testing.T, hdl *RevokeHdl, level, target string) *httptest.ResponseRecorder {
 	t.Helper()
-	body := strings.NewReader(`{"level":"` + level + `","target":"` + target + `"}`)
+	return postRevokeBody(t, hdl, `{"level":"`+level+`","target":"`+target+`"}`)
+}
+
+func postRevokeBody(t *testing.T, hdl *RevokeHdl, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	claims := &token.TknClaims{Sub: "admin", Jti: "admin-jti"}
 	ctx := authz.ContextWithClaims(t.Context(), claims)
-	req := httptest.NewRequest("POST", "/v1/revoke", body).WithContext(ctx)
+	req := httptest.NewRequest("POST", "/v1/revoke", strings.NewReader(body)).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	hdl.ServeHTTP(rec, req)
 	return rec
@@ -100,7 +104,7 @@ func postRevoke(t *testing.T, hdl *RevokeHdl, level, target string) *httptest.Re
 func TestRevokeHdl_SaveFails_503(t *testing.T) {
 	store := &flakyRevStore{fail: true}
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewRevokeHdl(revoke.NewRevSvc(store), auditLog)
+	hdl := NewRevokeHdl(revoke.NewRevSvc(store), auditLog, noLookup{t})
 
 	rec := postRevoke(t, hdl, "token", "jti-1")
 
@@ -110,7 +114,7 @@ func TestRevokeHdl_SaveFails_503(t *testing.T) {
 func TestRevokeHdl_SaveFails_NoSuccessAudit(t *testing.T) {
 	store := &flakyRevStore{fail: true}
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewRevokeHdl(revoke.NewRevSvc(store), auditLog)
+	hdl := NewRevokeHdl(revoke.NewRevSvc(store), auditLog, noLookup{t})
 
 	postRevoke(t, hdl, "token", "jti-1")
 
@@ -122,7 +126,7 @@ func TestRevokeHdl_SaveFails_NoSuccessAudit(t *testing.T) {
 func TestRevokeHdl_SaveFails_TokenBlockedInMemory(t *testing.T) {
 	store := &flakyRevStore{fail: true}
 	revSvc := revoke.NewRevSvc(store)
-	hdl := NewRevokeHdl(revSvc, audit.NewAuditLog(nil))
+	hdl := NewRevokeHdl(revSvc, audit.NewAuditLog(nil), noLookup{t})
 
 	postRevoke(t, hdl, "token", "jti-1")
 
@@ -134,7 +138,7 @@ func TestRevokeHdl_SaveFails_TokenBlockedInMemory(t *testing.T) {
 func TestRevokeHdl_RetryAfterRecovery_200(t *testing.T) {
 	store := &flakyRevStore{fail: true}
 	auditLog := audit.NewAuditLog(nil)
-	hdl := NewRevokeHdl(revoke.NewRevSvc(store), auditLog)
+	hdl := NewRevokeHdl(revoke.NewRevSvc(store), auditLog, noLookup{t})
 
 	postRevoke(t, hdl, "token", "jti-1")
 	store.fail = false
