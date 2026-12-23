@@ -115,6 +115,9 @@ func TestInitDB_UpgradesOldAppsTable(t *testing.T) {
 func TestStuckDatabase_CallsGiveUp(t *testing.T) {
 	s := auditDB(t)
 	saveTestApp(t, s, "app-a")
+	if err := s.UpdateAppCeiling("app-a", []string{"write:data:*"}); err != nil {
+		t.Fatal(err)
+	}
 	held, err := s.db.Conn(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -163,6 +166,24 @@ func TestStuckDatabase_CallsGiveUp(t *testing.T) {
 	if err := held.Close(); err != nil {
 		t.Fatal(err)
 	}
+
+	// A call that gave up never started its statement, so nothing it was asked
+	// to save may turn up later: the caller was told that it was not saved.
+	time.Sleep(100 * time.Millisecond)
+	apps, err := s.ListApps()
+	if err != nil || len(apps) != 1 {
+		t.Fatalf("apps = %+v, %v, want only app-a", apps, err)
+	}
+	if a := apps[0]; a.Status != "active" || a.TokenTTL != 1800 || len(a.ScopeCeiling) != 1 || a.ScopeCeiling[0] != "write:data:*" {
+		t.Errorf("a refused change took effect later: %+v", a)
+	}
+	if got, err := s.LoadAllRevocations(); err != nil || len(got) != 0 {
+		t.Errorf("revocations = %v, %v, want none", got, err)
+	}
+	if got, err := s.LoadAllAuditEvents(); err != nil || len(got) != 0 {
+		t.Errorf("audit entries = %v, %v, want none", got, err)
+	}
+
 	if err := s.SaveRevocation("agent", "a"); err != nil {
 		t.Errorf("cancel once the database is free: %v", err)
 	}
