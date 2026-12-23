@@ -526,8 +526,16 @@ func (s *SqlStore) migrateAddColumn(db *sql.DB, table, column, colDef string) {
 // SaveAuditEvent persists an [audit.AuditEvent] to the SQLite audit_events
 // table. The write duration is recorded in [obs.AuditWriteDuration]. Returns
 // an error if InitDB has not been called or the insert fails.
+//
+// The audit log retries a save that reported an error, and that write may have
+// landed. So an entry already stored with the same id and hash is success.
 func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
-	if s.db == nil {
+	// Read under the lock: a request still running at shutdown can save while
+	// Close runs.
+	s.mu.RLock()
+	db := s.db
+	s.mu.RUnlock()
+	if db == nil {
 		return errors.New("database not initialized: call InitDB first")
 	}
 	timer := obs.AuditWriteDuration
@@ -542,7 +550,7 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 		 hash, prev_hash)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-	_, err := s.db.Exec(q,
+	_, err := db.Exec(q,
 		evt.ID,
 		evt.Timestamp.UTC().Format(time.RFC3339Nano),
 		evt.EventType,
@@ -559,6 +567,10 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 		evt.PrevHash,
 	)
 	if err != nil {
+		var stored string
+		if db.QueryRow(`SELECT hash FROM audit_events WHERE id = ?`, evt.ID).Scan(&stored) == nil && stored == evt.Hash {
+			return nil
+		}
 		obs.Fail("store", "sqlite", "failed to save audit event", "id="+evt.ID, "error="+err.Error())
 		obs.DBErrorsTotal.WithLabelValues("save_audit_event").Inc()
 		return fmt.Errorf("save audit event %s: %w", evt.ID, err)
@@ -566,7 +578,8 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 	return nil
 }
 
-// LoadAllAuditEvents returns all audit events ordered by id ascending. This
+// LoadAllAuditEvents returns all audit events in id number order (by length
+// first, so evt-1000000 comes after evt-999999). This
 // is used at broker startup to rebuild the in-memory hash chain from the
 // persisted SQLite state.
 func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
@@ -576,7 +589,7 @@ func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 	const q = `SELECT id, timestamp, event_type, agent_id, task_id, orch_id, detail,
 		resource, outcome, deleg_depth, deleg_chain_hash, bytes_transferred,
 		hash, prev_hash
-		FROM audit_events ORDER BY id ASC`
+		FROM audit_events ORDER BY length(id), id`
 
 	rows, err := s.db.Query(q)
 	if err != nil {
@@ -1099,14 +1112,17 @@ func (s *SqlStore) HasDB() bool {
 // Close closes the underlying SQLite database connection. It should be called
 // when the store is no longer needed to release file handles.
 func (s *SqlStore) Close() error {
-	if s.db == nil {
+	s.mu.Lock()
+	db := s.db
+	s.db = nil
+	s.mu.Unlock()
+	if db == nil {
 		return nil
 	}
-	if err := s.db.Close(); err != nil {
+	if err := db.Close(); err != nil {
 		obs.Fail("store", "sqlite", "failed to close database", "error="+err.Error())
 		return err
 	}
-	s.db = nil
 	obs.Ok("store", "sqlite", "database closed")
 	return nil
 }

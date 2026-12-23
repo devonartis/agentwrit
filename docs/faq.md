@@ -87,7 +87,7 @@ The API is clean — JSON in/out, RFC 7807 errors — and the Python SDK (on hol
 The restart story is better than it might appear:
 
 - **Signing key is persistent.** The Ed25519 key is stored on disk (`AA_SIGNING_KEY_PATH`). Tokens issued before a restart **remain valid** — they're self-contained JWTs verified against the persistent key.
-- **Audit trail and revocation lists are persisted** to SQLite and reloaded on startup. No data loss.
+- **Audit trail and revocation lists are persisted** to SQLite and reloaded on startup. The exception: audit events the broker could not save to the database (health reports `degraded`) are lost if it stops before saving works again.
 - **What's lost on restart:** challenge nonces (30-second TTL — ephemeral by design), in-memory agent registration records, and unconsumed launch tokens.
 
 So agents with valid tokens keep working during a broker restart. They just can't register *new* agents until the broker comes back. HA / clustering is future work.

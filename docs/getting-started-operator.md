@@ -100,7 +100,7 @@ export AA_ADMIN_SECRET="$(openssl rand -hex 32)"
 
 # 4. Verify the broker is healthy
 curl http://localhost:8080/v1/health
-# {"status":"ok","version":"2.0.0","uptime":5,"db_connected":true,"audit_events_count":0}
+# {"status":"ok","version":"2.0.0","uptime":5,"db_connected":true,"audit_events_count":0,"audit_unsaved_events":0}
 ```
 
 To swap the local build for the pre-built image without forking `docker-compose.yml`, edit the file and change `build: .` to `image: devonartis/agentwrit:v2.0.0` — the commented-out `image:` line at the top of the `broker:` service shows exactly where.
@@ -380,6 +380,8 @@ volumes:
 
 On startup, the broker loads all existing audit events from SQLite to rebuild the hash chain in memory. The number of events loaded is logged and exposed as the `agentwrit_audit_events_loaded` Prometheus gauge.
 
+If an audit event cannot be saved, the broker keeps serving, holds the event in memory and retries it. `GET /v1/health` then reports `degraded`. Events still held when the broker stops are lost, so fix the database before restarting. See [Audit events that cannot be saved](api.md#audit-events-that-cannot-be-saved).
+
 **Note:** The broker persists its Ed25519 signing key to `AA_SIGNING_KEY_PATH`. Both audit events and signing keys survive restarts, so previously issued tokens remain valid. To force key rotation, delete the signing key file and restart.
 
 ---
@@ -538,7 +540,7 @@ This endpoint records the token release in the audit trail and marks the token a
 
 | Endpoint | Port | Description |
 |----------|------|-------------|
-| `GET /v1/health` (broker) | 8080 | Returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N}`. Used by Docker health checks and load balancers. |
+| `GET /v1/health` (broker) | 8080 | Returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N,"audit_unsaved_events":0}`. `status` is `"degraded"` while audit events cannot be saved. Used by Docker health checks and load balancers. |
 | `GET /v1/metrics` (broker) | 8080 | Prometheus metrics exposition endpoint. |
 
 ### Broker Prometheus Metrics
@@ -559,6 +561,7 @@ This endpoint records the token release in the audit trail and marks the token a
 ### Key metrics to alert on
 
 - `agentwrit_admin_auth_total{status="failure"}` -- repeated failures may indicate a brute-force attempt or misconfigured secret.
+- `agentwrit_audit_unsaved_events` above 0 -- the audit trail is not being saved.
 - `agentwrit_tokens_revoked_total` spike -- potential security incident in progress.
 
 ### Log Format

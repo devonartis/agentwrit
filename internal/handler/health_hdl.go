@@ -18,8 +18,12 @@ type DBChecker interface {
 }
 
 // HealthHdl handles GET /v1/health. It returns the broker's status,
-// version, uptime, database connectivity, and audit event count.
+// version, uptime, database connectivity, and audit event counts.
 // No authentication is required.
+//
+// While audit entries cannot be saved the status is "degraded". The HTTP status
+// stays 200 on purpose: a health check that restarted the broker would discard
+// the entries it is holding.
 type HealthHdl struct {
 	startTime time.Time
 	version   string
@@ -46,6 +50,7 @@ type healthResp struct {
 	Uptime           int64  `json:"uptime"`
 	DBConnected      bool   `json:"db_connected"`
 	AuditEventsCount int    `json:"audit_events_count"`
+	AuditUnsaved     int    `json:"audit_unsaved_events"`
 }
 
 func (h *HealthHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -56,19 +61,25 @@ func (h *HealthHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		dbConnected = h.dbChecker.HasDB()
 	}
 
-	auditCount := 0
+	status := "ok"
+	auditCount, unsaved := 0, 0
 	if h.auditLog != nil {
 		auditCount = len(h.auditLog.Events())
+		unsaved = h.auditLog.Unsaved()
+	}
+	if unsaved > 0 {
+		status = "degraded"
 	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	if err := json.NewEncoder(w).Encode(healthResp{
-		Status:           "ok",
+		Status:           status,
 		Version:          h.version,
 		Uptime:           uptime,
 		DBConnected:      dbConnected,
 		AuditEventsCount: auditCount,
+		AuditUnsaved:     unsaved,
 	}); err != nil {
 		obs.Warn("HEALTH", "hdl", "failed to encode response", "err="+err.Error())
 	}
