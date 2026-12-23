@@ -22,4 +22,6 @@
 | T7 | All of it holds after a restart | Operator, agents, outside service | PASS |
 | T8 | The audit log has the cancel, the refusals and their reason | Operator | PASS |
 
+**Older wording in this run:** the sentence shown for a refused hand-on was made more exact after it. The run on the final code replaces this file.
+
 **Not shown live:** tokens issued by a broker from before this change. They have the same content as today's, and unit tests check the rule on that content.

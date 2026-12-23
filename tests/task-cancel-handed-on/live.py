@@ -32,7 +32,7 @@ PROJECT = "row76tasks"
 ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "AACTL_BROKER_URL": BROKER,
        "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": BROKER, "COMPOSE_PROJECT_NAME": PROJECT}
 COMPOSE = ["docker", "compose", "-p", PROJECT]
-REASON = "the receiving agent or its task has been revoked"
+REASON = "the receiving agent, its task or the access being handed on has been revoked"
 OUT, RESULTS, PROC = [], [], None
 
 

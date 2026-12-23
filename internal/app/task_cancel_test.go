@@ -53,7 +53,7 @@ func (b *broker) refusedHandOn(t *testing.T, from, to agent) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	const want = "the receiving agent or its task has been revoked"
+	const want = "the receiving agent, its task or the access being handed on has been revoked"
 	if rec.Code != http.StatusForbidden || out.ErrorCode != "forbidden" || out.Detail != want || out.AccessToken != "" {
 		t.Errorf("hand on to %s: status %d, code %q, detail %q, token given %v; want 403 forbidden %q and no token",
 			to.id, rec.Code, out.ErrorCode, out.Detail, out.AccessToken != "", want)

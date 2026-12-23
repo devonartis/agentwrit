@@ -14,9 +14,12 @@ import (
 
 // ADR 033: access is not handed to an agent whose token would be refused
 // anyway. The levels that leave such a token working must still allow it.
-func TestDelegate_RevokedReceiver(t *testing.T) {
+func TestDelegate_RevokedAccess(t *testing.T) {
 	const giver = "spiffe://test/agent/o/task-a/giver"
 	const receiver = "spiffe://test/agent/o/task-b/receiver"
+	// The task the giver's token names. No agent ID here holds it, so that a
+	// cancel of it is found by the token's own task only.
+	const tokenTask = "task-t"
 	tests := []struct {
 		name          string
 		level, target string
@@ -28,6 +31,12 @@ func TestDelegate_RevokedReceiver(t *testing.T) {
 		{"receiver as an agent", "agent", receiver, "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		{"another task", "task", "task-c", "app-a", nil, ""},
 		{"receiver at chain level: what others hand it keeps working", "chain", receiver, "app-a", nil, ""},
+		// The giver's token was checked before Delegate is called; these cancels
+		// land in between, so the whole new token has to be asked about.
+		{"meanwhile: the task the giver's token names", "task", tokenTask, "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
+		{"meanwhile: the task in the giver's ID", "task", "task-a", "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
+		{"meanwhile: the giver as an agent", "agent", giver, "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
+		{"meanwhile: the giver's app", "agent", "app:app-a", "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		// Answered as unknown, so a caller learns nothing about another app.
 		{"receiver's task, but another app's agent", "task", "task-b", "app-b", ErrDelegateNotFound, "not in the same app"},
 	}
@@ -46,7 +55,7 @@ func TestDelegate_RevokedReceiver(t *testing.T) {
 				}
 				rec.AppID = appID
 			}
-			iss, err := tknSvc.Issue(token.IssueReq{Sub: giver, TaskId: "task-a", OrchId: "o", Scope: []string{"read:data:*"}, TTL: 300})
+			iss, err := tknSvc.Issue(token.IssueReq{Sub: giver, TaskId: tokenTask, OrchId: "o", Scope: []string{"read:data:*"}, TTL: 300})
 			if err != nil {
 				t.Fatalf("issue: %v", err)
 			}
@@ -73,7 +82,7 @@ func TestDelegate_RevokedReceiver(t *testing.T) {
 				t.Error("a refused delegation returned a token")
 			}
 			if e := ev[0]; e.EventType != audit.EventScopeViolation || e.Outcome != "denied" || e.AgentID != giver ||
-				e.TaskID != "task-a" || !strings.Contains(e.Detail, "target="+receiver) || !strings.Contains(e.Detail, tc.reason) {
+				e.TaskID != tokenTask || !strings.Contains(e.Detail, "target="+receiver) || !strings.Contains(e.Detail, tc.reason) {
 				t.Errorf("audit = %+v, want a denied scope_violation of the giver saying %q", e, tc.reason)
 			}
 		})
