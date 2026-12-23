@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -733,9 +734,36 @@ func TestVerify_RejectsRevokedToken(t *testing.T) {
 	mock := &mockRevoker{revoked: map[string]bool{claims.Jti: true}}
 	svc.SetRevoker(mock)
 
-	_, err = svc.Verify(resp.AccessToken)
+	got, err := svc.Verify(resp.AccessToken)
 	if !errors.Is(err, ErrTokenRevoked) {
 		t.Errorf("Verify(revoked) = %v, want ErrTokenRevoked", err)
+	}
+	if got != nil {
+		t.Errorf("Verify(revoked) returned claims")
+	}
+	var re *RevokedError
+	if !errors.As(fmt.Errorf("wrapped: %w", err), &re) {
+		t.Fatalf("Verify(revoked) = %T, want *RevokedError", err)
+	}
+	if re.Sub != claims.Sub || re.TaskId != claims.TaskId || re.OrchId != claims.OrchId {
+		t.Errorf("owner = %q %q %q, want the token's", re.Sub, re.TaskId, re.OrchId)
+	}
+
+	// A token the broker cannot trust never names an owner, or a forgery
+	// could put someone else's name in the audit log.
+	bad := resp.AccessToken[:len(resp.AccessToken)-4] + "AAAA"
+	expired, err := svc.sign(&TknClaims{Sub: claims.Sub, Jti: claims.Jti, Exp: time.Now().Unix() - 60})
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	for name, tok := range map[string]string{"tampered": bad, "expired": expired} {
+		t.Run(name, func(t *testing.T) {
+			_, err := svc.Verify(tok)
+			var re *RevokedError
+			if err == nil || errors.As(err, &re) {
+				t.Errorf("Verify = %v, want a plain failure", err)
+			}
+		})
 	}
 }
 

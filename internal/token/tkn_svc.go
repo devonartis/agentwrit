@@ -27,6 +27,23 @@ var (
 	ErrTokenRevoked     = errors.New("token has been revoked")
 )
 
+// RevokedError is what Verify returns for a revoked token. ValMw reads it so
+// the audit log can name whose token was presented (ADR 023); the caller of
+// the API is told nothing more than for any bad token. It carries only these
+// owner fields, never the claims, so a failed check grants nothing. Verify
+// returns it only after the signature and lifetime checks pass, so a forged
+// token cannot put another agent's name in the log.
+type RevokedError struct {
+	Sub    string
+	TaskId string
+	OrchId string
+}
+
+func (e *RevokedError) Error() string { return ErrTokenRevoked.Error() }
+
+// Unwrap keeps errors.Is(err, ErrTokenRevoked) true.
+func (e *RevokedError) Unwrap() error { return ErrTokenRevoked }
+
 // IssueReq contains the parameters for issuing a new token.
 //
 // Sub identifies the principal: "admin" for operators, "app:<appID>" for
@@ -316,7 +333,7 @@ func (s *TknSvc) Verify(tokenStr string) (*TknClaims, error) {
 	}
 
 	if s.revoker != nil && s.revoker.IsRevoked(&claims) {
-		return nil, ErrTokenRevoked
+		return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId}
 	}
 
 	return &claims, nil
