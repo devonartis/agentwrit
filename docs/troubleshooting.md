@@ -696,7 +696,7 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 ### SQLite Database Issues
 
-**Symptom:** Broker starts but `db_connected` is `false` in the health response, or the broker logs `FAIL | STORE | InitDB` on startup.
+**Symptom:** The broker exits at startup with `FATAL: init database`.
 
 **Cause:** The broker cannot create or open the SQLite database file at the path specified by `AA_DB_PATH`.
 
@@ -708,7 +708,15 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 3. **Check file permissions.** The broker process must have read-write access to both the database file and its parent directory (SQLite creates WAL/journal files alongside the main database).
 
-4. **Fallback:** If SQLite is unavailable, the broker still operates normally with in-memory-only audit events. Set `AA_DB_PATH=""` to explicitly disable persistence.
+4. **There is no fallback:** the broker does not start without its database. An empty `AA_DB_PATH` means the default `./data.db`.
+
+### Health Says `degraded`
+
+**Symptom:** `GET /v1/health` returns `"status":"degraded"` with `audit_unsaved_events` above 0, and the log has `audit entries are not being saved`.
+
+**Cause:** Writing audit events to the database is failing: another process holds a lock on the file, the disk is full, or the file is not writable.
+
+**Fix:** Repair the database **without stopping the broker**. Held events are written within a second of writes working again, and the log says `audit entries are saved again`. Events still held when the broker stops or restarts are lost. See [Audit events that cannot be saved](api.md#audit-events-that-cannot-be-saved).
 
 ---
 
@@ -819,6 +827,7 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 |--------|-----------------|
 | `agentwrit_active_agents` | Current number of registered agents |
 | `agentwrit_audit_events_loaded` | Audit events loaded from SQLite at startup (set once) |
+| `agentwrit_audit_unsaved_events` | Audit events that could not be saved yet. Above 0 means the trail is not being saved |
 
 ### Histograms
 

@@ -235,6 +235,14 @@ func main() {
 		}
 	}()
 
+	// Audit entries that could not be saved are retried every second, so they
+	// reach the database soon after it recovers even with no traffic.
+	go func() {
+		for range time.Tick(time.Second) {
+			auditLog.Flush()
+		}
+	}()
+
 	addr := c.BindAddress + ":" + c.Port
 	if c.BindAddress == "0.0.0.0" && c.TLSMode == "none" {
 		obs.Warn("BROKER", "main", "binding to 0.0.0.0 without TLS — use AA_TLS_MODE=tls in production")
@@ -243,6 +251,11 @@ func main() {
 	fmt.Printf("AgentWrit broker v%s listening on %s\n", version, addr)
 
 	if err := serve(c, addr, rootHandler, func() {
+		// Last chance for held entries. What is still unsaved now is lost.
+		auditLog.Flush()
+		if n := auditLog.Unsaved(); n > 0 {
+			obs.Fail("BROKER", "shutdown", "audit entries lost: they could not be saved", fmt.Sprintf("count=%d", n))
+		}
 		if err := sqlStore.Close(); err != nil {
 			obs.Warn("BROKER", "shutdown", "database close error", "error="+err.Error())
 		}

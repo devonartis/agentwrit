@@ -12,6 +12,10 @@
 // Events can be queried by agent, task, event type, and time range using
 // [AuditLog.Query] with pagination support (offset + limit).
 //
+// An entry that cannot be saved is not skipped. It stays in memory and is saved
+// later, before anything newer, so the saved log never has a hole. See
+// [AuditLog.Unsaved] for what the operator is told.
+//
 // All methods are safe for concurrent use.
 package audit
 
@@ -19,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -128,7 +133,17 @@ type AuditLog struct {
 	prevHash string
 	counter  int
 	store    AuditStore
+	// saved counts the entries at the start of events that are in the store;
+	// the ones after it are waiting to be saved.
+	saved int
+	// failing is set from a failed save until everything is saved, so the log
+	// line is written once per outage.
+	failing bool
 }
+
+// saveBatch bounds how many waiting entries are saved while the lock is held
+// once, so catching up after a long failure does not stall every request.
+const saveBatch = 100
 
 // NewAuditLog returns an empty audit log with an optional persistence store.
 // Pass nil for store to use memory-only mode. The genesis PrevHash is
@@ -144,11 +159,14 @@ func NewAuditLog(store AuditStore) *AuditLog {
 // NewAuditLogWithEvents rebuilds an audit log from a set of existing events,
 // typically loaded from SQLite on broker startup. The counter and prevHash are
 // derived from the last event in the slice, so new events continue the chain
-// seamlessly. Pass nil for store to use memory-only mode.
+// seamlessly. The counter is the last event's number, not the slice length: a
+// database with a missing entry would otherwise be given ids it already has.
+// Pass nil for store to use memory-only mode.
 func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 	al := &AuditLog{
 		events: make([]AuditEvent, len(events)),
 		store:  store,
+		saved:  len(events),
 	}
 	copy(al.events, events)
 
@@ -156,6 +174,9 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 		last := events[len(events)-1]
 		al.prevHash = last.Hash
 		al.counter = len(events)
+		if n, err := strconv.Atoi(strings.TrimPrefix(last.ID, "evt-")); err == nil {
+			al.counter = n
+		}
 	} else {
 		al.prevHash = "0000000000000000000000000000000000000000000000000000000000000000"
 	}
@@ -197,12 +218,66 @@ func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opt
 	// Count event by type in Prometheus
 	obs.AuditEventsTotal.WithLabelValues(eventType).Inc()
 
-	// Write-through persistence (non-blocking on error)
-	if a.store != nil {
-		if err := a.store.SaveAuditEvent(evt); err != nil {
-			obs.Fail("audit", "persist", "failed to persist audit event", "id="+evt.ID, "error="+err.Error())
+	// A failed save does not fail the caller's action: the entry is kept and
+	// retried (see Unsaved).
+	a.saveWaiting()
+}
+
+// Flush saves the entries that are waiting, stopping at the first failure. The
+// broker calls it on a timer, so a recovered database catches up without new
+// traffic, and once at shutdown.
+func (a *AuditLog) Flush() {
+	for {
+		a.mu.Lock()
+		progressed := a.saveWaiting()
+		waiting := a.store != nil && a.saved < len(a.events)
+		a.mu.Unlock()
+		if !progressed || !waiting {
+			return
 		}
 	}
+}
+
+// Unsaved is the number of entries held in memory only. Above zero, those
+// entries are lost if the broker stops before a save succeeds. Read by
+// GET /v1/health.
+func (a *AuditLog) Unsaved() int {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.store == nil {
+		return 0
+	}
+	return len(a.events) - a.saved
+}
+
+// saveWaiting saves waiting entries oldest first, at most saveBatch of them,
+// and reports whether any were saved. Order matters: an entry is never saved
+// before the one it chains to. Logs only when saving starts to fail and when
+// it has caught up; the store logs each failed attempt. The caller holds mu.
+func (a *AuditLog) saveWaiting() bool {
+	if a.store == nil {
+		return false
+	}
+	done := 0
+	for done < saveBatch && a.saved < len(a.events) {
+		evt := a.events[a.saved]
+		if err := a.store.SaveAuditEvent(evt); err != nil {
+			if !a.failing {
+				a.failing = true
+				obs.Fail("audit", "persist", "audit entries are not being saved; held in memory and retried",
+					"first_unsaved="+evt.ID, "error="+err.Error())
+			}
+			break
+		}
+		a.saved++
+		done++
+	}
+	if a.failing && a.saved == len(a.events) {
+		a.failing = false
+		obs.Ok("audit", "persist", "audit entries are saved again")
+	}
+	obs.AuditUnsavedEvents.Set(float64(len(a.events) - a.saved))
+	return done > 0
 }
 
 // Query returns audit events matching the given [QueryFilters] and the

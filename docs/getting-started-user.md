@@ -82,7 +82,7 @@ curl http://localhost:8080/v1/health
 
 Expected response:
 ```json
-{"status":"ok","version":"2.0.0","uptime":5,"db_connected":true,"audit_events_count":0}
+{"status":"ok","version":"2.0.0","uptime":5,"db_connected":true,"audit_events_count":0,"audit_unsaved_events":0}
 ```
 
 ### Option B: Local Go Build

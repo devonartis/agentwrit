@@ -377,7 +377,7 @@ POST /v1/delegate
 Health check:
   GET /v1/health
   → internal/handler/health_hdl.go:ServeHTTP()
-    ← Returns {status:"ok", version:"2.0.0", uptime:N, db_connected:bool, audit_events_count:N}
+    ← Returns {status:"ok", version:"2.0.0", uptime:N, db_connected:bool, audit_events_count:N, audit_unsaved_events:N}
 
 Prometheus metrics:
   GET /v1/metrics
@@ -413,12 +413,13 @@ Error responses:
 | `agentwrit_audit_write_duration_seconds` | Histogram | — | Audit write latency |
 | `agentwrit_db_errors_total` | Counter | — | Database error rate |
 | `agentwrit_audit_events_loaded` | Gauge | — | Events loaded from SQLite on startup |
+| `agentwrit_audit_unsaved_events` | Gauge | — | Audit events that could not be saved yet |
 
 ### Key Files
 
 | File | What it does |
 |------|-------------|
-| `internal/obs/obs.go` | Structured logging + all 12 Prometheus metric definitions |
+| `internal/obs/obs.go` | Structured logging + all Prometheus metric definitions |
 | `internal/handler/health_hdl.go` | `GET /v1/health` — broker health with DB and audit status |
 | `internal/handler/metrics_hdl.go` | `GET /v1/metrics` — Prometheus scrape endpoint |
 | `internal/problemdetails/problemdetails.go` | RFC 7807 errors with request IDs |

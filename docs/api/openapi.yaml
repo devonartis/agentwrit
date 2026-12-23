@@ -607,7 +607,8 @@ paths:
       summary: Health check
       description: >
         Returns broker status including version, uptime, database connectivity,
-        and audit event count. No authentication required.
+        and audit event counts. No authentication required. The response is 200
+        with status "degraded" while audit events cannot be saved.
       operationId: getHealth
       responses:
         "200":
@@ -1319,18 +1320,21 @@ components:
 
     HealthResponse:
       type: object
-      required: [status, version, uptime, db_connected, audit_events_count]
+      required: [status, version, uptime, db_connected, audit_events_count, audit_unsaved_events]
       properties:
         status:
           type: string
-          enum: [ok]
-          description: Overall broker status (always "ok")
+          enum: [ok, degraded]
+          description: '"degraded" while audit events cannot be saved, otherwise "ok"'
         version:
           type: string
           description: Broker version (e.g. "2.0.0")
         uptime:
           type: integer
           description: Broker uptime in seconds
+        audit_unsaved_events:
+          type: integer
+          description: Audit events held in memory because saving them failed
         db_connected:
           type: boolean
           description: Whether the database is connected
