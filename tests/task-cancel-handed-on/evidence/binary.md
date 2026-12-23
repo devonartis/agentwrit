@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/task-cancel-handed-on/live.py binary`  
 **Expected:** the cancelled task's agents are refused everywhere, also after a restart, nobody can lend them access again, and the other tasks carry on. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 401 its code for refused and 403 its code for not allowed.  
-Run 2026-12-23 14:58 at commit e59c174.
+Run 2026-12-23 15:05 at commit 14b38f9.
 
 ## T1 [PRECONDITION]: an app and its agents
 
@@ -60,7 +60,7 @@ Run 2026-12-23 14:58 at commit e59c174.
 ## T4 [ACCEPTANCE]: nobody hands access to the cancelled task
 
 **Who:** The lead  
-**Why it matters:** Otherwise the cancelled task would be back inside a second later.
+**Why it matters:** Otherwise the first agent would be told yes, and count on a helper whose access never works.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
@@ -137,8 +137,8 @@ Run 2026-12-23 14:58 at commit e59c174.
 | the helper's refused tries, before and after the restart | 4 renew, 4 delegate | 4 renew, 4 delegate | PASS |
 
 ```
-token_revoked [success] revoked at level=task target=helper-a62359
-scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-a62359/a2b0d019841cb4a2 | target=spiffe://agentwrit.local/agent/ops/helper-a62359/8d87aae75af83ae6 | the receiving agent, its task or the access being handed on has been revoked
+token_revoked [success] revoked at level=task target=helper-725359
+scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-725359/245771db2dad845c | target=spiffe://agentwrit.local/agent/ops/helper-725359/10ba946adc4f89e0 | the receiving agent, its task or the access being handed on has been revoked
 token_revoked_access [denied] revoked token used | path=/v1/token/renew
 ```
 
