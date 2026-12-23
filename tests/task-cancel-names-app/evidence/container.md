@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/task-cancel-names-app/live.py container`  
 **Expected:** a cancel without an application, or with a mistyped one, is refused and stops nobody. A cancel that names billing stops billing's agents on that task only, also after a restart. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 400 for an incomplete request, 401 for refused, 403 for not allowed and 404 for unknown.  
-Run 2026-12-23 16:50 at commit 4636b62.
+Run 2026-12-23 17:14 at commit 2d98353.
 
 ## N1 [PRECONDITION]: two apps that picked the same task name
 
@@ -19,7 +19,7 @@ Run 2026-12-23 16:50 at commit 4636b62.
 | billing signs in | 200 | 200 | PASS |
 | shipping signs in | 200 | 200 | PASS |
 | agents signed up, of five | 5 | 5 | PASS |
-| both leads work on a task of the same name | ['task-001-d3b7bc', 'task-001-d3b7bc'] | ['task-001-d3b7bc', 'task-001-d3b7bc'] | PASS |
+| both leads work on a task of the same name | ['task-001-086561', 'task-001-086561'] | ['task-001-086561', 'task-001-086561'] | PASS |
 | billing's lead hands access to its helper | 200 | 200 | PASS |
 | that helper hands it on to the clerk | 200 | 200 | PASS |
 | shipping's lead hands access to its helper | 200 | 200 | PASS |
@@ -77,7 +77,7 @@ Run 2026-12-23 16:50 at commit 4636b62.
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | the cancel is accepted | True | True | PASS |
-| the answer names the task and the app | ['task-001-d3b7bc', 'app-billing-d3b7bc-273e63'] | ['task-001-d3b7bc', 'app-billing-d3b7bc-273e63'] | PASS |
+| the answer names the task and the app | ['task-001-086561', 'app-billing-086561-e3b432'] | ['task-001-086561', 'app-billing-086561-e3b432'] | PASS |
 | outside service refuses: billing's lead | refused | refused | PASS |
 | cannot renew: billing's lead | 401 | 401 | PASS |
 | cannot hand access on: billing's lead | 401 | 401 | PASS |
@@ -151,7 +151,7 @@ Run 2026-12-23 16:50 at commit 4636b62.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| cancelling the removed app's task is accepted | [True, 'app-shipping-d3b7bc-c04508'] | [True, 'app-shipping-d3b7bc-c04508'] | PASS |
+| cancelling the removed app's task is accepted | [True, 'app-shipping-086561-2fa0e8'] | [True, 'app-shipping-086561-2fa0e8'] | PASS |
 | outside service refuses: shipping's lead | refused | refused | PASS |
 | outside service still serves: billing's helper | served | served | PASS |
 
@@ -167,8 +167,8 @@ Run 2026-12-23 16:50 at commit 4636b62.
 | the record names shipping and the task | 1 | 1 | PASS |
 
 ```
-token_revoked [success] revoked at level=task target=task-001-d3b7bc app_id=app-billing-d3b7bc-273e63
-token_revoked [success] revoked at level=task target=task-001-d3b7bc app_id=app-shipping-d3b7bc-c04508
+token_revoked [success] revoked at level=task target=task-001-086561 app_id=app-billing-086561-e3b432
+token_revoked [success] revoked at level=task target=task-001-086561 app_id=app-shipping-086561-2fa0e8
 ```
 
 **Result: 86 of 86 passed.**

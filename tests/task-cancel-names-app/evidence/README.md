@@ -9,9 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 86 of 86 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 86 of 86 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both modes) |
 |---|---|---|---|
 | N1 | Both apps and their agents work, on tasks of the same name | Operator, apps, agents, outside service | PASS |
 | N2 | A cancel without the app is refused and stops nobody | Operator | PASS |
