@@ -393,7 +393,7 @@ graph LR
     Admin --> T["token<br/>Kill ONE credential<br/>Target: JTI"]
     Admin --> A["agent<br/>Kill ALL credentials<br/>for one identity<br/>Target: SPIFFE ID"]
     Admin --> TK["task<br/>Kill ALL credentials<br/>for one task<br/>Target: task_id"]
-    Admin --> C["chain<br/>Kill ALL credentials<br/>in a delegation tree<br/>Target: root agent ID"]
+    Admin --> C["chain<br/>Kill the root's own token<br/>and all handed down from it<br/>Target: root agent ID"]
 
     style T fill:#daa520,color:#000
     style A fill:#cd853f,color:#000
@@ -407,9 +407,11 @@ graph LR
 | `token` | JTI string | One specific credential is compromised. Kill it, leave everything else running |
 | `agent` | SPIFFE ID | The agent itself is compromised. Kill every credential it holds and every token handed on through it, at any depth |
 | `task` | task_id | A task has gone wrong. Kill all agents working on it, across all orchestrators |
-| `chain` | Root delegator agent ID | A delegation chain is poisoned. Kill every credential that traces back to the compromised root |
+| `chain` | Root delegator agent ID | A delegation chain is poisoned. Kill the compromised root's own token and every token handed down from it |
 
 An `agent` cancel is matched against the token's owner and against every agent in its signed delegation chain. So in a chain A → B → C, cancelling B also stops what B handed to C; A's token and C's own registration token keep working. A `token` cancel stops that one token only.
+
+A `chain` cancel names the agent at the root of a tree. It stops that agent's own token and every token whose delegation chain starts with that agent. It does not stop other agents' own registration tokens, or a token the named agent was handed by another agent. Naming an agent in the middle of a chain A → B → C stops B's own registration token and what B handed on from it, not what A handed to B or what B passed to C from that: use `agent` for that. `agent` stops everything `chain` stops and more.
 
 Revocation is checked on every authenticated request and on validate, inside `TknSvc.Verify`. A revoked token gets a 401 immediately, the same answer as any bad token, and `ValMw` records `token_revoked_access` naming its owner. Revocation entries are persisted to SQLite and rebuilt from disk on broker restart.
 

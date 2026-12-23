@@ -1284,7 +1284,7 @@ if __name__ == "__main__":
 
 3. **Cryptographic Proof:** Each delegation step signs the chain. Forging delegation links would invalidate the signature.
 
-4. **Revocation Propagates Downward:** Revoking the orchestrator at chain-level invalidates all downstream delegations.
+4. **Revocation Propagates Downward:** Revoking the orchestrator at chain-level invalidates its own token and every token handed down from it.
 
 ### What Goes Wrong Without AgentWrit
 
@@ -1363,7 +1363,7 @@ flowchart TB
         TokenRev["Token Level<br/>Single token by JTI"]
         AgentRev["Agent Level<br/>All tokens for SPIFFE ID"]
         TaskRev["Task Level<br/>All tokens for task_id"]
-        ChainRev["Chain Level<br/>All delegated tokens from root"]
+        ChainRev["Chain Level<br/>Root's own token and all handed down"]
     end
 
     subgraph broker["Broker Action"]
@@ -1426,7 +1426,7 @@ class RevocationLevel(Enum):
     TOKEN = "token"      # Single token
     AGENT = "agent"      # All tokens for an agent
     TASK = "task"        # All tokens for a task
-    CHAIN = "chain"      # All delegated tokens from root
+    CHAIN = "chain"      # Root's own token and all tokens handed down from it
 
 
 class IncidentAnalyzer:
@@ -1495,7 +1495,7 @@ class EmergencyRevocationManager:
         )
 
     def revoke_chain(self, root_agent_id: str, reason: str) -> bool:
-        """Revoke delegation chain from root (chain-level blast radius)."""
+        """Revoke the root's own token and all handed down from it (chain level)."""
         return self._revoke(
             level=RevocationLevel.CHAIN,
             target=root_agent_id,
@@ -1603,7 +1603,7 @@ def run_incident_response():
 
     print("\n--- Incident Scenario 4: Privilege Escalation ---")
     print("Delegation chain was exploited for escalation")
-    print("Blast radius: Chain-level (all delegated tokens from root)")
+    print("Blast radius: Chain-level (root's own token and all handed down from it)")
     mgr.revoke_chain(
         root_agent_id="spiffe://agentwrit.local/agent/orch-456/task-789/root",
         reason="Delegation chain exploited for privilege escalation"
@@ -1702,7 +1702,7 @@ class IncidentResponseWithoutRevocation:
 # With AgentWrit emergency revocation:
 # 1. Agent revocation: Invalidates only compromised agent's tokens
 # 2. Task revocation: If needed, invalidate all agents in a task
-# 3. Chain revocation: If needed, invalidate entire delegation tree
+# 3. Chain revocation: If needed, invalidate a root agent's token and all it handed down
 # 4. Immediate effect: Active in milliseconds, not hours or months
 # 5. No collateral damage: Other agents continue working
 ```

@@ -9,7 +9,8 @@
 //   - agent: revoke all tokens belonging to a SPIFFE agent ID, and every
 //     token handed on through that agent, at any depth.
 //   - task:  revoke all tokens associated with a task_id.
-//   - chain: revoke all tokens in a delegation chain by the root delegator's agent ID.
+//   - chain: revoke a root agent's own token and every token handed down
+//     from it, by the root delegator's agent ID.
 //
 // Revocation entries are stored in memory and checked by [RevSvc.IsRevoked]
 // during middleware validation (see [authz.ValMw]). When a [RevocationStore]
@@ -74,7 +75,7 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 // IsRevoked checks whether the given token claims match any active
 // revocation entry. It checks all four levels in order: token (JTI),
 // agent (subject or any earlier holder in the delegation chain), task
-// (task_id), and chain (root delegator agent ID).
+// (task_id), and chain (the root of the token's delegation tree).
 // It returns true if any match is found.
 func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 	s.mu.RLock()
@@ -104,22 +105,22 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 		return true
 	}
 
-	// Check chain-level: if the token was delegated, the first entry in the
-	// chain is the root delegator. Revoking at chain level targets the root
-	// delegator's agent ID (SPIFFE ID), which invalidates every token in
-	// that delegation lineage.
+	// Check chain-level: the operator names the root of a tree. A handed-on
+	// token's root is the first entry in its chain. A token with no chain is
+	// the start of its own tree, so the root agent's own token is canceled
+	// with the rest (private #27). Naming an agent in the middle of a chain
+	// does not reach what it was handed or passed on from that: the agent
+	// level above does.
+	root := claims.Sub
 	if len(claims.DelegChain) > 0 {
-		if s.chains[claims.DelegChain[0].Agent] {
-			return true
-		}
+		root = claims.DelegChain[0].Agent
 	}
-
-	return false
+	return s.chains[root]
 }
 
 // Revoke adds a revocation entry at the specified level for the given
 // target. Valid levels are "token", "agent", "task", and "chain". The
-// target is the JTI, SPIFFE ID, task_id, or root delegator agent ID respectively.
+// target is the JTI, SPIFFE ID, task_id, or root agent ID respectively.
 // It returns the count of entries affected (always 1 on success) and an
 // error if the level is invalid or the target is empty.
 //

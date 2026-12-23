@@ -248,7 +248,7 @@ paths:
         - level=token: revoke specific JTI
         - level=agent: revoke all tokens for an agent, and every token handed on through it
         - level=task: revoke all tokens in a task
-        - level=chain: revoke entire delegation chain
+        - level=chain: revoke the root agent's own token and every token handed down from it
       operationId: revokeTokens
       security:
         - bearerAuth: ["admin:revoke:*"]
@@ -978,12 +978,12 @@ components:
             - token: revoke a specific JTI
             - agent: revoke all tokens for an agent, and every token handed on through it
             - task: revoke all tokens in a task
-            - chain: revoke entire delegation chain
+            - chain: revoke the root agent's own token and every token handed down from it
         target:
           type: string
           description: >
             Target identifier: JTI (for level=token), agent ID (for level=agent),
-            task ID (for level=task), or JTI (for level=chain)
+            task ID (for level=task), or root delegator agent ID (for level=chain)
 
     RevokeResponse:
       type: object
