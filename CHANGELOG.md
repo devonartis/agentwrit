@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — every permission in an audit event can be read (2026-12-23)
+
+- A list of permissions in an audit event's `detail` is now stored as written when every entry is a well-formed `action:resource:identifier`, whatever a permission is named. A name holding a word such as `secret` or `password` no longer hides the permissions that follow it.
+- This also means such a permission is no longer masked itself. Do not put passwords or keys inside permissions.
+- Lists holding anything else, single values and other text are masked as before. Events already saved are not changed.
+
 ### Security — text a caller chooses is set apart in audit events (2026-12-23)
 
 - Names, permissions, client ids, revoke targets, delegation targets and request paths in an audit event's `detail` are now quoted unless they hold only letters, digits and `. _ - : / * @` (and do not end in `:`). Ordinary values read as before.
