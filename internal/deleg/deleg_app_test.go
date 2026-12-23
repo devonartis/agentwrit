@@ -56,6 +56,43 @@ func TestDelegate_StaysInsideOneApp(t *testing.T) {
 	}
 }
 
+// The handed-on token names the app both agents belong to, at every depth. The
+// app comes from the broker's own record, so a giver's token that does not name
+// one (issued before the claim existed) still hands on a token that does.
+func TestDelegate_NamesTheApp(t *testing.T) {
+	for _, giverClaim := range []string{"app-a", ""} {
+		t.Run("giver claim="+giverClaim, func(t *testing.T) {
+			delegSvc, tknSvc, st := newTestDelegSvc(t)
+			ids := []string{"spiffe://test/agent/o/t/a", "spiffe://test/agent/o/t/b", "spiffe://test/agent/o/t/c"}
+			for _, id := range ids {
+				registerAgent(t, st, id)
+				rec, err := st.GetAgent(id)
+				if err != nil {
+					t.Fatalf("get agent: %v", err)
+				}
+				rec.AppID = "app-a"
+			}
+			iss, err := tknSvc.Issue(token.IssueReq{Sub: ids[0], Scope: []string{"read:data:*"}, TTL: 300, AppId: giverClaim})
+			if err != nil {
+				t.Fatalf("issue: %v", err)
+			}
+			claims := iss.Claims
+			for depth, to := range ids[1:] {
+				resp, err := delegSvc.Delegate(claims, DelegReq{DelegateTo: to, Scope: []string{"read:data:*"}})
+				if err != nil {
+					t.Fatalf("delegate: %v", err)
+				}
+				if claims, err = tknSvc.Verify(resp.AccessToken); err != nil {
+					t.Fatalf("verify: %v", err)
+				}
+				if claims.AppId != "app-a" {
+					t.Errorf("depth %d: app_id = %q, want app-a", depth+1, claims.AppId)
+				}
+			}
+		})
+	}
+}
+
 // Metrics are public and count audit entries, so another app's agent and an
 // agent that does not exist must leave the same trace.
 func TestDelegate_RefusalsLeaveTheSameTrace(t *testing.T) {

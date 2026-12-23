@@ -236,7 +236,8 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 ### 401 at /v1/token/renew after a revocation: "token verification failed"
 
-**Cause:** The answer does not say why a token was refused. If the operator's audit log shows `token_revoked_access` for your agent, your token was revoked at one of four levels:
+**Cause:** The answer does not say why a token was refused. If the operator's audit log shows `token_revoked_access` for your agent, your app was removed or your token was revoked at one of four levels:
+- **App removed:** The operator removed the app your agent belongs to. All its agents are stopped, and the app can no longer create launch tokens, so registering again is not possible.
 - **Token-level:** Your specific token's JTI was revoked.
 - **Agent-level:** All tokens for your SPIFFE agent ID were revoked, or an agent earlier in your token's delegation chain was.
 - **Task-level:** All tokens for your task were revoked.

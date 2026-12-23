@@ -200,7 +200,7 @@ graph TB
 
 This is enforced in `AdminHdl.handleCreateLaunchToken` — every caller is an app, so the handler always looks up the app record and checks `authz.ScopeIsSubset(requested, appRec.ScopeCeiling)`. If it fails, the request is denied and an audit event (`scope_ceiling_exceeded`) is recorded.
 
-**Lifetime:** Per-app TTL (default 1800s / 30 min, configurable between 60s and 24h at registration). Not renewable. If the app is deregistered, its credentials and tokens stop working immediately and its unused launch tokens register no agent. Agents it already registered keep their sessions.
+**Lifetime:** Per-app TTL (default 1800s / 30 min, configurable between 60s and 24h at registration). Not renewable. If the app is deregistered, its credentials and tokens stop working immediately and its unused launch tokens register no agent. Every agent it registered is stopped too, with everything those agents handed on (agent tokens issued before the `app_id` claim existed are the exception: they end at their session end, or when the operator revokes the agent).
 
 ---
 
@@ -271,6 +271,7 @@ sequenceDiagram
 | `scope` | `["read:data:customers"]` | Exactly what this agent is allowed to do — subset of launch token's ceiling |
 | `task_id` | `"task-789"` | Which task this agent was created for, as named by the app in the launch token — revocation target |
 | `orch_id` | `"orch-456"` | Which orchestrator launched this agent, as named by the app in the launch token — traceability |
+| `app_id` | `"app-my-pipeline-a1b2c3"` | Which app this agent belongs to, taken from the launch token. Removing the app stops every token that names it |
 | `jti` | `"a1b2c3d4..."` | Unique token ID — revocation target, prevents replay |
 | `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, which is at most the app's `token_ttl`; clamped by global MaxTTL and never later than `session_exp`) |
 | `sid` | `"9f2c4e7a..."` | The agent's session, started at registration. The same on every renewal, so one agent's renewals can be followed as one session |
@@ -316,11 +317,11 @@ stateDiagram-v2
 | Action | Endpoint | What happens |
 |--------|----------|-------------|
 | **Validate** | `POST /v1/token/validate` | External apps submit this token to check if it's valid before granting resource access. Public endpoint — no auth required on the endpoint itself |
-| **Renew** | `POST /v1/token/renew` (with key proof) | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid`, `session_exp`, `cnf` and the original TTL, shortened so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then). Needs a proof signed with the agent's key |
+| **Renew** | `POST /v1/token/renew` (with key proof) | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid`, `session_exp`, `cnf`, `app_id` and the original TTL, shortened so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then). Needs a proof signed with the agent's key |
 | **Release** | `POST /v1/token/release` (with key proof) | Agent self-revokes. Task is done, surrender the credential. Idempotent. Needs a proof signed with the agent's key |
 | **Delegate** | `POST /v1/delegate` (with key proof) | Create a narrower-scope token for another registered agent (see Credential 6). Needs a proof signed with the agent's key |
 
-**How it dies:** Expiry, self-release, admin revocation (at 4 levels), or superseded by renewal (old token revoked before new one issued).
+**How it dies:** Expiry, self-release, admin revocation (at 4 levels), removal of its app, or superseded by renewal (old token revoked before new one issued).
 
 ---
 
@@ -328,7 +329,7 @@ stateDiagram-v2
 
 **Why the agent JWT isn't enough:** Multi-agent workflows require agents to hand off work to other agents. Agent A has `read:data:*` but only needs Agent B to read customer records. Delegation creates a new JWT for Agent B with only `read:data:customers` — narrower scope, full provenance chain.
 
-**What it is:** Structurally the same as an Agent JWT, but with a non-empty `delegation_chain` and `chain_hash`. It has its own JTI, its own SPIFFE subject (the delegate's identity), its own expiry, and its own key binding: `cnf.jkt` names the receiving agent's registered key, not the giver's. Only the receiver can release it or hand it on. It's a distinct credential.
+**What it is:** Structurally the same as an Agent JWT, but with a non-empty `delegation_chain` and `chain_hash`. It has its own JTI, its own SPIFFE subject (the delegate's identity), its own expiry, and its own key binding: `cnf.jkt` names the receiving agent's registered key, not the giver's. Its `app_id` is the app both agents belong to. Only the receiver can release it or hand it on. It's a distinct credential.
 
 **How delegation works:**
 

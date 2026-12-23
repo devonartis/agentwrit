@@ -101,9 +101,11 @@ Every token has a unique ID (`jti` — JWT ID). Every agent has a unique identit
 If something goes wrong, you can kill the token immediately — before it expires. AgentWrit does this at four levels:
 
 - **Token** — kill one specific credential by its JTI
-- **Agent** — kill everything one agent holds, by its SPIFFE ID
+- **Agent** — kill everything one agent holds and everything it handed on, by its SPIFFE ID
 - **Task** — kill everything associated with a task, across all agents
 - **Chain** — kill the root delegator's own token and every token handed down from it
+
+Removing an app stops all its agents in one step, with everything they handed on.
 
 Revocation is checked on every authenticated request. A revoked token gets rejected even if it hasn't expired yet.
 
@@ -144,7 +146,8 @@ header.payload.signature
   "sid": "9f2c4e7a1b3d5f6081a2b3c4d5e6f708",
   "session_exp": 1711813800,
   "delegation_chain": [],
-  "chain_hash": ""
+  "chain_hash": "",
+  "app_id": "app-my-pipeline-a1b2c3"
 }
 ```
 
@@ -164,6 +167,7 @@ header.payload.signature
 | `session_exp` | Session end — Unix timestamp (agents only): registration time + `AA_MAX_SESSION_TTL` (default 3600 s). No token of the session ends after it, and renewal cannot move it |
 | `delegation_chain` | Who delegated to whom, with what scope, signed by the broker |
 | `chain_hash` | SHA-256 of the delegation chain — tamper detection |
+| `app_id` | Which app the agent belongs to (agents only). Removing the app stops every token that names it |
 
 **Signature** — Ed25519 signature over `header.payload`:
 

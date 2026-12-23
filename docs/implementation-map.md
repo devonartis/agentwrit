@@ -67,8 +67,9 @@ Token Issuance (called by Register, Renew, admin auth, app auth):
     1. TTL resolution: req.TTL > 0 ? req.TTL : cfg.DefaultTTL (300s)
     2. MaxTTL clamping: if cfg.MaxTTL > 0 && ttl > cfg.MaxTTL → ttl = cfg.MaxTTL
     3. Generate JTI: 16 random bytes → 32-char hex string
-    4. Build TknClaims: iss, sub, aud, exp, nbf, iat, jti, scope, task_id, orch_id, sid, session_exp, cnf, delegation_chain, chain_hash
+    4. Build TknClaims: iss, sub, aud, exp, nbf, iat, jti, scope, task_id, orch_id, sid, session_exp, cnf, app_id, delegation_chain, chain_hash
        (cnf.jkt names the agent's key: set by Register for the registering agent, by Delegate for the receiver)
+       (app_id names the agent's app: set by Register from the launch token, by Delegate from the giver's record, copied by Renew)
     5. Sign: EdDSA (Ed25519) over base64url(header).base64url(claims)
     6. JWT header includes kid (RFC 7638 JWK Thumbprint of signing public key)
     ← Returns {access_token, expires_in, token_type, claims}
@@ -186,11 +187,13 @@ Four-level revocation:
   → internal/revoke/rev_svc.go:Revoke(level, target)
     level="token" → revoke single JTI
     level="agent" → revoke all tokens for a SPIFFE ID, and tokens handed on through it
+                    (target app:<app id>: the app's own tokens, its agents and what they handed on;
+                    internal/app/app_svc.go:DeregisterApp saves this entry when an app is removed)
     level="task"  → revoke all tokens for a task_id
     level="chain" → revoke the root agent's own token and every token handed down from it
 
   → internal/revoke/rev_svc.go:IsRevoked(claims)
-    Check order: JTI → agent (sub) → task (task_id) → chain (delegation_chain[0].agent, or sub when there is no chain)
+    Check order: JTI → agent (sub, earlier holders in delegation_chain, app:<app_id>) → task (task_id) → chain (delegation_chain[0].agent, or sub when there is no chain)
 
 Revocation inside Verify() (the only check):
   → internal/token/tkn_svc.go:Verify() step 6
@@ -216,9 +219,9 @@ JTI pruning (background):
 
 | File | What it does |
 |------|-------------|
-| `internal/revoke/rev_svc.go:104` | `Revoke()` — 4-level revocation with SQLite persistence |
-| `internal/revoke/rev_svc.go:67` | `IsRevoked()` — checks all 4 levels |
-| `internal/revoke/rev_svc.go:133` | `RevokeByJTI()` — implements `token.Revoker` interface |
+| `internal/revoke/rev_svc.go:148` | `Revoke()` — 4-level revocation with SQLite persistence |
+| `internal/revoke/rev_svc.go:81` | `IsRevoked()` — checks all 4 levels |
+| `internal/revoke/rev_svc.go:188` | `RevokeByJTI()` — implements `token.Revoker` interface |
 | `internal/token/revoker.go` | `Revoker` interface — `RevokeByJTI()` + `IsRevoked()` |
 | `internal/handler/release_hdl.go` | `POST /v1/token/release` — self-revocation (with key proof for a token with `cnf`) |
 | `internal/handler/revoke_hdl.go` | `POST /v1/revoke` — admin revocation |

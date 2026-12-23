@@ -7,7 +7,8 @@
 //
 //   - token: revoke a single token by its JTI.
 //   - agent: revoke all tokens belonging to a SPIFFE agent ID, and every
-//     token handed on through that agent, at any depth.
+//     token handed on through that agent, at any depth. With app:<app id> as
+//     the target: the app's own tokens and every token of its agents.
 //   - task:  revoke all tokens associated with a task_id.
 //   - chain: revoke a root agent's own token and every token handed down
 //     from it, by the root delegator's agent ID.
@@ -74,8 +75,8 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 
 // IsRevoked checks whether the given token claims match any active
 // revocation entry. It checks all four levels in order: token (JTI),
-// agent (subject or any earlier holder in the delegation chain), task
-// (task_id), and chain (the root of the token's delegation tree).
+// agent (subject, any earlier holder in the delegation chain, or the app the
+// agent belongs to), task (task_id), and chain (the root of the token's delegation tree).
 // It returns true if any match is found.
 func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 	s.mu.RLock()
@@ -98,6 +99,18 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 		if s.agents[rec.Agent] {
 			return true
 		}
+	}
+
+	// Check the app the agent belongs to (ADR 030). Removing an app saves one
+	// agent-level entry for app:<id> (app.AppSvc.DeregisterApp), which matches
+	// the app's own tokens by subject above; here it also stops its agents and
+	// what they handed on, because every such token names the app. The agents
+	// are not looked up: their records are lost at a restart and their tokens
+	// are not. The entry works the same when the operator cancels app:<id>
+	// directly. A token issued before the claim existed names no app and is not
+	// matched; the operator cancels that agent by its ID.
+	if claims.AppId != "" && s.agents["app:"+claims.AppId] {
+		return true
 	}
 
 	// Check task-level

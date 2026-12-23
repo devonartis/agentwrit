@@ -422,3 +422,47 @@ func TestRevoke_AgentReachesHandedOnTokens(t *testing.T) {
 		})
 	}
 }
+
+// ADR 030: the entry saved when an app is removed (agent level, app:<id>)
+// also stops every token that names the app, and still does after a reload.
+func TestRevoke_AppReachesItsAgents(t *testing.T) {
+	const canceled = "app-a"
+	handedOn := []token.DelegRecord{{Agent: "x"}, {Agent: "y"}}
+	tests := []struct {
+		name   string
+		level  string
+		target string
+		claims token.TknClaims
+		want   bool
+	}{
+		{"the app's own token", "agent", "app:" + canceled, token.TknClaims{Sub: "app:" + canceled}, true},
+		{"its agent", "agent", "app:" + canceled, token.TknClaims{Sub: "x", AppId: canceled}, true},
+		{"token handed on twice", "agent", "app:" + canceled, token.TknClaims{Sub: "z", AppId: canceled, DelegChain: handedOn}, true},
+		{"another app's agent", "agent", "app:" + canceled, token.TknClaims{Sub: "x", AppId: "app-b"}, false},
+		{"app whose ID starts the same", "agent", "app:" + canceled, token.TknClaims{Sub: "x", AppId: canceled + "b"}, false},
+		{"agent token that names no app", "agent", "app:" + canceled, token.TknClaims{Sub: "x"}, false},
+		{"operator token", "agent", "app:" + canceled, token.TknClaims{Sub: "admin"}, false},
+		{"target is not an app entry", "agent", canceled, token.TknClaims{Sub: "x", AppId: canceled}, false},
+		{"empty app entry stops nobody", "agent", "app:", token.TknClaims{Sub: "x"}, false},
+		{"task named like the app entry", "task", "app:" + canceled, token.TknClaims{Sub: "x", AppId: canceled}, false},
+		{"chain cancel on the app", "chain", "app:" + canceled, token.TknClaims{Sub: "x", AppId: canceled}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			ms := &mockRevStore{}
+			svc := NewRevSvc(ms)
+			if _, err := svc.Revoke(tc.level, tc.target); err != nil {
+				t.Fatal(err)
+			}
+			restarted := NewRevSvc(nopRevStore{})
+			restarted.LoadFromEntries(ms.saved)
+			tc.claims.Jti = "j"
+			if got := svc.IsRevoked(&tc.claims); got != tc.want {
+				t.Errorf("IsRevoked = %v, want %v", got, tc.want)
+			}
+			if got := restarted.IsRevoked(&tc.claims); got != tc.want {
+				t.Errorf("after reload IsRevoked = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

@@ -1430,7 +1430,7 @@ AgentWrit provides four revocation levels, each with a different blast radius. U
 > **Note:** awrit authenticates using `AACTL_ADMIN_SECRET` against the broker's admin auth endpoint. Set `AACTL_BROKER_URL` and `AACTL_ADMIN_SECRET` before use.
 
 ```bash
-# Token-level: revoke a single token by JTI
+# Token-level: revoke a single token by JTI (tokens handed on from it keep working)
 awrit revoke --level token --target a1b2c3d4e5f6...
 
 # Agent-level: revoke all tokens for one agent, and every token handed on through it
@@ -1949,7 +1949,7 @@ awrit app get my-app-id
 # Update an app's scopes
 awrit app update --id my-app-id --scopes "read:data:reports"
 
-# Deregister an app
+# Deregister an app: also stops its agents and everything they handed on
 awrit app remove --id my-app-id
 ```
 

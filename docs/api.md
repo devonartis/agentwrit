@@ -224,7 +224,8 @@ A token with `cnf.jkt` is reported valid only with a proof that is signed by tha
     "orch_id": "my-orchestrator",
     "sid": "9f2c4e7a1b3d5f6081a2b3c4d5e6f708",
     "session_exp": 1707603300,
-    "cnf": {"jkt": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"}
+    "cnf": {"jkt": "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k"},
+    "app_id": "app-my-pipeline-a1b2c3"
   }
 }
 ```
@@ -232,6 +233,8 @@ A token with `cnf.jkt` is reported valid only with a proof that is signed by tha
 `sid` and `session_exp` appear on agent tokens only. `sid` names the agent's session (set at registration, the same on every renewal). `session_exp` is the session's hard end (Unix seconds, registration time + `AA_MAX_SESSION_TTL`): no token of the session is valid after it. Operator, app and delegated tokens carry neither.
 
 `cnf.jkt` names the agent's own key: the RFC 7638 thumbprint (base64url SHA-256) of the Ed25519 public key the agent registered with. It appears on agent tokens only, including delegated ones, where it names the receiving agent's key, not the giver's. Every use of the token needs a proof signed with this key (see [Key proof](#key-proof-dpop-header)). Operator and app tokens carry no `cnf`; agent tokens issued before this field existed carry none either.
+
+`app_id` names the app the agent belongs to, as in the app's own record. It appears on agent tokens only, including renewed and delegated ones, and it is what lets removing an app stop its agents. Operator and app tokens carry no `app_id` (an app token's `sub` already names the app); agent tokens issued before this field existed carry none either, and renewing one does not add it.
 
 **Response 200 (invalid or revoked):**
 
@@ -665,6 +668,8 @@ Revoke tokens at one of four levels.
 
 An `agent` cancel reaches further than the agent's own tokens: every token handed on through that agent with `/v1/delegate` is cancelled too, at any depth. In a chain A → B → C, cancelling B stops B's and C's handed-on tokens; A's keeps working, and so does any token C got another way. It holds after a broker restart. A `token` cancel stops only that one token, not tokens handed on from it.
 
+The `agent` level also takes an app, written `app:<app_id>`: it stops the app's own tokens, every agent of that app and everything those agents handed on. This is the entry the broker saves when an app is removed. Used directly, it cannot be undone and the app stays registered but every token it gets is refused, so remove the app instead.
+
 A `chain` cancel stops the tree that starts at the target agent's own access: that agent's own token and every token whose delegation chain starts with it. Other agents' own registration tokens keep working, and so does a token the target was handed by another agent. If the target is in the middle of a chain A → B → C (cancel B), only B's own registration token and what B handed on from it are stopped; what A handed to B, and what B passed to C from that, keep working. To stop those, use `agent`, which covers everything `chain` covers and more.
 
 **Auth:** Bearer token with `admin:revoke:*` scope
@@ -674,7 +679,7 @@ A `chain` cancel stops the tree that starts at the target agent's own access: th
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `level` | string | Yes | One of: `token`, `agent`, `task`, `chain` |
-| `target` | string | Yes | JTI (`token`), SPIFFE ID (`agent`), task ID (`task`), or root delegator agent ID (`chain`) |
+| `target` | string | Yes | JTI (`token`), SPIFFE ID or `app:<app_id>` (`agent`), task ID (`task`), or root delegator agent ID (`chain`) |
 
 **Response 200:**
 
@@ -951,7 +956,11 @@ curl -X PUT http://localhost:8080/v1/admin/apps/{id} \
 
 Deregister an application.
 
-The app can no longer sign in. Every token the app holds is revoked (it answers 401 and validates as not valid), and launch tokens it created but no agent has used are refused at `/v1/register` with 401. Agents the app already registered keep their sessions; revoke them separately if needed.
+The app can no longer sign in. Every token the app holds is revoked (it answers 401 and validates as not valid), and launch tokens it created but no agent has used are refused at `/v1/register` with 401.
+
+Every agent the app registered is stopped at once, together with everything those agents handed on by delegation: their tokens answer 401 and validate as not valid, so they can no longer renew or delegate. Work in progress stops. It holds after a broker restart. Other apps' agents are not affected.
+
+**Limit:** agent tokens issued before the broker version that added the `app_id` claim do not name their app, so removing the app does not stop them. They end at their session end at the latest; revoke such an agent by its ID (`level: "agent"`) to stop it sooner.
 
 **Auth:** Bearer token with `admin:launch-tokens:*` scope
 
@@ -970,7 +979,7 @@ The app can no longer sign in. Every token the app holds is revoked (it answers 
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 | 404 | `not_found` | Application not found |
-| 503 | `revocation_not_saved` | The app was removed but cancelling its tokens was not saved; send the request again |
+| 503 | `revocation_not_saved` | The app was removed, and its tokens and agents are blocked until the broker restarts, but the cancel was not saved; send the request again until you get 200 |
 
 ```bash
 curl -X DELETE http://localhost:8080/v1/admin/apps/{id} \
@@ -1170,6 +1179,7 @@ All tokens issued by AgentWrit use EdDSA (Ed25519) signing with compact JWT seri
 | `DelegChain` | `delegation_chain` | DelegRecord[] | Delegation provenance chain (optional) |
 | `ChainHash` | `chain_hash` | string | SHA-256 hex hash of delegation chain (optional) |
 | `Cnf` | `cnf` | object | `{"jkt": "<thumbprint>"}`: RFC 7638 thumbprint of the key the token is bound to (agent tokens only, including delegated ones, where it names the receiver's key; optional) |
+| `AppId` | `app_id` | string | App the agent belongs to (agent tokens only, including renewed and delegated ones; optional) |
 
 ### Token Format
 
