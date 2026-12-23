@@ -3,6 +3,7 @@
 package store
 
 import (
+	"fmt"
 	"path/filepath"
 	"testing"
 	"time"
@@ -56,4 +57,21 @@ func TestSaveAuditEvent_Again(t *testing.T) {
 	if err := s.SaveAuditEvent(entry("evt-000001", "h2")); err == nil {
 		t.Error("another entry with a taken id: nil, want an error")
 	}
+}
+
+// A request still running when the broker shuts down may save while the store
+// closes. Run with -race.
+func TestSaveAuditEvent_DuringClose(t *testing.T) {
+	s := auditDB(t)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 200 {
+			_ = s.SaveAuditEvent(entry(fmt.Sprintf("evt-%06d", i), "h")) // an error after Close is fine
+		}
+	}()
+	if err := s.Close(); err != nil {
+		t.Errorf("close: %v", err)
+	}
+	<-done
 }

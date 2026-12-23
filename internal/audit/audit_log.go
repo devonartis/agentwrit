@@ -20,12 +20,14 @@
 package audit
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/devonartis/agentwrit/internal/obs"
@@ -139,10 +141,13 @@ type AuditLog struct {
 	// failing is set from a failed save until everything is saved, so the log
 	// line is written once per outage.
 	failing bool
+	// unsaved mirrors len(events)-saved so Unsaved never waits for mu, which is
+	// held during a write: shutdown must be able to report it on a hung disk.
+	unsaved atomic.Int64
 }
 
 // saveBatch bounds how many waiting entries are saved while the lock is held
-// once, so catching up after a long failure does not stall every request.
+// once. Requests still wait for that batch, so on a slow disk the wait is long.
 const saveBatch = 100
 
 // NewAuditLog returns an empty audit log with an optional persistence store.
@@ -214,22 +219,24 @@ func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opt
 	evt.Hash = computeHash(evt)
 	a.prevHash = evt.Hash
 	a.events = append(a.events, evt)
+	a.countUnsaved()
 
 	// Count event by type in Prometheus
 	obs.AuditEventsTotal.WithLabelValues(eventType).Inc()
 
 	// A failed save does not fail the caller's action: the entry is kept and
 	// retried (see Unsaved).
-	a.saveWaiting()
+	a.saveWaiting(context.Background())
 }
 
-// Flush saves the entries that are waiting, stopping at the first failure. The
-// broker calls it on a timer, so a recovered database catches up without new
-// traffic, and once at shutdown.
-func (a *AuditLog) Flush() {
+// Flush saves the entries that are waiting, stopping at the first failure or
+// when ctx ends. It cannot interrupt a write already under way. The broker
+// calls it on a timer, so a recovered database catches up without new traffic,
+// and once at shutdown.
+func (a *AuditLog) Flush(ctx context.Context) {
 	for {
 		a.mu.Lock()
-		progressed := a.saveWaiting()
+		progressed := a.saveWaiting(ctx)
 		waiting := a.store != nil && a.saved < len(a.events)
 		a.mu.Unlock()
 		if !progressed || !waiting {
@@ -240,26 +247,31 @@ func (a *AuditLog) Flush() {
 
 // Unsaved is the number of entries held in memory only. Above zero, those
 // entries are lost if the broker stops before a save succeeds. Read by
-// GET /v1/health.
+// GET /v1/health and at shutdown. It does not wait for a write in progress.
 func (a *AuditLog) Unsaved() int {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
+	return int(a.unsaved.Load())
+}
+
+// countUnsaved publishes the number of waiting entries. The caller holds mu.
+func (a *AuditLog) countUnsaved() {
 	if a.store == nil {
-		return 0
+		return
 	}
-	return len(a.events) - a.saved
+	n := len(a.events) - a.saved
+	a.unsaved.Store(int64(n))
+	obs.AuditUnsavedEvents.Set(float64(n))
 }
 
 // saveWaiting saves waiting entries oldest first, at most saveBatch of them,
 // and reports whether any were saved. Order matters: an entry is never saved
 // before the one it chains to. Logs only when saving starts to fail and when
 // it has caught up; the store logs each failed attempt. The caller holds mu.
-func (a *AuditLog) saveWaiting() bool {
+func (a *AuditLog) saveWaiting(ctx context.Context) bool {
 	if a.store == nil {
 		return false
 	}
 	done := 0
-	for done < saveBatch && a.saved < len(a.events) {
+	for done < saveBatch && a.saved < len(a.events) && ctx.Err() == nil {
 		evt := a.events[a.saved]
 		if err := a.store.SaveAuditEvent(evt); err != nil {
 			if !a.failing {
@@ -271,12 +283,14 @@ func (a *AuditLog) saveWaiting() bool {
 		}
 		a.saved++
 		done++
+		a.countUnsaved()
 	}
 	if a.failing && a.saved == len(a.events) {
 		a.failing = false
-		obs.Ok("audit", "persist", "audit entries are saved again")
+		// Fail, not Ok: the quiet level shows only Fail, and whoever saw the
+		// outage start must see it end.
+		obs.Fail("audit", "persist", "audit entries are saved again")
 	}
-	obs.AuditUnsavedEvents.Set(float64(len(a.events) - a.saved))
 	return done > 0
 }
 

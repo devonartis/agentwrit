@@ -714,9 +714,9 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 **Symptom:** `GET /v1/health` returns `"status":"degraded"` with `audit_unsaved_events` above 0, and the log has `audit entries are not being saved`.
 
-**Cause:** Writing audit events to the database is failing: another process holds a lock on the file, the disk is full, or the file is not writable.
+**Cause:** Writing audit events to the database is failing: another process holds a lock on the file, the disk is full, or the file is not writable. If the log shows `UNIQUE constraint failed: audit_events.id`, an event's id is already taken by a different event (two brokers writing one database, for example).
 
-**Fix:** Repair the database **without stopping the broker**. Held events are written within a second of writes working again, and the log says `audit entries are saved again`. Events still held when the broker stops or restarts are lost. See [Audit events that cannot be saved](api.md#audit-events-that-cannot-be-saved).
+**Fix:** Repair the database **without stopping the broker**. Held events are retried every second, so a small backlog is written soon after writes work again; a large one or a slow disk takes longer. When all are written the log says `audit entries are saved again` (shown at every log level). A taken id does not clear by itself: nothing behind that event is saved, and a restart loses the held events. Events still held when the broker stops or restarts are lost. See [Audit events that cannot be saved](api.md#audit-events-that-cannot-be-saved).
 
 ---
 

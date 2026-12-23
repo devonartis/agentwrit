@@ -36,6 +36,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -235,13 +236,8 @@ func main() {
 		}
 	}()
 
-	// Audit entries that could not be saved are retried every second, so they
-	// reach the database soon after it recovers even with no traffic.
-	go func() {
-		for range time.Tick(time.Second) {
-			auditLog.Flush()
-		}
-	}()
+	// Audit entries that could not be saved are retried every second.
+	stopAuditRetry := startAuditRetry(auditLog, time.Second)
 
 	addr := c.BindAddress + ":" + c.Port
 	if c.BindAddress == "0.0.0.0" && c.TLSMode == "none" {
@@ -250,11 +246,16 @@ func main() {
 	obs.Ok("BROKER", "main", "starting broker", "addr="+addr, "version="+version)
 	fmt.Printf("AgentWrit broker v%s listening on %s\n", version, addr)
 
-	if err := serve(c, addr, rootHandler, func() {
+	if err := serve(c, addr, rootHandler, func(ctx context.Context) {
 		// Last chance for held entries. What is still unsaved now is lost.
-		auditLog.Flush()
-		if n := auditLog.Unsaved(); n > 0 {
+		n, idle := finishAudit(ctx, auditLog, stopAuditRetry)
+		if n > 0 {
 			obs.Fail("BROKER", "shutdown", "audit entries lost: they could not be saved", fmt.Sprintf("count=%d", n))
+		}
+		if !idle {
+			// A write has not returned. Closing the database would wait for it,
+			// past the point where the process is killed.
+			os.Exit(1)
 		}
 		if err := sqlStore.Close(); err != nil {
 			obs.Warn("BROKER", "shutdown", "database close error", "error="+err.Error())

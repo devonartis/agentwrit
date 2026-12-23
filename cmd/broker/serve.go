@@ -60,11 +60,19 @@ func buildServer(c cfg.Cfg, addr string, handler http.Handler) *http.Server {
 	return srv
 }
 
+// Shutdown must end inside the 10 s that Docker waits before it kills the
+// process: in-flight requests get requestDrain of shutdownBudget, and cleanup
+// (saving held audit entries) gets the rest.
+const (
+	shutdownBudget = 8 * time.Second
+	requestDrain   = 6 * time.Second
+)
+
 // serve starts the HTTP server and blocks until SIGINT or SIGTERM is received.
 // On signal, it gracefully shuts down: stops accepting new connections, waits
-// up to 10 seconds for in-flight requests, calls onShutdown (for cleanup like
-// closing the database), then returns.
-func serve(c cfg.Cfg, addr string, handler http.Handler, onShutdown func()) error {
+// up to requestDrain for in-flight requests, calls onShutdown (for cleanup like
+// closing the database) with what is left of shutdownBudget, then returns.
+func serve(c cfg.Cfg, addr string, handler http.Handler, onShutdown func(context.Context)) error {
 	srv := buildServer(c, addr, handler)
 
 	// mTLS: load client CA into the TLSConfig created by buildServer.
@@ -108,16 +116,17 @@ func serve(c cfg.Cfg, addr string, handler http.Handler, onShutdown func()) erro
 		}
 	}
 
-	// Graceful shutdown with 10-second deadline
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownBudget)
 	defer cancel()
+	drainCtx, cancelDrain := context.WithTimeout(ctx, requestDrain)
+	defer cancelDrain()
 
-	if err := srv.Shutdown(ctx); err != nil {
+	if err := srv.Shutdown(drainCtx); err != nil {
 		obs.Warn("BROKER", "shutdown", "graceful shutdown exceeded deadline", "error="+err.Error())
 	}
 
 	if onShutdown != nil {
-		onShutdown()
+		onShutdown(ctx)
 	}
 
 	obs.Ok("BROKER", "shutdown", "clean exit")

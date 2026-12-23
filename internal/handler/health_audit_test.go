@@ -3,6 +3,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -42,6 +43,6 @@ func TestHealth_UnsavedAuditEntries(t *testing.T) {
 
 	check("degraded", 1)
 	d.down = false
-	al.Flush()
+	al.Flush(context.Background())
 	check("ok", 0)
 }

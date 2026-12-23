@@ -168,9 +168,11 @@ curl http://localhost:8080/v1/health
 
 #### Audit events that cannot be saved
 
-If writing an audit event to the database fails (locked, disk full, read-only), the request that caused it is **not** refused. The broker keeps the event in memory and retries, oldest first, on every new event, every second, and at shutdown. A newer event is never written before an older one, so the saved trail has no gap.
+If writing an audit event to the database fails (locked, disk full, read-only), the request that caused it is **not** refused. The broker keeps the event in memory and retries, oldest first, on every new event, every second, and at shutdown. A newer event is never written before an older one, so the saved trail has no gap. Once writes work again, a small backlog is saved in about a second; a large one, or a slow disk, takes longer, and requests that record an event wait while each batch of up to 100 is written.
 
-While events are waiting, `status` is `"degraded"`, `audit_unsaved_events` and the `agentwrit_audit_unsaved_events` gauge show how many, and the log has `audit entries are not being saved`. **Events still waiting when the broker stops are lost.** A normal shutdown logs how many; a crash or kill logs nothing more, and after the restart the saved trail does not show that events are missing. Fix the database before restarting the broker.
+While events are waiting, `status` is `"degraded"`, `audit_unsaved_events` and the `agentwrit_audit_unsaved_events` gauge show how many, and the log has `audit entries are not being saved`. **Events still waiting when the broker stops are lost.** A normal shutdown tries once more, for at most a few seconds, and logs how many are lost; a crash or kill logs nothing more. After the restart the saved trail does not show that events are missing, and their ids are used again by new events, so an id seen before the restart (in a log line or a query result) can name a different event afterwards. Fix the database before restarting the broker.
+
+One event that can never be saved, because its id is already taken by a different event (for example two brokers writing one database), holds back every event behind it. `status` stays `degraded` until the broker is restarted, and the held events are then lost.
 
 ---
 
