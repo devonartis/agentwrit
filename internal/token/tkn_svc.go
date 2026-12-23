@@ -341,6 +341,14 @@ func (s *TknSvc) Verify(tokenStr string) (*TknClaims, error) {
 	return &claims, nil
 }
 
+// WouldBeRevoked reports whether a token with these claims would be refused as
+// revoked. Called by DelegSvc before it issues a handed-on token (ADR 033), so
+// that nobody is given one that is dead on arrival. It is not a token check:
+// the claims are the caller's own, not yet signed. Verify checks tokens.
+func (s *TknSvc) WouldBeRevoked(claims *TknClaims) bool {
+	return s.revoker != nil && s.revoker.IsRevoked(claims)
+}
+
 // Renew replaces an agent's token with fresh timestamps and a new JTI.
 //
 // Called by: RenewHdl (POST /v1/token/renew) behind ValMw. Only agents

@@ -9,7 +9,8 @@
 //   - agent: revoke all tokens belonging to a SPIFFE agent ID, and every
 //     token handed on through that agent, at any depth. With app:<app id> as
 //     the target: the app's own tokens and every token of its agents.
-//   - task:  revoke all tokens associated with a task_id.
+//   - task:  revoke all tokens of a task's agents, and every token whose
+//     access passed through one of them, as giver or receiver, at any depth.
 //   - chain: revoke a root agent's own token and every token handed down
 //     from it, by the root delegator's agent ID.
 //
@@ -25,6 +26,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/devonartis/agentwrit/internal/identity"
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/token"
 )
@@ -88,7 +90,8 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 // IsRevoked checks whether the given token claims match any active
 // revocation entry. It checks all four levels in order: token (JTI),
 // agent (subject, any earlier holder in the delegation chain, or the app the
-// agent belongs to), task (task_id), and chain (the root of the token's delegation tree).
+// agent belongs to), task (task_id, or the task of the subject or any earlier
+// holder), and chain (the root of the token's delegation tree).
 // It returns true if any match is found.
 //
 // It waits only when this same token is being released or renewed right now
@@ -135,9 +138,23 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 		return true
 	}
 
-	// Check task-level
-	if claims.TaskId != "" && s.tasks[claims.TaskId] {
-		return true
+	// Check task-level: the token's task, and the task of every agent the
+	// access passed through (ADR 033). A handed-on token names only the task of
+	// the agent that started the chain; the others are in the agents' IDs, so
+	// this also covers tokens issued before the rule. This runs on every request
+	// that carries a token, so no ID is parsed while no task is canceled.
+	if len(s.tasks) > 0 {
+		if claims.TaskId != "" && s.tasks[claims.TaskId] {
+			return true
+		}
+		if s.taskOfAgentCanceled(claims.Sub) {
+			return true
+		}
+		for _, rec := range claims.DelegChain {
+			if s.taskOfAgentCanceled(rec.Agent) {
+				return true
+			}
+		}
 	}
 
 	// Check chain-level: the operator names the root of a tree. A handed-on
@@ -151,6 +168,14 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 		root = claims.DelegChain[0].Agent
 	}
 	return s.chains[root]
+}
+
+// taskOfAgentCanceled is for [RevSvc.IsRevoked], which holds mu. An ID that is
+// not an agent's names no task and never matches: operator and app tokens have
+// such a subject, and for them a task cancel means nothing.
+func (s *RevSvc) taskOfAgentCanceled(agentID string) bool {
+	_, task, _, err := identity.ParseSpiffeId(agentID)
+	return err == nil && s.tasks[task]
 }
 
 // Revoke adds a revocation entry at the specified level for the given

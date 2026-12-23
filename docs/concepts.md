@@ -237,7 +237,7 @@ flowchart TB
         direction TB
         B1["Single credential<br/>1 token invalidated"]
         B2["All credentials for one agent<br/>Every token for that SPIFFE ID"]
-        B3["All credentials for an entire task<br/>Every token with that task_id"]
+        B3["All credentials for an entire task<br/>and all access handed to or by its agents"]
         B4["The root's own token<br/>and every token handed down from it"]
     end
 
@@ -260,7 +260,7 @@ flowchart TB
 |-------|-------------|--------|
 | **Token** | Single credential stolen or leaked | The token's JTI |
 | **Agent** | Agent instance compromised (prompt injection, exploit); also stops what it handed on | The agent's SPIFFE ID |
-| **Task** | Entire task is suspect (data poisoning, wrong inputs) | The task_id |
+| **Task** | Entire task is suspect (data poisoning, wrong inputs); also stops what its agents were handed and what they handed on | The task_id |
 | **Chain** | Delegation chain exploited (privilege escalation); stops the root's own token and everything handed down from it | The root delegator's agent ID |
 
 **What AgentWrit implements:**
@@ -367,7 +367,7 @@ sequenceDiagram
 
     A->>Broker: POST /v1/delegate (key proof signed by A)<br/>{ delegate_to: B, scope: ["read:data:customers"], ttl: 60 }
 
-    Note over Broker: 1. Verify depth < 5<br/>2. Verify scope is subset<br/>(read:data:customers subset of read:data:*)<br/>3. Verify Agent B exists<br/>4. Sign delegation record<br/>5. Compute chain_hash = SHA256(chain)<br/>6. Issue token for Agent B
+    Note over Broker: 1. Verify depth < 5<br/>2. Verify scope is subset<br/>(read:data:customers subset of read:data:*)<br/>3. Verify Agent B exists<br/>4. Sign delegation record<br/>5. Verify Agent B, its task and the access<br/>handed on are not revoked<br/>6. Compute chain_hash = SHA256(chain)<br/>7. Issue token for Agent B
 
     Broker-->>A: { access_token: "jwt-for-B",<br/>delegation_chain: [{ agent: A, scope: "read:data:*",<br/>signature: "..." }], chain_hash: "sha256..." }
 
