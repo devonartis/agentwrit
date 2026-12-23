@@ -246,7 +246,7 @@ paths:
         Revokes tokens at a specified level (token, agent, task, or chain).
         Requires Bearer token with admin:revoke:* scope.
         - level=token: revoke specific JTI
-        - level=agent: revoke all tokens for an agent
+        - level=agent: revoke all tokens for an agent, and every token handed on through it
         - level=task: revoke all tokens in a task
         - level=chain: revoke entire delegation chain
       operationId: revokeTokens
@@ -976,7 +976,7 @@ components:
           description: >
             Revocation level:
             - token: revoke a specific JTI
-            - agent: revoke all tokens for an agent
+            - agent: revoke all tokens for an agent, and every token handed on through it
             - task: revoke all tokens in a task
             - chain: revoke entire delegation chain
         target:

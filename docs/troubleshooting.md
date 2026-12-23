@@ -238,7 +238,7 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 **Cause:** The answer does not say why a token was refused. If the operator's audit log shows `token_revoked_access` for your agent, your token was revoked at one of four levels:
 - **Token-level:** Your specific token's JTI was revoked.
-- **Agent-level:** All tokens for your SPIFFE agent ID were revoked.
+- **Agent-level:** All tokens for your SPIFFE agent ID were revoked, or an agent earlier in your token's delegation chain was.
 - **Task-level:** All tokens for your task were revoked.
 - **Chain-level:** The delegation chain root was revoked (if your token was delegated).
 

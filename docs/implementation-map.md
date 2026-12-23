@@ -185,7 +185,7 @@ Wildcard `*` in identifier covers any specific value. Scopes can never expand �
 Four-level revocation:
   → internal/revoke/rev_svc.go:Revoke(level, target)
     level="token" → revoke single JTI
-    level="agent" → revoke all tokens for a SPIFFE ID
+    level="agent" → revoke all tokens for a SPIFFE ID, and tokens handed on through it
     level="task"  → revoke all tokens for a task_id
     level="chain" → revoke all tokens in a delegation tree (root delegator)
 

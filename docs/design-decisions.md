@@ -298,7 +298,7 @@ If you can only revoke individual tokens, and an agent has renewed 3 times (3 JT
 | Level | Target | What it kills | When you use it |
 |-------|--------|--------------|-----------------|
 | `token` | JTI | One specific credential | A token leaked in a log. Kill it, everything else keeps running |
-| `agent` | SPIFFE ID | Every credential this agent holds | The agent is compromised or behaving incorrectly |
+| `agent` | SPIFFE ID | Every credential this agent holds, and everything it handed on | The agent is compromised or behaving incorrectly |
 | `task` | task_id | Every credential for this task, across all agents | The task itself is wrong — cancel everything working on it |
 | `chain` | Root delegator agent ID | Every credential in a delegation tree | Agent A delegated to B, B delegated to C. A is compromised — kill A, B, and C |
 

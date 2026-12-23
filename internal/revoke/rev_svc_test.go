@@ -343,3 +343,48 @@ func TestRevokeByJTI_EmptyJTI(t *testing.T) {
 		t.Errorf("store holds %+v, want nothing", ms.saved)
 	}
 }
+
+// Canceling an agent also stops every token handed on through it, at any
+// depth, and still does after the cancel list is reloaded.
+func TestRevoke_AgentReachesHandedOnTokens(t *testing.T) {
+	chain := func(ids ...string) []token.DelegRecord {
+		var out []token.DelegRecord
+		for _, id := range ids {
+			out = append(out, token.DelegRecord{Agent: id})
+		}
+		return out
+	}
+	tests := []struct {
+		name string
+		sub  string
+		via  []token.DelegRecord
+		want bool
+	}{
+		{name: "the canceled agent itself", sub: "b", via: chain("a"), want: true},
+		{name: "one step below", sub: "c", via: chain("a", "b"), want: true},
+		{name: "several steps below", sub: "f", via: chain("a", "b", "c", "d", "e"), want: true},
+		{name: "canceled agent started the chain", sub: "c", via: chain("b"), want: true},
+		{name: "giver above", sub: "a"},
+		{name: "same agents, not through it", sub: "c", via: chain("a")},
+		{name: "unrelated agent", sub: "e"},
+	}
+	ms := &mockRevStore{}
+	svc := NewRevSvc(ms)
+	if _, err := svc.Revoke("agent", "b"); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewRevSvc(nopRevStore{})
+	restarted.LoadFromEntries(ms.saved)
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := &token.TknClaims{Jti: "j", Sub: tc.sub, DelegChain: tc.via}
+			if got := svc.IsRevoked(claims); got != tc.want {
+				t.Errorf("IsRevoked = %v, want %v", got, tc.want)
+			}
+			if got := restarted.IsRevoked(claims); got != tc.want {
+				t.Errorf("after reload IsRevoked = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
