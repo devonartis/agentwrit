@@ -551,7 +551,7 @@ awrit app update --id <app-id> [--scopes <scope1>,<scope2>,...] [--token-ttl N]
 
 Update an app's scope ceiling and/or token TTL. At least one of `--scopes` or `--token-ttl` is required.
 
-If scopes are narrowed (removed), any tokens that exceed the new ceiling are not automatically revoked — they remain valid until expiration. Use `awrit revoke` separately if immediate revocation is needed.
+Launch tokens already made are held to the new limits when an agent registers with them. If scopes are narrowed (removed), any tokens that exceed the new ceiling are not automatically revoked — they remain valid until expiration. Use `awrit revoke` separately if immediate revocation is needed.
 
 **Flags:**
 

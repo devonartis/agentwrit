@@ -17,7 +17,7 @@ import (
 // is removed it registers nothing, and the refusal uses up nothing.
 func TestRegister_RemovedApp(t *testing.T) {
 	idSvc, sqlStore, al := setupIdSvc(t)
-	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-gone", Name: "gone", ClientID: "c", ClientSecretHash: "h", Status: "active"}); err != nil {
+	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-gone", Name: "gone", ClientID: "c", ClientSecretHash: "h", Status: "active", ScopeCeiling: []string{"read:data:*", "write:data:*"}, TokenTTL: 1800}); err != nil {
 		t.Fatal(err)
 	}
 	lt := "lt-removed-app"
@@ -70,7 +70,7 @@ func (r removeOnRegistered) SaveAuditEvent(e audit.AuditEvent) error {
 
 func TestRegister_AppRemovedMidway(t *testing.T) {
 	idSvc, sqlStore, _ := setupIdSvc(t)
-	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-mid", Name: "mid", ClientID: "c-mid", ClientSecretHash: "h", Status: "active"}); err != nil {
+	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-mid", Name: "mid", ClientID: "c-mid", ClientSecretHash: "h", Status: "active", ScopeCeiling: []string{"read:data:*", "write:data:*"}, TokenTTL: 1800}); err != nil {
 		t.Fatal(err)
 	}
 	idSvc.auditLog = audit.NewAuditLog(removeOnRegistered{func() error { return sqlStore.UpdateAppStatus("app-mid", "inactive") }})
