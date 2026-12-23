@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking) — services must pass the agent's key proof to `validate`; agent tokens use `Authorization: DPoP`
+
+- `POST /v1/token/validate` now reports an agent token (one with `cnf.jkt`) as valid only together with the agent's own proof. A service sends `token`, plus `proof` (the `DPoP` header it received), `method` and `url` (the request it served, `url` built from the service's own configured address). Without a passing proof the answer is `"valid": false` with `"error_code": "invalid_key_proof"`, and the audit trail records `key_proof_failed`. App and operator tokens validate as before.
+- Agent tokens travel as `Authorization: DPoP <token>` on every route; app and operator tokens stay `Bearer`. The wrong scheme answers `401` "invalid authorization scheme" and is audited as `token_auth_failed`, not `key_proof_failed`. `awrit token release` on a key-bound agent token now gets this answer; keep using `awrit revoke --level token`.
+- Proofs are now compared on the whole address (scheme, host, port, path), not the path alone. New setting `AA_PUBLIC_URL`: the address agents use to reach the broker. Unset, only a loopback host (`localhost`, `127.0.0.1`, `::1`) with the broker's own scheme (`https` when `AA_TLS_MODE` is `tls` or `mtls`, else `http`) and its listen port `AA_PORT` (default 8080) is accepted, and the broker warns at startup. **Set it if agents reach the broker by a service name, a domain, a remapped port (`AA_HOST_PORT` other than 8080) or through a proxy**, or their renew, release and delegate calls are refused. Once it is set, only that one address works: `localhost` is then refused. An unusable value stops the broker.
+- A proof works once: if a gateway and a backend both validate the same request, the second is refused as a replay.
+- There is no switch to turn the check off.
+- **Breaking for services:** update the validate call to pass the proof. A service that only checks token signatures itself is not covered.
+- **Breaking for agents:** send a proof to every service you call, not only to the broker. The SDKs that are on hold send no proofs.
+- A service that receives a proof cannot use it on the broker, because it names the service's address. See `docs/api.md`, "Key proof limits".
+
 ### Fixed — a revoked token is refused the same way everywhere, and the audit log names whose it was (#97, ADR 023)
 
 - A revoked token on any authenticated route now gets `401` `"token verification failed"`, the same answer as any bad token (some clients may expect the `403` the docs described).

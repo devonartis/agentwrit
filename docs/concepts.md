@@ -190,7 +190,7 @@ stateDiagram-v2
 
 ```mermaid
 flowchart LR
-    A["Incoming Request<br/>+ Bearer Token"] --> B{"Extract Bearer<br/>token"}
+    A["Incoming Request<br/>+ Token and Key Proof"] --> B{"Extract<br/>token"}
     B -->|"Missing"| Z1["401 Unauthorized"]
     B -->|"Present"| C{"Verify EdDSA<br/>signature"}
     C -->|"Invalid"| Z2["401 Invalid Token"]

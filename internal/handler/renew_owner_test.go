@@ -78,7 +78,7 @@ func TestRenew_OnlyAgents(t *testing.T) {
 			}
 
 			req := httptest.NewRequest("POST", "/v1/token/renew", nil)
-			req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+			req.Header.Set("Authorization", schemeFor(issued.AccessToken)+issued.AccessToken)
 			withProof(req, fixtureAgentPriv, issued.AccessToken)
 			if !tc.noClaims {
 				req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
@@ -169,7 +169,7 @@ func TestRenew_ReservedScopeRefused(t *testing.T) {
 		t.Fatalf("Issue: %v", err)
 	}
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+	req.Header.Set("Authorization", schemeFor(issued.AccessToken)+issued.AccessToken)
 	req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
 	w := httptest.NewRecorder()
 	hdl.ServeHTTP(w, req)
@@ -219,7 +219,7 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 		t.Fatalf("Issue: %v", err)
 	}
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+	req.Header.Set("Authorization", schemeFor(issued.AccessToken)+issued.AccessToken)
 	withProof(req, fixtureAgentPriv, issued.AccessToken)
 	req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
 	w := httptest.NewRecorder()

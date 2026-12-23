@@ -167,7 +167,7 @@ class ResearchAgent:
 
     def research_data(self, topic: str) -> Dict[str, Any]:
         """Simulate researching data with full scope."""
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"DPoP {self.token}"}  # plus a DPoP proof for the URL called
         print(f"[Research] Reading data for topic: {topic}")
         # In real code, this would hit actual data sources
         return {
@@ -184,7 +184,7 @@ class ResearchAgent:
             # Key proof signed with this agent's registered key (dpop_proof:
             # see common-tasks.md, "Build a Key Proof")
             url = f"{BROKER}/v1/delegate"
-            headers = {"Authorization": f"Bearer {self.token}",
+            headers = {"Authorization": f"DPoP {self.token}",
                        "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
             resp = requests.post(url, json={
                 "delegate_to": WRITER_AGENT_ID,
@@ -217,7 +217,7 @@ class WriterAgent:
 
         # The delegated token limits to read:data:reports
         # This prevents reading other :read:data:* scopes
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"DPoP {self.token}"}  # plus a DPoP proof for the URL called
 
         return {
             "report": f"Analysis of {research_data['topic']}",
@@ -229,7 +229,7 @@ class WriterAgent:
         """Delegate same-level scope to Reviewer Agent."""
         try:
             url = f"{BROKER}/v1/delegate"
-            headers = {"Authorization": f"Bearer {self.token}",
+            headers = {"Authorization": f"DPoP {self.token}",
                        "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
             resp = requests.post(url, json={
                 "delegate_to": REVIEWER_AGENT_ID,
@@ -257,7 +257,7 @@ class ReviewerAgent:
         """Review using delegated token (cannot write or read beyond scope)."""
         print(f"[Reviewer] Reviewing output with delegated read:data:reports scope")
 
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"DPoP {self.token}"}  # plus a DPoP proof for the URL called
 
         # The delegated token only allows read:data:reports
         # Trying to write or escalate scope would be rejected by broker
@@ -677,7 +677,7 @@ sequenceDiagram
 
     Note over Agent: Work for N seconds<br/>(task runs 45 seconds)
 
-    Agent->>Broker: 2. POST /v1/token/release<br/>Authorization: Bearer <token><br/>DPoP: <key proof>
+    Agent->>Broker: 2. POST /v1/token/release<br/>Authorization: DPoP <token><br/>DPoP: <key proof>
     Broker->>AuditLog: event: token_released<br/>timestamp: 2026-02-15T10:30:45Z<br/>agent_id: abc<br/>duration_seconds: 45
 
     Broker-->>Agent: 204 No Content
@@ -758,7 +758,7 @@ class TokenLifecycleAgent:
 
     def do_work(self, work_duration_seconds: float = 5.0) -> Dict[str, Any]:
         """Simulate work that takes work_duration_seconds."""
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"DPoP {self.token}"}  # plus a DPoP proof for the URL called
 
         print(f"[{self.agent_name}] Starting work...")
         time.sleep(work_duration_seconds)  # Simulate work
@@ -784,7 +784,7 @@ class TokenLifecycleAgent:
 
             # Release needs a key proof signed with the key this agent registered with
             url = f"{BROKER}/v1/token/release"
-            headers = {"Authorization": f"Bearer {self.token}",
+            headers = {"Authorization": f"DPoP {self.token}",
                        "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
             resp = requests.post(
                 url,
@@ -1119,7 +1119,7 @@ class OrchestratorAgent:
         try:
             # Key proof signed with the orchestrator's registered key
             url = f"{BROKER}/v1/delegate"
-            headers = {"Authorization": f"Bearer {self.token}",
+            headers = {"Authorization": f"DPoP {self.token}",
                        "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
             resp = requests.post(url, json={
                 "delegate_to": ANALYZER_AGENT_ID,
@@ -1153,7 +1153,7 @@ class AnalyzerAgent:
 
     def analyze(self) -> Dict[str, Any]:
         """Perform analysis with available scope."""
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"DPoP {self.token}"}  # plus a DPoP proof for the URL called
 
         print(f"[Analyzer] Analyzing data with scope: {self.scope}")
 
@@ -1177,7 +1177,7 @@ class AnalyzerAgent:
 
         try:
             url = f"{BROKER}/v1/delegate"
-            headers = {"Authorization": f"Bearer {self.token}",
+            headers = {"Authorization": f"DPoP {self.token}",
                        "DPoP": dpop_proof(self.private_key, "POST", url, self.token)}
             resp = requests.post(url, json={
                 "delegate_to": SPECIALIST_AGENT_ID,
@@ -1209,7 +1209,7 @@ class SpecialistAgent:
 
     def specialize(self) -> Dict[str, Any]:
         """Perform specialized analysis with narrowest scope."""
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"DPoP {self.token}"}  # plus a DPoP proof for the URL called
 
         print(f"[Specialist] Performing specialized task with scope: {self.scope}")
 
@@ -1630,11 +1630,11 @@ def demonstrate_revocation_effect():
 
     print("Agent request:")
     print("  GET /api/data")
-    print("  Authorization: Bearer <revoked-token>")
+    print("  Authorization: DPoP <revoked-token>")
     print()
 
     print("Broker validation pipeline:")
-    print("  ✓ Extract Bearer token")
+    print("  ✓ Extract the token")
     print("  ✓ Verify EdDSA signature")
     print("  ✓ Check expiration")
     print("  ✗ Check revocation → REVOKED")
@@ -1761,7 +1761,7 @@ sequenceDiagram
     Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, orch_id, task_id, requested_scope }
     Broker-->>Agent: { agent_id, access_token, expires_in }
 
-    Agent->>Resource: GET /api/data<br/>Authorization: Bearer <token>
+    Agent->>Resource: GET /api/data<br/>Authorization: DPoP <token><br/>DPoP: <key proof>
     Resource-->>Agent: Data
 ```
 
@@ -1952,9 +1952,9 @@ class BYOKAgent:
             print("[BYOK] No token available")
             return False
 
-        headers = {"Authorization": f"Bearer {self.token}"}
+        headers = {"Authorization": f"DPoP {self.token}"}  # plus a DPoP proof for the URL called
         print(f"[BYOK] Using token to access protected resource")
-        print(f"[BYOK] Headers: Authorization: Bearer <token>")
+        print(f"[BYOK] Headers: Authorization: DPoP <token> + DPoP proof")
 
         # In a real system, this would call an actual API
         print(f"[BYOK] ✓ Request successful (simulated)")

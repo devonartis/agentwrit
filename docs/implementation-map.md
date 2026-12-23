@@ -125,7 +125,7 @@ Token Renewal:
 ```
 Every authenticated HTTP request:
   → internal/authz/val_mw.go:Wrap()
-    1. Extract "Authorization: Bearer <token>" header
+    1. Extract "Authorization: Bearer|DPoP <token>" header (a token with cnf must use DPoP, any other Bearer)
     2. Call TknSvc.Verify(token) — full 6-step pipeline (Component 2)
        (a revoked token fails here: 401, audited as token_revoked_access)
     3. If audience configured: check claims.Aud contains broker audience
@@ -351,7 +351,7 @@ POST /v1/delegate
 | `internal/deleg/deleg_svc.go:82` | `Delegate()` — scope attenuation + chain building |
 | `internal/token/tkn_claims.go:47` | `DelegRecord` struct — chain entry |
 | `internal/handler/deleg_hdl.go` | `POST /v1/delegate` — HTTP handler; checks the key proof before the body |
-| `internal/authz/key_proof.go` | `KeyProofChecker` — checks the `DPoP` key proof on renew, release and delegate |
+| `internal/authz/key_proof.go` | `KeyProofChecker` — checks the `DPoP` key proof on renew, release, delegate and validate |
 | `internal/handler/key_proof_hdl.go` | `requireKeyProof()` — runs the check and writes the 401 `invalid_key_proof` refusal |
 
 ### Security Properties
@@ -428,13 +428,13 @@ Error responses:
 Here's what happens when an agent makes an authenticated API call, showing every component that fires:
 
 ```
-Agent → POST /v1/delegate (with Bearer token and key proof, requesting scope narrowing)
+Agent → POST /v1/delegate (with a DPoP-scheme token and key proof, requesting scope narrowing)
 
 Component 8: LoggingMiddleware records request start (obs)
 Component 8: RequestIDMiddleware assigns X-Request-ID (problemdetails)
 Component 3: SecurityHeaders sets security response headers (handler/security_hdl.go)
 Component 3: MaxBytesBody enforces 1 MB body limit (problemdetails/problemdetails.go)
-Component 3: ValMw.Wrap() extracts Bearer token
+Component 3: ValMw.Wrap() extracts the token
 Component 2: TknSvc.Verify() runs 6-step pipeline (format, alg, kid, sig, claims, revocation)
 Component 4: Revoker.IsRevoked() checks 4 levels (inside Verify)
 Component 3: ValMw checks audience

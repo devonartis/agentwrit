@@ -14,12 +14,15 @@ post() { curl -s -X POST "$url$1" -H 'Content-Type: application/json' "${@:2}"; 
 app="$(./bin/awrit app register --name "rt-regression-$$-$RANDOM" --scopes 'read:data:*' --json)" || fail "app register"
 app_token="$(post /v1/app/auth -d "$(jq -c '{client_id,client_secret}' <<<"$app")" | jq -r .access_token)"
 
-agent() { # agent TASK - prints the register answer
+keys="$(mktemp -d)"
+trap 'rm -rf "$keys"' EXIT
+svc="https://service.test/data"
+agent() { # agent TASK - prints the register answer; keeps the agent's key in $keys/TASK
   local lt nonce sig
   lt="$(post /v1/app/launch-tokens -H "Authorization: Bearer $app_token" \
     -d '{"agent_name":"rt-reg","allowed_scope":["read:data:*"]}' | jq -r .launch_token)"
   nonce="$(curl -s "$url/v1/challenge" | jq -r .nonce)"
-  sig="$(./bin/edsign "$nonce")"
+  sig="$(./bin/edsign -key "$keys/$1" "$nonce")"
   post /v1/register -d "$(jq -nc --arg l "$lt" --arg n "$nonce" --arg t "$1" --argjson k "$sig" \
     '{launch_token:$l,nonce:$n,public_key:$k.public_key,signature:$k.signature,orch_id:"rt-orch",task_id:$t,requested_scope:["read:data:*"]}')"
 }
@@ -30,7 +33,7 @@ gone_id="$(jq -r .agent_id <<<"$gone_json")"
 [ -n "$gone_id" ] && [ "$gone_id" != null ] || fail "agent registration"
 
 ./bin/awrit revoke --level agent --target "$gone_id" >/dev/null || fail "revoke"
-resp="$(post /v1/token/renew -H "Authorization: Bearer $gone" -w '\n%{http_code}')"
+resp="$(post /v1/token/renew -H "Authorization: DPoP $gone" -w '\n%{http_code}')"
 [ "${resp##*$'\n'}" = 401 ] || fail "cancelled token: status ${resp##*$'\n'}, want 401"
 [ "$(jq -r '.detail' <<<"${resp%$'\n'*}")" = "token verification failed" ] || fail "cancelled token: wrong detail"
 grep -qi revoked <<<"$resp" && fail "cancelled token: the answer says revoked"
@@ -42,5 +45,7 @@ events="$(./bin/awrit audit events --event-type token_revoked_access --agent-id 
 
 out="$(./bin/awrit token release --token "$gone" 2>&1)" || fail "release of a cancelled token exits non-zero: $out"
 grep -q "nothing to release" <<<"$out" || fail "release message: $out"
-[ "$(post /v1/token/validate -d "$(jq -nc --arg t "$good" '{token:$t}')" | jq -r .valid)" = true ] || fail "a good token stopped working"
+(umask 077; printf '%s' "$good" > "$keys/good.token")
+proof="$(./bin/edsign -key "$keys/rt-good" -proof GET "$svc" "$keys/good.token")"
+[ "$(post /v1/token/validate -d "$(jq -nc --arg t "$good" --arg p "$proof" --arg u "$svc" '{token:$t,proof:$p,method:"GET",url:$u}')" | jq -r .valid)" = true ] || fail "a good token stopped working"
 echo "FIX-1 regression: all checks passed"

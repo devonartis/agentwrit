@@ -125,7 +125,7 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com
 1. **Operator** registers an app with a scope ceiling
 2. **App** signs in, creates a launch token inside that ceiling, and hands it to the agent for a specific task
 3. **Agent** registers with the broker (Ed25519 challenge-response), gets a short-lived JWT
-4. **Agent** uses the JWT as a Bearer token against resource servers
+4. **Agent** sends the JWT (`Authorization: DPoP`) with a key proof to resource servers, which check both with the broker
 5. **Agent** releases the token when done — or the broker revokes it at any of 4 levels
 
 **10 components, one binary.** The broker handles identity, tokens, scopes, revocation, delegation, audit, app management, admin auth, observability, and persistence — all in a single Go binary with 5 direct dependencies.
@@ -170,7 +170,7 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com
 | **Public** | `GET` | `/v1/health` | Anyone — health check |
 | | `GET` | `/v1/metrics` | Monitoring — Prometheus |
 | | `GET` | `/v1/challenge` | Agent — get registration nonce |
-| | `POST` | `/v1/token/validate` | Resource server — verify a token |
+| | `POST` | `/v1/token/validate` | Resource server — verify a token and the agent's key proof |
 | **Auth** | `POST` | `/v1/admin/auth` | Operator — get admin JWT |
 | | `POST` | `/v1/app/auth` | App — client credential exchange |
 | | `POST` | `/v1/app/launch-tokens` | App — create agent launch tokens within its ceiling |

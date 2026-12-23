@@ -14,7 +14,7 @@ set -euo pipefail
 #      — Ed25519 key pair generated, nonce signed, public key presented
 #      — returns a short-lived Bearer access token
 #   6. Agent token has correct JWT structure (alg=EdDSA, kid, exp > iat)
-#   7. /v1/token/validate accepts the token (valid=true)
+#   7. /v1/token/validate accepts the token with the agent's proof, and refuses it without one
 #   8. Admin can revoke the agent at /v1/revoke
 #   9. /v1/token/validate rejects the revoked token (valid=false)
 #  10. Registration with an out-of-scope requested_scope is denied
@@ -101,7 +101,9 @@ pass "challenge nonce fetched"
 
 # --- Step 5: Register agent (Ed25519 challenge-response) ---
 
-SIG_JSON=$("$EDSIGN_BIN" "$NONCE")
+KEY_DIR=$(mktemp -d)
+trap 'rm -rf "$KEY_DIR"' EXIT
+SIG_JSON=$("$EDSIGN_BIN" -key "$KEY_DIR/agent.key" "$NONCE")
 PUB_B64=$(echo "$SIG_JSON" | jq -r '.public_key // empty')
 SIG_B64=$(echo "$SIG_JSON" | jq -r '.signature // empty')
 [[ -n "$PUB_B64" && -n "$SIG_B64" ]] || fail "edsign helper" "missing public_key/signature in: $SIG_JSON"
@@ -142,10 +144,21 @@ JTI=$(echo "$PAYLOAD" | jq -r '.jti // empty')
 [[ -n "$JTI" ]] || fail "jwt jti" "jti missing"
 pass "JWT structure valid (alg=EdDSA, kid, exp>iat, jti)"
 
-# --- Step 7: Token validate (accepted) ---
-VAL_RESP=$(curl -sf -X POST "$BROKER_URL/v1/token/validate" \
-  -H "Content-Type: application/json" \
-  -d "{\"token\":\"$AGENT_TOKEN\"}" || echo "{}")
+# --- Step 7: Token validate, as an outside service would ---
+# The script plays a service at SVC_URL: the agent signs a proof for that call
+# and the service passes it to validate with the token.
+SVC_URL="https://service.test/data"
+(umask 077; printf '%s' "$AGENT_TOKEN" > "$KEY_DIR/token")
+svc_validate() {
+  local proof
+  proof=$("$EDSIGN_BIN" -key "$KEY_DIR/agent.key" -proof GET "$SVC_URL" "$KEY_DIR/token")
+  curl -sf -X POST "$BROKER_URL/v1/token/validate" -H "Content-Type: application/json" \
+    -d "$(jq -nc --arg t "$AGENT_TOKEN" --arg p "$proof" --arg u "$SVC_URL" '{token:$t, proof:$p, method:"GET", url:$u}')" || echo "{}"
+}
+BARE_RESP=$(curl -sf -X POST "$BROKER_URL/v1/token/validate" -H "Content-Type: application/json" \
+  -d "$(jq -nc --arg t "$AGENT_TOKEN" '{token:$t}')" || echo "{}")
+[[ "$(echo "$BARE_RESP" | jq -r '.valid')" == "false" ]] || fail "bare token refused" "expected valid=false, got: $BARE_RESP"
+VAL_RESP=$(svc_validate)
 # Note: jq's `//` operator treats `false` as empty, so use plain .valid.
 VAL_VALID=$(echo "$VAL_RESP" | jq -r '.valid')
 [[ "$VAL_VALID" == "true" ]] || fail "token validate accepted" "expected valid=true, got: $VAL_RESP"
@@ -160,9 +173,7 @@ REV_STATUS=$(curl -so /tmp/rev_resp.json -w "%{http_code}" -X POST "$BROKER_URL/
 pass "agent revoked ($AGENT_ID)"
 
 # --- Step 9: Validate revoked token is rejected ---
-REV_VAL_RESP=$(curl -sf -X POST "$BROKER_URL/v1/token/validate" \
-  -H "Content-Type: application/json" \
-  -d "{\"token\":\"$AGENT_TOKEN\"}" || echo "{}")
+REV_VAL_RESP=$(svc_validate)
 REV_VAL_VALID=$(echo "$REV_VAL_RESP" | jq -r '.valid')
 [[ "$REV_VAL_VALID" == "false" ]] || fail "revocation enforced" "expected valid=false after revoke, got: $REV_VAL_RESP"
 pass "revoked token rejected (valid=false)"

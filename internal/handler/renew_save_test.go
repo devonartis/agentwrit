@@ -69,7 +69,7 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 
 func renewReq(h http.Handler, tok string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("Authorization", schemeFor(tok)+tok)
 	withProof(req, fixtureAgentPriv, tok)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

@@ -127,7 +127,7 @@ except requests.exceptions.HTTPError as e:
 
 ### Build a Key Proof
 
-Renewing, releasing and delegating need, beside the Bearer token, a fresh proof signed with the private key the agent registered with, in a `DPoP` header. The token names that key (`cnf.jkt`), so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Build a new proof for every call: it works once (per broker process), for one token, on one route, for 30 seconds. Full rules: [API: Key proof](api.md#key-proof-dpop-header).
+Every use of an agent token needs, beside `Authorization: DPoP <token>`, a fresh proof signed with the private key the agent registered with, in a `DPoP` header: at the broker (renew, release, delegate) and at the services the agent calls. The token names that key (`cnf.jkt`), so a copied token is refused ([limits](api.md#key-proof-limits)). Build a new proof for every call: it works once (per broker process), for one token, on one method and address, for 30 seconds. Full rules: [API: Key proof](api.md#key-proof-dpop-header).
 
 **Python helper (used by the examples below):**
 
@@ -139,7 +139,7 @@ def b64url(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 def dpop_proof(private_key, method, url, access_token):
-    """Key proof for one call: method + full URL + the Bearer token it goes with."""
+    """Key proof for one call: method + full URL + the access token it goes with."""
     x = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     header = {"typ": "dpop+jwt", "alg": "EdDSA",
               "jwk": {"kty": "OKP", "crv": "Ed25519", "x": b64url(x)}}
@@ -173,7 +173,7 @@ def release_token(broker, token, private_key):
     url = f"{broker}/v1/token/release"
     resp = requests.post(
         url,
-        headers={"Authorization": f"Bearer {token}",
+        headers={"Authorization": f"DPoP {token}",
                  "DPoP": dpop_proof(private_key, "POST", url, token)}
     )
 
@@ -206,9 +206,9 @@ except RuntimeError as e:
 
 ### Validate a Token
 
-Check whether a token is valid and inspect its claims. This endpoint does not require authentication and can be called by any client.
+Check whether a token is valid and inspect its claims. This endpoint does not require authentication. For an agent token you also pass on the proof the agent sent you; see [API: validate](api.md#post-v1tokenvalidate).
 
-**What's happening:** The broker validates the JWT signature and checks if the token has been revoked. No authentication needed, so you can validate tokens from upstream systems or for audit purposes. The endpoint always returns 200 with a `valid` boolean rather than using HTTP status for validity.
+**What's happening:** The broker validates the JWT signature and checks if the token has been revoked. No authentication needed. An agent token is only reported valid together with the agent's proof for the request you received, so a token on its own (from a log, say) is not enough. The endpoint always returns 200 with a `valid` boolean rather than using HTTP status for validity.
 
 **Python example:**
 
@@ -219,11 +219,16 @@ from datetime import datetime
 
 BROKER = "http://localhost:8080"
 
-def validate_token(broker, token):
-    """Validate a token and return its claims if valid."""
+def validate_token(broker, token, proof="", method="", url=""):
+    """Validate a token and return its claims if valid.
+
+    For an agent token, proof is the DPoP header you received, and method and
+    url are the request you served. Build url from your own configured
+    address, never from a header the caller controls.
+    """
     resp = requests.post(
         f"{broker}/v1/token/validate",
-        json={"token": token},
+        json={"token": token, "proof": proof, "method": method, "url": url},
     )
     resp.raise_for_status()
     result = resp.json()
@@ -236,7 +241,9 @@ def validate_token(broker, token):
 # Validate a token
 token = "<token_to_validate>"
 try:
-    claims = validate_token(BROKER, token)
+    claims = validate_token(BROKER, token,
+                            proof="<DPoP header you received>",
+                            method="GET", url="https://reports.example.com/data")
 
     exp_timestamp = claims['exp']
     exp_datetime = datetime.utcfromtimestamp(exp_timestamp).isoformat()
@@ -281,7 +288,7 @@ except requests.exceptions.RequestException as e:
 }
 ```
 
-The invalid response is deliberately **sanitized**: a single opaque `error` string, no `detail` and no distinct error code. Expired, revoked, and bad-signature tokens are indistinguishable to the caller — the broker won't tell a holder *why* a token failed.
+The invalid response is deliberately **sanitized**: an opaque `error` string and no `detail`. Expired, revoked and bad-signature tokens are indistinguishable to the caller. The one exception is a missing or failing key proof, which carries `"error_code": "invalid_key_proof"` so your service can ask its caller for a proof.
 
 **TypeScript/Node.js example:**
 
@@ -307,11 +314,15 @@ interface ValidationResponse {
   error?: string;          // present only when invalid (opaque, sanitized)
 }
 
-async function validateToken(broker: string, token: string): Promise<ClaimSet> {
+// For an agent token: proof is the DPoP header you received; method and url are
+// the request you served, built from your own configured address.
+async function validateToken(
+  broker: string, token: string, proof = "", method = "", url = "",
+): Promise<ClaimSet> {
   const response = await fetch(`${broker}/v1/token/validate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({ token, proof, method, url }),
   });
 
   if (!response.ok) {
@@ -329,7 +340,8 @@ async function validateToken(broker: string, token: string): Promise<ClaimSet> {
 
 // Usage
 try {
-  const claims = await validateToken(BROKER, "<token_to_validate>");
+  const claims = await validateToken(BROKER, "<token_to_validate>",
+    "<DPoP header you received>", "GET", "https://reports.example.com/data");
 
   const expDateTime = new Date(claims.exp * 1000).toISOString();
   const iatDateTime = new Date(claims.iat * 1000).toISOString();
@@ -396,7 +408,7 @@ def renew_token(broker, token, private_key):
     url = f"{broker}/v1/token/renew"
     resp = requests.post(
         url,
-        headers={"Authorization": f"Bearer {token}",
+        headers={"Authorization": f"DPoP {token}",
                  "DPoP": dpop_proof(private_key, "POST", url, token)},
     )
 
@@ -460,7 +472,7 @@ class TokenManager:
             url = f"{self.broker}/v1/token/renew"
             resp = requests.post(
                 url,
-                headers={"Authorization": f"Bearer {self.token}",
+                headers={"Authorization": f"DPoP {self.token}",
                          "DPoP": dpop_proof(self.private_key, "POST", url, self.token)},
                 timeout=5
             )
@@ -588,7 +600,7 @@ class TokenManager {
         const response = await fetch(url, {
           method: 'POST',
           headers: {
-            'Authorization': `Bearer ${this.token}`,
+            'Authorization': `DPoP ${this.token}`,
             'DPoP': dpopProof(this.privateKey, 'POST', url, this.token),
             'Content-Type': 'application/json',
           },
@@ -698,11 +710,11 @@ import time
 
 BROKER = "http://localhost:8080"
 
-def token_is_valid_and_has_scope(broker, token, required_scope):
-    """Check if token is valid and has required scope."""
+def token_is_valid_and_has_scope(broker, token, required_scope, proof="", method="", url=""):
+    """Check if token is valid and has required scope. proof, method and url as for validate_token."""
     resp = requests.post(
         f"{broker}/v1/token/validate",
-        json={"token": token},
+        json={"token": token, "proof": proof, "method": method, "url": url},
     )
     resp.raise_for_status()
     result = resp.json()
@@ -728,7 +740,9 @@ def token_is_valid_and_has_scope(broker, token, required_scope):
 token = "<token_to_check>"
 required_scope = {"read:data:users"}
 
-valid, message = token_is_valid_and_has_scope(BROKER, token, required_scope)
+valid, message = token_is_valid_and_has_scope(
+    BROKER, token, required_scope,
+    proof="<DPoP header you received>", method="GET", url="https://reports.example.com/data")
 if valid:
     print("✓ Token is valid and has required scope")
 else:
@@ -757,7 +771,7 @@ def delegate_token(broker, my_token, private_key, delegate_agent_id, scope, ttl=
     url = f"{broker}/v1/delegate"
     resp = requests.post(
         url,
-        headers={"Authorization": f"Bearer {my_token}",
+        headers={"Authorization": f"DPoP {my_token}",
                  "DPoP": dpop_proof(private_key, "POST", url, my_token)},
         json={
             "delegate_to": delegate_agent_id,
@@ -859,7 +873,7 @@ async function delegateToken(
   const response = await fetch(url, {
     method: 'POST',
     headers: {
-      'Authorization': `Bearer ${myToken}`,
+      'Authorization': `DPoP ${myToken}`,
       'DPoP': dpopProof(privateKey, 'POST', url, myToken),
       'Content-Type': 'application/json',
     },
@@ -1013,8 +1027,9 @@ def get_launch_token():
     ["read:data:*"],
 )
 def make_api_call(endpoint, token):
-    """Example API call using token."""
-    headers = {"Authorization": f"Bearer {token}"}
+    """Example API call using an agent token and a proof for this call."""
+    headers = {"Authorization": f"DPoP {token}",
+               "DPoP": dpop_proof(private_key, "GET", endpoint, token)}
     resp = requests.get(endpoint, headers=headers)
     resp.raise_for_status()
     return resp.json()
@@ -1439,11 +1454,9 @@ ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
-# Validate the token to get its JTI
-JTI=$(curl -s -X POST "$BROKER/v1/token/validate" \
-  -H "Content-Type: application/json" \
-  -d '{"token": "TOKEN_TO_REVOKE"}' \
-  | python3 -c "import sys,json; print(json.load(sys.stdin)['claims']['jti'])")
+# Read the JTI from the token itself. validate only answers for an agent token
+# together with the agent's proof, which an operator does not have.
+JTI=$(python3 -c 'import base64,json,sys; p=sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4)))["jti"])' "TOKEN_TO_REVOKE")
 
 # Revoke by JTI (token-level)
 curl -s -X POST "$BROKER/v1/revoke" \

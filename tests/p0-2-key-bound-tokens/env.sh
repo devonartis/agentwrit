@@ -48,6 +48,8 @@ export COMPOSE_PROJECT_NAME=p02test
 # every interface, and the previous version (with the hole) runs here too. stack_up.sh only
 # echoes this value in a hint line; p02_wait_health uses BROKER_URL.
 export AA_HOST_PORT=127.0.0.1:18082
+# The container listens on 8080 but is published on 18082, so proofs name this address (P2-1).
+export AA_PUBLIC_URL="$BROKER_URL"
 export P02_PREV_IMAGE="agentwrit-broker:p02prev"
 # The previous version for P02-T3, P02-S16 and the demo's "before" broker: b3dee2f, the last
 # develop commit before this fix (the one the evidence used). Pinned, not computed from the

@@ -211,6 +211,7 @@ All broker configuration is via environment variables prefixed `AA_`. Configurat
 | `AA_BIND_ADDRESS` | string | `"127.0.0.1"` | No | Bind address for the HTTP listener. Use `"0.0.0.0"` for Docker or to accept external connections. |
 | `AA_SIGNING_KEY_PATH` | string | `"./signing.key"` | No | Path to Ed25519 private key for token signing. If the file does not exist, a fresh key is generated and saved to this path on startup. |
 | `AA_AUDIENCE` | string | *(empty)* | No | Expected `aud` claim in JWTs. Unset or empty skips audience validation. Set to a non-empty value to enforce it. |
+| `AA_PUBLIC_URL` | string | *(empty)* | **Unless agents use loopback on the broker's own port** | The address agents use to reach the broker, for example `https://broker.example.com` or `http://broker:8080` (a path prefix is allowed). A key proof must name exactly this scheme, host, port and path. Unset means only a loopback host (`localhost`, `127.0.0.1`, `::1`) with the broker's own scheme (`https` when `AA_TLS_MODE` is `tls` or `mtls`, else `http`) and its listen port `AA_PORT` (default 8080) is accepted, and the broker logs a warning at startup. Once it is set, only that one address works: `localhost` is then refused. A value that is not a plain `http`/`https` address (user, query or fragment included) stops the broker. |
 | `AA_APP_TOKEN_TTL` | int | `1800` | No | TTL for app JWTs in seconds (30 minutes). Controls how long app-authenticated tokens last, and caps the agent tokens an app can create. Keep it between 60 and 86400. |
 | `AA_SEED_TOKENS` | bool | `false` | No | Print the seed admin token to stdout on startup. **Development only** -- never enable in production. |
 | `AA_DB_PATH` | string | `"./data.db"` | No | Path to the SQLite database file for audit event persistence. The broker creates the file and table on first startup. Leaving this unset uses the default `./data.db`. See [Audit Persistence](#audit-persistence-aa_db_path) below. |
@@ -218,6 +219,10 @@ All broker configuration is via environment variables prefixed `AA_`. Configurat
 | `AA_TLS_CERT` | string | *(none)* | If TLS | Path to the broker's TLS certificate PEM file. Required when `AA_TLS_MODE` is `tls` or `mtls`. |
 | `AA_TLS_KEY` | string | *(none)* | If TLS | Path to the broker's TLS private key PEM file. Required when `AA_TLS_MODE` is `tls` or `mtls`. |
 | `AA_TLS_CLIENT_CA` | string | *(none)* | If mTLS | Path to the client CA certificate PEM file used to verify client certificates. Required when `AA_TLS_MODE` is `mtls`. |
+
+### Setting `AA_PUBLIC_URL`
+
+Agents prove their key for the address they call. Set `AA_PUBLIC_URL` to that address when agents reach the broker by a container or service name (`http://broker:8080`), through a reverse proxy or load balancer (the address the agent sees, such as `https://broker.example.com`), by any domain or IP other than loopback, or by a port other than `AA_PORT` (for example `AA_HOST_PORT` other than 8080, or any port mapping). There is one value: agents that reach the same broker by two different addresses must all use the configured one for renew, release and delegate; `localhost` is refused once another address is set. Without it, or with a mismatch, those calls answer `401` `invalid_key_proof` and the audit trail shows `key_proof_failed` with `reason=wrong_route`. Registration, app and operator calls and `POST /v1/token/validate` from your services do not depend on it. A proof works once, so if a gateway and a backend both validate the same request, the second is refused as a replay.
 
 ### Security notes
 
@@ -500,7 +505,7 @@ When an agent completes its task, it can optionally signal task completion by re
 # Agent releases its token when task is complete.
 # DPOP: a key proof signed with the agent's registered key (see api.md, "Key proof").
 curl -s -X POST "http://localhost:8080/v1/token/release" \
-  -H "Authorization: Bearer <agent-token>" \
+  -H "Authorization: DPoP <agent-token>" \
   -H "DPoP: $DPOP"
 ```
 

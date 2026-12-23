@@ -25,7 +25,7 @@ func (nopRevStoreInternal) SaveRevocation(_, _ string) error { return nil }
 // carry no cnf, so it is never asked for a proof; it is here so the handler
 // is built as main.go builds it.
 func testKeyProof() KeyProof {
-	return authz.NewKeyProofChecker(store.NewSqlStore(), nil, time.Now)
+	return authz.NewKeyProofChecker(store.NewSqlStore(), nil, time.Now, nil)
 }
 
 func TestReleaseHdl_ReleasesOwnToken(t *testing.T) {

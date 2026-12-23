@@ -39,7 +39,7 @@ agent.release()
 - `release()` — revoke the token at the broker
 - `delegate(...)` — derive a further-attenuated token for a sub-task
 
-> **Key proof needed, not yet in v0.3.0.** The broker now binds each agent token to the agent's key (`cnf.jkt`). `renew()`, `release()` and `delegate()` must send a proof signed with that key (`DPoP` header, see [API: Key proof](api.md#key-proof-dpop-header)); v0.3.0 does not, so these three calls are refused with 401 `invalid_key_proof` until the SDK is updated. Registration, `validate` and resource-server calls with `bearer_header` are unchanged. Until then, build the proof yourself with the agent's private key (pass your own `private_key=` to `create_agent` so you keep it) and call the routes directly.
+> **Key proof needed, not yet in v0.3.0.** The broker now binds each agent token to the agent's key (`cnf.jkt`). `renew()`, `release()` and `delegate()` must send a proof signed with that key (`DPoP` header, see [API: Key proof](api.md#key-proof-dpop-header)); v0.3.0 does not, so these three calls are refused with 401 `invalid_key_proof` until the SDK is updated. Registration still works, but the broker now refuses the agent token sent with `bearer_header` (agent tokens use the `DPoP` scheme) and `validate` without the agent's proof. Until then, build the proof yourself with the agent's private key (pass your own `private_key=` to `create_agent` so you keep it) and call the routes directly.
 
 **Module helpers**
 
