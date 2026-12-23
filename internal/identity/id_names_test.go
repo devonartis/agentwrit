@@ -65,7 +65,7 @@ func TestRegister_NamesComeFromLaunchToken(t *testing.T) {
 			if !strings.Contains(resp.AgentID, "/agent/orch-lt/task-lt/") {
 				t.Errorf("agent id = %q", resp.AgentID)
 			}
-			// Cancelling a task and outside services read the claims, not the ID.
+			// Canceling a task and outside services read the claims, not the ID.
 			claims, err := idSvc.tknSvc.Verify(resp.AccessToken)
 			if err != nil {
 				t.Fatal(err)
