@@ -259,7 +259,7 @@ Revoke tokens at various granularity levels. Supports four revocation scopes:
 - **token** — Revoke a specific token by its JTI (JWT ID)
 - **agent** — Revoke all tokens issued to an agent (by SPIFFE ID), and every token handed on through that agent by delegation, at any depth
 - **task** — Revoke all tokens for a specific task (by task ID)
-- **chain** — Revoke all tokens in a delegation chain rooted at a given agent
+- **chain** — Revoke a root agent's own token and every token handed down from it. Use **agent** to also stop what an agent in the middle of a chain was handed and passed on
 
 Revocation is idempotent: revoking already-revoked tokens or targets returns success.
 
@@ -307,7 +307,7 @@ Revoke all tokens for a specific delegated task:
 awrit revoke --level task --target "task-456"
 ```
 
-Revoke an entire delegation chain (agent + all delegates):
+Revoke a root agent's own token and every token handed down from it:
 ```bash
 awrit revoke --level chain --target "spiffe://example.com/agent/root-agent"
 ```
@@ -1050,7 +1050,7 @@ A: awrit will fail with a network error. Retry after the broker recovers.
 
 **Q: Can I revoke all tokens at once?**
 
-A: Use `awrit revoke --level agent --target <agent-id>` to revoke all tokens for an agent, or `--level chain` for an entire delegation tree. There is no global "revoke all" command by design (safety).
+A: Use `awrit revoke --level agent --target <agent-id>` to revoke all tokens for an agent, or `--level chain` for a root agent's own token and everything handed down from it. There is no global "revoke all" command by design (safety).
 
 **Q: How do I rotate the admin secret?**
 

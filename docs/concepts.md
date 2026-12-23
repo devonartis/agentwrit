@@ -238,7 +238,7 @@ flowchart TB
         B1["Single credential<br/>1 token invalidated"]
         B2["All credentials for one agent<br/>Every token for that SPIFFE ID"]
         B3["All credentials for an entire task<br/>Every token with that task_id"]
-        B4["All downstream delegated tokens<br/>Entire delegation tree from root"]
+        B4["The root's own token<br/>and every token handed down from it"]
     end
 
     L1 --> B1
@@ -261,7 +261,7 @@ flowchart TB
 | **Token** | Single credential stolen or leaked | The token's JTI |
 | **Agent** | Agent instance compromised (prompt injection, exploit); also stops what it handed on | The agent's SPIFFE ID |
 | **Task** | Entire task is suspect (data poisoning, wrong inputs) | The task_id |
-| **Chain** | Delegation chain exploited (privilege escalation) | The root delegator's agent ID |
+| **Chain** | Delegation chain exploited (privilege escalation); stops the root's own token and everything handed down from it | The root delegator's agent ID |
 
 **What AgentWrit implements:**
 - `RevSvc` maintains revocation lists at all 4 levels, persisted to SQLite for durability across broker restarts
@@ -387,7 +387,7 @@ Scope attenuation rules at each delegation hop:
 - Maximum delegation depth of 5 hops, enforced before processing
 - Each delegation record is signed with the broker's Ed25519 key
 - Chain hash is SHA-256 of the JSON-serialized delegation chain, embedded in the `chain_hash` JWT claim
-- Chain-level revocation (`POST /v1/revoke` with `level: "chain"`) invalidates all tokens in a delegation tree
+- Chain-level revocation (`POST /v1/revoke` with `level: "chain"`) invalidates the root agent's own token and every token handed down from it
 - Default delegation token TTL is 60 seconds
 
 ---

@@ -187,10 +187,10 @@ Four-level revocation:
     level="token" → revoke single JTI
     level="agent" → revoke all tokens for a SPIFFE ID, and tokens handed on through it
     level="task"  → revoke all tokens for a task_id
-    level="chain" → revoke all tokens in a delegation tree (root delegator)
+    level="chain" → revoke the root agent's own token and every token handed down from it
 
   → internal/revoke/rev_svc.go:IsRevoked(claims)
-    Check order: JTI → agent (sub) → task (task_id) → chain (delegation_chain[0].agent)
+    Check order: JTI → agent (sub) → task (task_id) → chain (delegation_chain[0].agent, or sub when there is no chain)
 
 Revocation inside Verify() (the only check):
   → internal/token/tkn_svc.go:Verify() step 6
@@ -363,7 +363,7 @@ POST /v1/delegate
 - Max delegation depth: 5 hops
 - Each chain entry is signed with the broker's Ed25519 key
 - Chain hash embedded in JWT prevents chain tampering
-- Chain-level revocation (`POST /v1/revoke level=chain`) invalidates all tokens in a delegation tree
+- Chain-level revocation (`POST /v1/revoke level=chain`) invalidates the root agent's own token and every token handed down from it
 
 ---
 

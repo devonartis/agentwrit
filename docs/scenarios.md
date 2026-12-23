@@ -163,7 +163,7 @@ class LoanPipeline:
 
 ## Scenario 2: DevOps — Production Deployment with Delegation
 
-A deployment orchestrator spawns agents to deploy code. The lead agent has broad access but delegates narrow scopes to worker agents. If something goes wrong, the operator revokes the entire delegation chain.
+A deployment orchestrator spawns agents to deploy code. The lead agent has broad access but delegates narrow scopes to worker agents. If something goes wrong, the operator revokes the delegation chain at its root.
 
 ### The Agents
 
@@ -219,8 +219,8 @@ deployer_token = deployer.json()["access_token"]
 **Emergency revocation (Component 4):**
 
 ```bash
-# Something goes wrong — operator revokes the ENTIRE delegation chain
-# This invalidates the orchestrator AND all delegated tokens
+# Something goes wrong — operator revokes the delegation chain at its root
+# This invalidates the orchestrator's own token AND every token handed down from it
 
 curl -X POST https://broker.internal:8080/v1/revoke \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -230,8 +230,9 @@ curl -X POST https://broker.internal:8080/v1/revoke \
     "target": "spiffe://agentwrit.local/agent/deploy/task-42/orchestrator"
   }'
 
-# All three agents (orchestrator, config reader, deployer) are now revoked.
-# Their next API call returns 401 immediately.
+# The orchestrator's token and the two tokens it handed out are now revoked.
+# Their next API call returns 401 immediately. The workers' own registration
+# tokens are not part of the chain and keep working.
 ```
 
 **What each component did:**
@@ -241,7 +242,7 @@ curl -X POST https://broker.internal:8080/v1/revoke \
 | 1. Ephemeral Identity | Orchestrator registered via challenge-response. Workers got identities via delegation. |
 | 2. Short-Lived Tokens | Delegated tokens: 120s TTL. Orchestrator: 300s. |
 | 3. Zero-Trust | Every request validated. Scope boundaries enforced. Config reader can't deploy. |
-| 4. Revocation | Chain-level revocation killed all 3 agents in one call. |
+| 4. Revocation | One chain-level call killed the orchestrator's token and both delegated tokens. |
 | 5. Audit Trail | `delegation_created` events trace the full chain. `token_revoked` records the emergency. |
 | 6. Mutual Auth | Not used (workers trust the broker, not each other). |
 | 7. Delegation | Orchestrator → Config Reader (narrowed). Orchestrator → Deployer (narrowed). Max depth 5. |
@@ -595,8 +596,9 @@ requests.post(f"{BROKER}/v1/revoke",
         "level": "chain",
         "target": central_agent_id,
     })
-# This revokes: central, northeast, southeast, boston, nyc — ALL agents
-# in the delegation tree. One API call. Immediate effect.
+# This revokes central's own token and every token handed down from it,
+# at any depth. One API call. Immediate effect.
+# The other agents' own registration tokens keep working.
 
 # ━━━ Component 5: Audit proves the authorization path ━━━
 # Auditor can trace: Boston agent → authorized by Northeast → authorized by Central
@@ -611,7 +613,7 @@ requests.post(f"{BROKER}/v1/revoke",
 | 1. Ephemeral Identity | Every branch agent has a unique SPIFFE ID: `spiffe://bank.internal/agent/compliance/q4-audit/boston-abc` |
 | 2. Short-Lived Tokens | Branch tokens: 300s. Regional: 600s. If a branch laptop is stolen, tokens expire in minutes. |
 | 3. Zero-Trust | Boston agent cannot read NYC compliance data. Period. The broker enforces this on every request. |
-| 4. Revocation | Revoke one branch, one region, or the entire tree. Granular incident response. |
+| 4. Revocation | Revoke one branch, one region (`agent` level), or everything handed down from central (`chain` level). Granular incident response. |
 | 5. Audit Trail | Regulator asks "who authorized the Boston agent to access compliance data?" — the chain proves Central → Northeast → Boston with signatures. |
 | 6. Mutual Auth | Branch agents can verify each other's identity before sharing data in a mesh topology. |
 | 7. Delegation | Scope narrows at every level. Central: `read:compliance:*` → Regional: `read:compliance:northeast` → Branch: `read:compliance:northeast:boston`. Attenuation is enforced — no scope expansion possible. |
