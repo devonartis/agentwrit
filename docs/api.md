@@ -762,6 +762,8 @@ Each `AuditEvent`:
 
 **Caller-chosen text.** A name, permission, client id, revoke target, delegation target or request path is written as it is when it holds only letters, digits and `. _ - : / * @` and does not end in `:`. Otherwise it is written as a quoted ASCII string with backslash escapes (for example `agent="data reader"`), so that it cannot be read as part of the broker's own words. Treat everything between the quotes as the caller's text. A refused reserved permission (`reserved=`, `reserved permission`) is always quoted. Unprintable characters and invalid UTF-8 in `detail`, `agent_id`, `task_id`, `orch_id` and `resource` are written as escapes. Events saved by earlier versions are not rewritten.
 
+**Permissions are not hidden.** A list of permissions is stored as written when every entry in it is a well-formed `action:resource:identifier`, even if a permission holds a word such as `secret` or `password`, so the list shows everything that was granted or asked for. Never put a password or key inside a permission: it is readable in the audit log, in the token and in the app record. A list holding anything that is not a well-formed permission (possible only in a refused request) is still masked from the separator after such a word to the end of that list.
+
 The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
 | Event Type | Description |

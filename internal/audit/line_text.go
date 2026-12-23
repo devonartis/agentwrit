@@ -88,12 +88,40 @@ var (
 	agentIDText = regexp.MustCompile(`spiffe://[A-Za-z0-9._/-]+(?:[ |,\]]|$)`)
 )
 
+// listItem matches one element of a list as [Values] writes it.
+var listItem = regexp.MustCompile(quotedPattern + `|[^\s,\[\]"]+`)
+
+// permissionList reports whether v is a list made only of well-formed
+// permissions, action:resource:identifier with no part empty. That is the rule
+// of authz.ParseScope, repeated here because authz imports this package. The
+// only lists the audit callers write are permission lists.
+func permissionList(v string) bool {
+	list, comma := strings.CutPrefix(v, "actual=")
+	if !comma && !strings.HasPrefix(v, "[") {
+		return false
+	}
+	for _, item := range listItem.FindAllString(list, -1) {
+		if unquoted, err := strconv.Unquote(item); err == nil {
+			item = unquoted
+		}
+		parts := strings.SplitN(item, ":", 3)
+		if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+			return false
+		}
+	}
+	return true
+}
+
 // sanitizePII masks sensitive data in audit detail strings.
 //
-// Inside a caller's value (see [Value] and [Values]) it masks from the first
-// separator after a sensitive word to the end of that value or list, so a word
-// such as "secret" in a name cannot remove the broker's own fields that follow.
-// In all other text, a sensitive word before the line's first "=" or ": " masks
+// A list of well-formed permissions is stored as written, so the operator can
+// read everything that was granted or asked for. A permission is not treated as
+// a secret: it is in the token's claims and the app record.
+//
+// Inside any other caller's value (see [Value] and [Values]) it masks from the
+// first separator after a sensitive word to the end of that value or list, so a
+// word such as "secret" in a name cannot remove the broker's own fields that
+// follow. In all other text, a sensitive word before the line's first "=" or ": " masks
 // everything after it.
 func sanitizePII(detail string) string {
 	cut := bareCut(detail)
@@ -139,10 +167,11 @@ func bareCut(detail string) int {
 	return -1
 }
 
-// maskValue masks one caller value and closes what the mask cut open.
+// maskValue masks one caller value and closes what the mask cut open. A
+// permission list is left whole.
 func maskValue(v string) string {
 	loc := wordThenSep.FindStringIndex(v)
-	if loc == nil {
+	if loc == nil || permissionList(v) {
 		return v
 	}
 	closer := ""
