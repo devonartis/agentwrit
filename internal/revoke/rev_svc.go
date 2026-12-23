@@ -49,6 +49,9 @@ var (
 
 // RevSvc maintains in-memory revocation lists at four levels (token, agent,
 // task, chain). All methods are safe for concurrent use.
+//
+// mu is never held during a save: [RevSvc.IsRevoked] runs for every request
+// that carries a token, so one slow save would stop the whole broker.
 type RevSvc struct {
 	mu     sync.RWMutex
 	tokens map[string]bool // JTI → revoked
@@ -56,6 +59,14 @@ type RevSvc struct {
 	tasks  map[string]bool // task_id → revoked
 	chains map[string]bool // root delegator agent ID → revoked
 	store  RevocationStore
+
+	// byJTI makes [RevSvc.RevokeByJTI] save one token at a time, so a crowd of
+	// renewing agents is one waiting save to the database, not hundreds, and
+	// the operator's Revoke, which does not take it, gets its turn quickly.
+	// saving holds the tokens being saved or waiting for that, guarded by mu.
+	// Each channel is closed when its token's outcome is known.
+	byJTI  sync.Mutex
+	saving map[string]chan struct{}
 }
 
 // NewRevSvc returns an empty revocation service ready for use. If store is
@@ -70,6 +81,7 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 		tasks:  make(map[string]bool),
 		chains: make(map[string]bool),
 		store:  store,
+		saving: make(map[string]chan struct{}),
 	}
 }
 
@@ -78,9 +90,19 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 // agent (subject, any earlier holder in the delegation chain, or the app the
 // agent belongs to), task (task_id), and chain (the root of the token's delegation tree).
 // It returns true if any match is found.
+//
+// It waits only when this same token is being released or renewed right now
+// and is not canceled yet. Until that save ends either answer could be wrong:
+// "not revoked" would accept a token that is about to be replaced, "revoked"
+// would refuse a token that stays valid if the save fails.
 func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	for known := s.saving[claims.Jti]; known != nil && !s.tokens[claims.Jti]; known = s.saving[claims.Jti] {
+		s.mu.RUnlock()
+		<-known
+		s.mu.RLock()
+	}
 
 	// Check token-level (JTI)
 	if s.tokens[claims.Jti] {
@@ -150,19 +172,7 @@ func (s *RevSvc) Revoke(level, target string) (int, error) {
 		return 0, ErrMissingTarget
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	switch level {
-	case "token":
-		s.tokens[target] = true
-	case "agent":
-		s.agents[target] = true
-	case "task":
-		s.tasks[target] = true
-	case "chain":
-		s.chains[target] = true
-	default:
+	if !s.mark(level, target) {
 		return 0, ErrInvalidLevel
 	}
 
@@ -175,6 +185,25 @@ func (s *RevSvc) Revoke(level, target string) (int, error) {
 	return 1, nil
 }
 
+// mark puts an entry in memory. It reports false for an unknown level.
+func (s *RevSvc) mark(level, target string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch level {
+	case "token":
+		s.tokens[target] = true
+	case "agent":
+		s.agents[target] = true
+	case "task":
+		s.tasks[target] = true
+	case "chain":
+		s.chains[target] = true
+	default:
+		return false
+	}
+	return true
+}
+
 // RevokeByJTI revokes a single token by its JTI. This implements
 // [token.Revoker] so RevSvc can be wired into TknSvc for revocation
 // checks inside Verify() and Renew().
@@ -185,20 +214,64 @@ func (s *RevSvc) Revoke(level, target string) (int, error) {
 // fails; leaving the token valid lets the caller retry. Marking memory first
 // would make the retry fail with 401 and cut a healthy agent off because of a
 // busy disk. Returns [ErrNotSaved] when the save fails.
+//
+// Copies of one request can pass the token check together. They take turns
+// here, and only the first to be saved gets nil. The others, and one whose
+// token the operator canceled meanwhile, get [token.ErrTokenRevoked]: a
+// renewal then hands out nothing, a release has nothing left to do. The entry
+// is saved even then, because the one in memory may be an operator's cancel
+// that was not saved; if this save fails too, the error is both.
 func (s *RevSvc) RevokeByJTI(jti string) error {
 	if jti == "" {
 		return ErrMissingTarget
 	}
+	// Deferred, also inside saveInTurn: net/http recovers a panic in a save and
+	// the broker runs on, so the token and the queue must not stay locked.
+	defer s.startSaving(jti)()
+	err := s.saveInTurn(jti)
 
 	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	if err := s.store.SaveRevocation("token", jti); err != nil {
-		obs.Warn("REVOKE", "svc", "persistence failed", "level=token", "target="+jti, "err="+err.Error())
-		return fmt.Errorf("%w: %w", ErrNotSaved, err)
+	revoked := s.tokens[jti]
+	if err == nil {
+		s.tokens[jti] = true
 	}
-	s.tokens[jti] = true
-	return nil
+	s.mu.Unlock()
+
+	if err != nil {
+		obs.Warn("REVOKE", "svc", "persistence failed", "level=token", "target="+jti, "err="+err.Error())
+		err = fmt.Errorf("%w: %w", ErrNotSaved, err)
+	}
+	if revoked {
+		return errors.Join(token.ErrTokenRevoked, err)
+	}
+	return err
+}
+
+// startSaving lists the token as being saved, after any other save of it has
+// ended. It is listed before it queues, so a check of it waits from here on.
+// The caller must call the returned function when the outcome is in memory.
+func (s *RevSvc) startSaving(jti string) (done func()) {
+	outcome := make(chan struct{})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for known := s.saving[jti]; known != nil; known = s.saving[jti] {
+		s.mu.Unlock()
+		<-known
+		s.mu.Lock()
+	}
+	s.saving[jti] = outcome
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.saving, jti)
+		close(outcome)
+	}
+}
+
+func (s *RevSvc) saveInTurn(jti string) error {
+	s.byJTI.Lock()
+	defer s.byJTI.Unlock()
+	return s.store.SaveRevocation("token", jti)
 }
 
 // LoadFromEntries populates the in-memory revocation maps from a slice

@@ -478,7 +478,7 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 
 | Status | Type | Condition |
 |---|---|---|
-| 401 | `unauthorized` | Missing, invalid, expired, or revoked token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again), or an agent token issued before key binding (it has no `cnf`; same: not revoked, the agent registers again). Error detail: `"token renewal failed"` (generic, no internal details leaked). |
+| 401 | `unauthorized` | Missing, invalid, expired, or revoked token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again), or an agent token issued before key binding (it has no `cnf`; same: not revoked, the agent registers again). Error detail: `"token verification failed"` for an invalid, expired or revoked token, `"token renewal failed"` for the other cases (generic, no internal details leaked). If several copies of one renewal arrive together, one gets the new token and the others get this 401. |
 | 401 | `unauthorized`, `error_code` `invalid_key_proof` | The key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. Not revoked; the agent sends a correct proof. |
 | 403 | `forbidden` | The agent's session has reached its end: the presented token already ends at `session_exp`. Detail: `"session limit reached; register again"`. No new token is issued and the presented token is not revoked; it works until `session_exp`. Get a new launch token from the app and register again. |
 | 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
@@ -979,6 +979,7 @@ Every agent the app registered is stopped at once, together with everything thos
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 | 404 | `not_found` | Application not found |
+| 500 | `internal_error` | The database could not be read or written before anything was stopped; the app is still active. Send the request again |
 | 503 | `revocation_not_saved` | The app was removed, and its tokens and agents are blocked until the broker restarts, but the cancel was not saved; send the request again until you get 200 |
 
 ```bash

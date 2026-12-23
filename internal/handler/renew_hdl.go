@@ -125,6 +125,17 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp, err := h.tknSvc.Renew(tokenStr)
+	// The token was canceled after ValMw checked it: another copy of this
+	// renewal won, or a release or the operator was faster.
+	var revoked *token.RevokedError
+	if errors.As(err, &revoked) {
+		var log authz.AuditRecorder
+		if h.auditLog != nil {
+			log = h.auditLog
+		}
+		authz.RefuseRevoked(w, r, log, revoked)
+		return
+	}
 	if err != nil {
 		notSaved := errors.Is(err, revoke.ErrNotSaved)
 		if h.auditLog != nil {
