@@ -161,7 +161,7 @@ func (c *KeyProofChecker) refused(err error, claims *token.TknClaims, route stri
 	reason := proofReason[err]
 	if c.auditLog != nil {
 		c.auditLog.Record(audit.EventKeyProofFailed, claims.Sub, claims.TaskId, claims.OrchId,
-			"key proof refused | route="+route+" | reason="+reason,
+			"key proof refused | route="+audit.Value(route)+" | reason="+reason,
 			audit.WithOutcome("denied"), audit.WithResource(route))
 	}
 	obs.Warn("KEYPROOF", "check", "key proof refused", "agent="+claims.Sub, "route="+route, "reason="+reason)
