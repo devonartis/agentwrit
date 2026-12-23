@@ -291,3 +291,34 @@ func TestStuckDatabase_WaitsDoNotAddUp(t *testing.T) {
 		}
 	}
 }
+
+// The short wait is only for a database that does not answer. Once it answers
+// again, calls get their full wait back: with 10 ms left for good, ordinary
+// load would make removals fail again after one hang.
+func TestStuckDatabase_FullWaitComesBack(t *testing.T) {
+	s := auditDB(t)
+	hold := func() *sql.Conn {
+		t.Helper()
+		c, err := s.db.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	held := hold()
+	if err := s.SaveRevocation("agent", "a"); err == nil {
+		t.Fatal("no error while the database is stuck")
+	}
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveRevocation("agent", "a"); err != nil {
+		t.Fatalf("first call after the hang: %v", err)
+	}
+
+	held = hold()
+	time.AfterFunc(20*stuckTurnWait, func() { _ = held.Close() })
+	if err := s.SaveRevocation("agent", "b"); err != nil {
+		t.Errorf("gave up on a database that was only busy for %v: %v", 20*stuckTurnWait, err)
+	}
+}

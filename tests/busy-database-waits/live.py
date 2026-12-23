@@ -10,7 +10,8 @@ Usage (repo root; ./bin/broker and ./bin/awrit built):
 Starts its own broker (project row80busy, port 18180) and its own outside service
 (port 18182), writes evidence/<mode>.md and stops what it started.
 BUSY_BEFORE names a folder with the source from before the fix, with bin/broker built
-in it. Then that version is run, for B1 to B4 only, and the file is before-<mode>.md.
+in it. Then that version is run, without B5 and B6, and the file is before-<mode>.md.
+BUSY_COPIES_ONLY=1 runs only B7, for a quick comparison between versions.
 No token, key or secret is written.
 """
 import base64
@@ -49,6 +50,7 @@ ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "A
        "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": BROKER, "COMPOSE_PROJECT_NAME": PROJECT}
 COMPOSE = ["docker", "compose", "-p", PROJECT, "-f", str(Path(BEFORE or ".") / "docker-compose.yml")]
 ROUNDS, CROWD, MAX_TRIES = 5, 8, 100
+TOKENS, COPIES = 200, 20
 OUT, RESULTS, PROC = [], [], None
 
 
@@ -244,6 +246,41 @@ class Agent:
         return status
 
 
+class Copier:
+    """An agent that sends the same renewal many times at once, each copy correctly signed."""
+
+    def __init__(self, agent):
+        self.agent, self.gate = agent, threading.Barrier(COPIES)
+        self.conns = [HTTPConnection("127.0.0.1", PORT, timeout=60) for _ in range(COPIES)]
+
+    def send(self, conn, headers):
+        conn.request("POST", "/v1/token/renew", None, headers)
+        r = conn.getresponse()
+        body = json.loads(r.read())
+        return r.status, body.get("detail", ""), body.get("access_token", "")
+
+    def one_token(self):
+        """Returns how many copies got a new token, and the answers of the others."""
+        url = BROKER + "/v1/token/renew"
+        signed = [self.agent.headers("POST", url, self.agent.token) for _ in range(COPIES)]
+        got = [None] * COPIES
+
+        def copy(i):
+            self.gate.wait()
+            got[i] = self.send(self.conns[i], signed[i])
+
+        threads = [threading.Thread(target=copy, args=(i,)) for i in range(COPIES)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        won = [token for status, _, token in got if status == 200]
+        self.old = self.agent.token
+        if won:
+            self.agent.token = won[0]
+        return len(won), Counter((status, detail) for status, detail, _ in got if status != 200)
+
+
 class Crowd:
     """An app's agents renewing and handing access on without a pause."""
 
@@ -304,19 +341,47 @@ def tries_text(errors):
 
 # ---- the stories ----------------------------------------------------------
 
+def copies(idle_agent, busy_agent, crowd):
+    table(f"B7 [ACCEPTANCE]: {COPIES} copies of one renewal at the same moment", "An agent, or someone who got hold of its key",
+          "A renewal swaps an old token for a new one. If copies all got a new token, one permission would quietly become many.")
+    for name, agent in (("idle", idle_agent), ("busy", busy_agent)):
+        load = Crowd(crowd) if name == "busy" else None
+        time.sleep(0.5)
+        copier, more, none, refused = Copier(agent), 0, 0, Counter()
+        for _ in range(TOKENS):
+            won, others = copier.one_token()
+            more += won > 1
+            none += won == 0
+            refused += others
+        if load:
+            load.stop()
+        check(f"broker {name}: tokens renewed more than once, of {TOKENS}", 0, more)
+        check(f"broker {name}: tokens where no copy worked", 0, none)
+        plain = copier.send(copier.conns[0], agent.headers("POST", BROKER + "/v1/token/renew", copier.old))
+        say(f"| broker {name}: what a canceled token is told | noted | {plain[0]} {plain[1]} | |")
+        check(f"broker {name}: copies refused with exactly that answer", TOKENS * (COPIES - 1), refused[plain[:2]])
+        time.sleep(1)
+        _, out, _, _ = awrit("audit", "events", "--event-type", "token_revoked_access", "--agent-id", agent.id, "--limit", "1")
+        check(f"broker {name}: audit entries for them, and one for the check above", TOKENS * (COPIES - 1) + 1, json.loads(out)["total"])
+
+
 def stories():
     table("B1 [PRECONDITION]: everyone works first", "Operator, six apps and their agents, an outside service",
           "Nothing below means anything unless everyone really works first.")
     staying = app("staying")
     good, helper = Agent(staying, "good"), Agent(staying, "helper")
     crowd = [Agent(staying, f"crowd{i}") for i in range(CROWD)]
+    copiers = [Agent(staying, f"copier{i}") for i in range(2)]
+    if os.environ.get("BUSY_COPIES_ONLY"):
+        check("agents signed up", CROWD + 4, sum(a.status == 200 for a in [good, helper, *crowd, *copiers]))
+        return copies(*copiers, crowd)
     levels = ["token", "agent", "task", "chain"]
     victims = {(level, r): Agent(staying, f"{level}{r}") for r in range(ROUNDS) for level in levels}
     leaving = []
     for r in range(ROUNDS):
         owner = app(f"leaving{r}")
         leaving.append((owner, [Agent(owner, f"l{r}-{i}") for i in range(CROWD)]))
-    everyone = [good, helper, *crowd, *victims.values(), *(a for _, agents in leaving for a in agents)]
+    everyone = [good, helper, *copiers, *crowd, *victims.values(), *(a for _, agents in leaving for a in agents)]
     check("agents signed up", len(everyone), sum(a.status == 200 for a in everyone))
     check("outside service serves them all", len(everyone), sum(a.served() == "served" for a in everyone))
 
@@ -379,6 +444,7 @@ def stories():
     else:
         say(f"\nAll {len(auditor.took)} audit searches worked.")
     say(f"\nLoad: {CROWD} agents, {min(rates):.0f} to {max(rates):.0f} requests a second.")
+    copies(*copiers, crowd)
     if BEFORE:
         return
 

@@ -80,6 +80,26 @@ func TestReleaseHdl_DoubleReleaseIdempotent(t *testing.T) {
 	}
 }
 
+// Two releases of one token can both pass the token check. The second is done
+// too (204), but only once its own save worked: if the entry that is already
+// there came from an operator's cancel that was not saved, "done" would be
+// undone by a restart.
+func TestReleaseHdl_AlreadyCanceled(t *testing.T) {
+	store := &flakyRevStore{fail: true}
+	revSvc := revoke.NewRevSvc(store)
+	hdl := NewReleaseHdl(revSvc, audit.NewAuditLog(nil), testKeyProof())
+	claims := &token.TknClaims{Jti: "jti-both", Sub: "agent-1"}
+	if _, err := revSvc.Revoke("token", claims.Jti); err == nil {
+		t.Fatal("setup: the operator's cancel should not be saved")
+	}
+
+	requireNotSaved503(t, postRelease(hdl, claims))
+	store.fail = false
+	if rec := postRelease(hdl, claims); rec.Code != http.StatusNoContent {
+		t.Errorf("release = %d, want 204", rec.Code)
+	}
+}
+
 func TestReleaseHdl_NoClaims401(t *testing.T) {
 	revSvc := revoke.NewRevSvc(nopRevStoreInternal{})
 	hdl := NewReleaseHdl(revSvc, nil, testKeyProof())

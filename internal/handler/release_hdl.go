@@ -11,6 +11,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/problemdetails"
 	"github.com/devonartis/agentwrit/internal/revoke"
+	"github.com/devonartis/agentwrit/internal/token"
 )
 
 // ReleaseHdl handles POST /v1/token/release. An authenticated agent
@@ -49,7 +50,10 @@ func (h *ReleaseHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// happens first: if it fails the token stays valid and the agent is told
 	// to retry (503), instead of being told "done" for a release that a
 	// restart would undo (P0-1). No success entry or metric on that path.
-	if err := h.revSvc.RevokeByJTI(claims.Jti); err != nil {
+	// A token that was already canceled is only done once this save worked too:
+	// see RevokeByJTI for why the error can be both.
+	err := h.revSvc.RevokeByJTI(claims.Jti)
+	if err != nil && (errors.Is(err, revoke.ErrNotSaved) || !errors.Is(err, token.ErrTokenRevoked)) {
 		obs.Warn("RELEASE", "hdl", "release not saved", "jti="+claims.Jti, "err="+err.Error())
 		writeNotSaved(w, r)
 		return

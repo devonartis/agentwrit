@@ -105,8 +105,8 @@ func TestSlowSave_OperatorCancelIsNotHeldUp(t *testing.T) {
 }
 
 // While a renewal saves the cancel of its old token, a second use of that same
-// token waits for the outcome. Answering "still good" would let one token be
-// renewed twice; answering "revoked" would cut off an agent whose save fails.
+// token waits for the outcome. Answering "still good" would accept a token that
+// is about to be replaced; answering "revoked" would cut off an agent whose save fails.
 func TestSlowSave_SameTokenWaitsForTheOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -202,9 +202,9 @@ func TestSlowSave_NobodyIsLeftWaiting(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range 200 {
-				jti := fmt.Sprintf("j%d", i%3)
+				jti := fmt.Sprintf("j%d", i) // the same few at a time in every worker
 				if g%2 == 0 {
-					_ = svc.RevokeByJTI(jti) // half of the saves fail on purpose
+					_ = svc.RevokeByJTI(jti) // half of the saves fail on purpose, some find it canceled
 				} else {
 					svc.IsRevoked(&token.TknClaims{Jti: jti, Sub: "s"})
 				}

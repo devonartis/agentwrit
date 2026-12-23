@@ -85,15 +85,14 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 
 		claims, err := m.tknSvc.Verify(tokenStr)
 		if err != nil {
+			var revoked *token.RevokedError
+			if errors.As(err, &revoked) {
+				RefuseRevoked(w, r, m.auditLog, revoked)
+				return
+			}
 			if m.auditLog != nil {
-				var revoked *token.RevokedError
-				if errors.As(err, &revoked) {
-					m.auditLog.Record(audit.EventTokenRevokedAccess, revoked.Sub, revoked.TaskId, revoked.OrchId, "revoked token used | path="+audit.Value(r.URL.Path),
-						audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
-				} else {
-					m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "token verification failed: "+err.Error()+" | path="+audit.Value(r.URL.Path),
-						audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
-				}
+				m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "token verification failed: "+err.Error()+" | path="+audit.Value(r.URL.Path),
+					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 			}
 			problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "token verification failed", r.URL.Path)
 			return
@@ -128,6 +127,18 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 		ctx := context.WithValue(r.Context(), claimsKey, claims)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// RefuseRevoked answers a request made with a revoked token and records whose
+// token it was. Called by [ValMw.Wrap], and by handler.RenewHdl when the token
+// is canceled between that check and the renewal itself, so both give the same
+// answer. auditLog may be nil.
+func RefuseRevoked(w http.ResponseWriter, r *http.Request, auditLog AuditRecorder, revoked *token.RevokedError) {
+	if auditLog != nil {
+		auditLog.Record(audit.EventTokenRevokedAccess, revoked.Sub, revoked.TaskId, revoked.OrchId, "revoked token used | path="+audit.Value(r.URL.Path),
+			audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
+	}
+	problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "token verification failed", r.URL.Path)
 }
 
 // callerKindMatches is the second lock on operator and app routes (P0-6, D2):

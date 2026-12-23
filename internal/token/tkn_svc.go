@@ -27,7 +27,7 @@ var (
 	ErrTokenRevoked     = errors.New("token has been revoked")
 )
 
-// RevokedError is what Verify returns for a revoked token. ValMw reads it so
+// RevokedError is what Verify and Renew return for a revoked token. ValMw reads it so
 // the audit log can name whose token was presented (ADR 023); the caller of
 // the API is told nothing more than for any bad token. It carries only these
 // owner fields, never the claims, so a failed check grants nothing. Verify
@@ -388,7 +388,13 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 	// token then fails, the old token is dead and the caller has no token, so
 	// "safely retry" is not true for that case; the agent must register again.
 	if s.revoker != nil {
-		if err := s.revoker.RevokeByJTI(claims.Jti); err != nil {
+		err := s.revoker.RevokeByJTI(claims.Jti)
+		// Another copy of this renewal, a release or the operator got there
+		// after Verify above. Same error as if Verify had seen it.
+		if errors.Is(err, ErrTokenRevoked) {
+			return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId}
+		}
+		if err != nil {
 			return nil, fmt.Errorf("revoke predecessor: %w", err)
 		}
 	}

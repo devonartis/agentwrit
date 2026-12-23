@@ -470,6 +470,10 @@ CREATE TABLE IF NOT EXISTS revocations (
 // Once one call has waited that long, the next ones wait only stuckTurnWait
 // until a call gets the connection again. Renewals save one at a time and so
 // do audit entries, so full waits would add up: 20 agents, 40 seconds.
+//
+// This limits the wait for the connection only. A renewal or release that
+// queues in revoke.RevSvc behind one whose own save hangs waits as long as
+// that save does.
 const (
 	maxTurnWait   = 2 * time.Second
 	stuckTurnWait = 10 * time.Millisecond

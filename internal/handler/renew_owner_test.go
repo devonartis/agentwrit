@@ -266,3 +266,68 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 		t.Errorf("new delegated token ends %d, after the renewed source %d", againClaims.Exp, renewed.Exp)
 	}
 }
+
+// lateRevoker finds the token canceled only when the renewal gets its turn.
+type lateRevoker struct{}
+
+func (lateRevoker) RevokeByJTI(_ string) error        { return token.ErrTokenRevoked }
+func (lateRevoker) IsRevoked(_ *token.TknClaims) bool { return false }
+
+// earlyRevoker finds it when Renew checks the token again.
+type earlyRevoker struct{ lateRevoker }
+
+func (earlyRevoker) IsRevoked(_ *token.TknClaims) bool { return true }
+
+// Copies of one renewal can pass the token check together, and only one wins.
+// The others get exactly what a canceled token gets from the check itself:
+// same status, same body, same single audit entry.
+func TestRenew_LosingCopyIsAnsweredLikeACanceledToken(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600})
+	issued, err := tknSvc.Issue(token.IssueReq{
+		Sub: "spiffe://test.local/agent/orch-1/task-1/abc", Scope: []string{"read:data:*"},
+		TaskId: "task-1", OrchId: "orch-1", TTL: 300, StartSession: true, Cnf: fixtureCnf(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(rev token.Revoker, checkFirst bool) (*httptest.ResponseRecorder, []audit.AuditEvent) {
+		tknSvc.SetRevoker(rev)
+		log := audit.NewAuditLog(nil)
+		var hdl http.Handler = handler.NewRenewHdl(tknSvc, log, fixtureKeyProof())
+		req := httptest.NewRequest("POST", "/v1/token/renew", nil)
+		req.Header.Set("Authorization", schemeFor(issued.AccessToken)+issued.AccessToken)
+		withProof(req, fixtureAgentPriv, issued.AccessToken)
+		if checkFirst {
+			hdl = authz.NewValMw(tknSvc, log, "").Wrap(hdl)
+		} else {
+			req = req.WithContext(authz.ContextWithClaims(context.Background(), issued.Claims))
+		}
+		w := httptest.NewRecorder()
+		hdl.ServeHTTP(w, req)
+		return w, log.Events()
+	}
+	want, wantEvents := send(earlyRevoker{}, true)
+	if want.Code != http.StatusUnauthorized || len(wantEvents) != 1 {
+		t.Fatalf("canceled token: %d with %d audit entries, want 401 and 1", want.Code, len(wantEvents))
+	}
+	for name, rev := range map[string]token.Revoker{"lost at the second check": earlyRevoker{}, "lost at the save": lateRevoker{}} {
+		t.Run(name, func(t *testing.T) {
+			got, events := send(rev, false)
+			if got.Code != want.Code || got.Body.String() != want.Body.String() {
+				t.Errorf("answer = %d %s, want %d %s", got.Code, got.Body.String(), want.Code, want.Body.String())
+			}
+			if len(events) != 1 {
+				t.Fatalf("%d audit entries, want 1: %+v", len(events), events)
+			}
+			g, w := events[0], wantEvents[0]
+			if g.EventType != w.EventType || g.AgentID != w.AgentID || g.TaskID != w.TaskID || g.OrchID != w.OrchID ||
+				g.Detail != w.Detail || g.Outcome != w.Outcome || g.Resource != w.Resource {
+				t.Errorf("audit entry = %+v, want %+v", g, w)
+			}
+		})
+	}
+}
