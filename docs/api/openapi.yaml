@@ -96,7 +96,9 @@ paths:
         Accepts a compact JWT string and returns whether the token is valid.
         On success, the decoded claims are included. On failure, an error
         string describes the reason. This endpoint always returns HTTP 200;
-        the `valid` boolean indicates the outcome.
+        the `valid` boolean indicates the outcome. A token that names a key
+        (cnf.jkt) is valid only with proof, method and url of the request the
+        calling service received.
       operationId: validateToken
       requestBody:
         required: true
@@ -121,7 +123,7 @@ paths:
       tags: [Token]
       summary: Renew a token
       description: >
-        Verifies the Bearer token from the Authorization header and issues a
+        Verifies the access token from the Authorization header and issues a
         replacement token with the same subject, scope, task, orchestration,
         delegation chain, and TTL but fresh timestamps and a new JTI. The
         original token's TTL is preserved, subject to MaxTTL clamping. The
@@ -147,6 +149,7 @@ paths:
         gets 401 "token renewal failed". The renewed token keeps cnf.
       operationId: renewToken
       security:
+        - dpopAuth: []
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DPoP"
@@ -169,7 +172,7 @@ paths:
       tags: [Token]
       summary: Release a token (agent self-revocation)
       description: >
-        Revokes the Bearer token supplied by the agent, signaling task completion.
+        Revokes the access token supplied by the agent, signaling task completion.
         Callers may use this endpoint to clean up tokens no longer needed.
         Returns 204 No Content on success. An agent token that carries cnf.jkt
         also needs a key proof in the DPoP header signed with that key; a
@@ -177,6 +180,7 @@ paths:
         the token is not released. Tokens without cnf need no proof.
       operationId: releaseToken
       security:
+        - dpopAuth: []
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DPoP"
@@ -193,7 +197,7 @@ paths:
       tags: [Delegation]
       summary: Create a scope-attenuated delegation token
       description: >
-        Exchanges a Bearer token for a new token with attenuated scope. The requested
+        Exchanges an access token for a new token with attenuated scope. The requested
         scopes must be a subset of the original token's scopes. Useful for delegating
         authority to untrusted subsystems while maintaining the delegation chain.
         Only agents can delegate: operator and app tokens get 403 forbidden ("only
@@ -208,6 +212,7 @@ paths:
         registered key.
       operationId: delegateToken
       security:
+        - dpopAuth: []
         - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/DPoP"
@@ -635,6 +640,13 @@ components:
       scheme: bearer
       bearerFormat: JWT
       description: Bearer token issued by /v1/admin/auth or /v1/app/auth
+    dpopAuth:
+      type: http
+      scheme: dpop
+      bearerFormat: JWT
+      description: >
+        "Authorization: DPoP <token>" for agent tokens (they carry cnf.jkt),
+        with a DPoP header on the operations that take one.
 
   parameters:
     DPoP:
@@ -645,9 +657,9 @@ components:
         Key proof (RFC 9449 DPoP proof, Ed25519 only): a compact JWS with header
         {"typ":"dpop+jwt","alg":"EdDSA","jwk":{"kty":"OKP","crv":"Ed25519","x":...}}
         and payload {"jti","htm","htu","iat","ath"}, signed with the agent's
-        registered key. Required when the Bearer token carries cnf.jkt (every
-        agent token since key binding). One use, one token, one route (method
-        and path), at most 30 seconds old. See docs/api.md "Key proof".
+        registered key. Required when the access token carries cnf.jkt (every
+        agent token since key binding). One use, one token, one method and address (the broker's own, see
+        AA_PUBLIC_URL), at most 30 seconds old. See docs/api.md "Key proof".
       schema:
         type: string
         maxLength: 8192
@@ -771,6 +783,20 @@ components:
         token:
           type: string
           description: JWT token to validate
+        proof:
+          type: string
+          maxLength: 8192
+          description: >
+            The DPoP header the service received with the token. Required when
+            the token carries cnf.jkt.
+        method:
+          type: string
+          description: Method of the request the service received. Required with proof.
+        url:
+          type: string
+          description: >
+            Full URL of that request, built from the service's own configured
+            address, never from a value its caller controls. Required with proof.
 
     ValidateResponseValid:
       type: object
@@ -840,6 +866,10 @@ components:
         error:
           type: string
           description: Reason for validation failure
+        error_code:
+          type: string
+          enum: [invalid_key_proof]
+          description: Present only when the key proof is missing or invalid
 
     # =========================================================================
     # Token Renewal

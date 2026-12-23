@@ -104,7 +104,7 @@ func TestEdsign(t *testing.T) {
 		req := httptest.NewRequest("POST", "http://broker.test/v1/token/renew", nil)
 		req.Header.Set(authz.ProofHeader, proof)
 		claims := &token.TknClaims{Sub: "agent", Cnf: &token.Cnf{Jkt: token.Thumbprint(priv.Public().(ed25519.PublicKey))}}
-		checker := authz.NewKeyProofChecker(store.NewSqlStore(), nil, time.Now)
+		checker := authz.NewKeyProofChecker(store.NewSqlStore(), nil, time.Now, authz.LocalAddress("http", "8080"))
 		if err := checker.Check(req, claims, tok); err != nil {
 			t.Fatalf("broker refused the edsign proof: %v", err)
 		}

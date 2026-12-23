@@ -123,7 +123,7 @@ flowchart LR
         S3["3️⃣ Get nonce<br/>challenge"]
         S4["4️⃣ Sign nonce<br/>with Ed25519"]
         S5["5️⃣ Register<br/>with broker"]
-        S6["6️⃣ Use JWT<br/>as Bearer token"]
+        S6["6️⃣ Use JWT<br/>with a key proof"]
         S1 --> S2 --> S3 --> S4 --> S5 --> S6
     end
 
@@ -342,14 +342,15 @@ Response:
 
 ### Step 6: Token Usage
 
-The `access_token` is your agent's credential. Use it in the `Authorization` header for authenticated requests:
+The `access_token` is your agent's credential. Send it as `Authorization: DPoP <token>` together with a fresh [key proof](common-tasks.md#build-a-key-proof) for the method and URL you call, signed with `agent-key.pem`'s key. The token alone is refused:
 
 ```bash
 AGENT_TOKEN="eyJhbGciOiJFZERTQSIs..."
 
 # Example: Make an authenticated request to a downstream API
 curl -s https://your-api.example.com/data \
-  -H "Authorization: Bearer $AGENT_TOKEN"
+  -H "Authorization: DPoP $AGENT_TOKEN" \
+  -H "DPoP: $DPOP"   # a proof for GET https://your-api.example.com/data
 ```
 
 ---
@@ -478,9 +479,9 @@ This removes the broker container and its volumes.
 **Problem:** Your agent uses the token but gets 401 or 403.
 
 **Solution:**
-- Is the token still valid? Check `curl http://localhost:8080/v1/token/validate` (see [API Reference](api.md)).
+- Is the token still valid, and did you send a proof? The service checks both with `POST /v1/token/validate` (see [API Reference](api.md#post-v1tokenvalidate)).
 - Does the scope match what the API requires? The token includes a `scope` claim. Verify it covers the action.
-- Is the Bearer token in the Authorization header? Use `Bearer $TOKEN`, not just the token.
+- Is the header `Authorization: DPoP $TOKEN`, with a `DPoP` proof beside it? An agent token sent as `Bearer` is refused.
 
 For more detailed error messages and solutions, see [Troubleshooting](troubleshooting.md).
 

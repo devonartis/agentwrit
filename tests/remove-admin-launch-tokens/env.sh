@@ -90,7 +90,8 @@ rl_app_login() {
 rl_register_agent() {
   local lt="$1" scope="$2" task="${3:-rl-task}" nonce sig code
   nonce="$(curl -s "$BROKER_URL/v1/challenge" | jq -r '.nonce // empty')"
-  sig="$("$EDSIGN_BIN" "$nonce")"
+  rm -f "$RL_WORK/agent.key"  # edsign never overwrites a key
+  sig="$("$EDSIGN_BIN" -key "$RL_WORK/agent.key" "$nonce")"
   code="$(curl -s -o "$RL_WORK/agent.json" -w "%{http_code}" -X POST "$BROKER_URL/v1/register" \
     -H "Content-Type: application/json" \
     -d "$(jq -nc --arg lt "$lt" --arg n "$nonce" --arg pk "$(jq -r .public_key <<<"$sig")" \

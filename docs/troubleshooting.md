@@ -253,6 +253,18 @@ If the task or agent lineage was revoked, get a fresh launch token and choose th
 
 ---
 
+### 401 "invalid authorization scheme"
+
+**Cause:** An agent token (one with `cnf.jkt`) was sent as `Authorization: Bearer`, or an app or operator token was sent as `DPoP`. Agent tokens use `DPoP`; app and operator tokens use `Bearer`. `awrit token release` sends `Bearer`, so it gets this answer for a key-bound agent token. The audit trail records `token_auth_failed`, not `key_proof_failed`.
+
+---
+
+### A service gets `"valid": false` with `"error_code": "invalid_key_proof"`
+
+**Cause:** The token names a key and the proof the service passed to `POST /v1/token/validate` was missing or did not pass. Check that the service sends `proof`, `method` and `url`; that `url` is the service's own configured address and matches what the agent called (scheme, host, port, path); that the agent built a new proof for this request; that nothing else already validated the same proof (a gateway in front of a backend makes the second call a replay); and that clocks agree. The reason is in the audit trail under `key_proof_failed`.
+
+---
+
 ### 403 at any endpoint: "insufficient_scope"
 
 **Cause:** Your token does not include the scope required by the endpoint you are calling.
@@ -262,8 +274,11 @@ If the task or agent lineage was revoked, get a fresh launch token and choose th
 **Fix:** Verify your token's scope matches the endpoint's requirements. You can check your token's scope with the validation endpoint:
 
 ```python
-resp = requests.post(f"{BROKER}/v1/token/validate", json={"token": your_token})
-claims = resp.json().get("claims", {})
+import base64, json
+
+# Read your own token's claims locally (validate needs a proof for an agent token).
+p = your_token.split(".")[1]
+claims = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
 print(f"Your scope: {claims.get('scope')}")
 ```
 
@@ -295,12 +310,12 @@ If the token is already expired, re-acquire a fresh one via registration.
 
 The response has `error_code` `invalid_key_proof` and the header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`.
 
-**Cause:** Your agent token names the key you registered with (`cnf.jkt`), and these three calls need a fresh proof signed with that key in a `DPoP` header ([API: Key proof](api.md#key-proof-dpop-header)). The proof was missing or did not pass. Common reasons:
+**Cause:** Your agent token names the key you registered with (`cnf.jkt`), and these three calls need `Authorization: DPoP <token>` and a fresh proof signed with that key in a `DPoP` header ([API: Key proof](api.md#key-proof-dpop-header)). The proof was missing or did not pass. Common reasons:
 - **No `DPoP` header**, for example a client or SDK that predates key binding (the published Python SDK 0.3.0 does not send it yet).
 - **Wrong key**: signed with a key other than the one the agent registered with, or a delegated token signed with the giver's key instead of the receiver's. A delegated token names the key of the agent it was given to.
 - **Reused proof**: each proof works once (the broker remembers used proofs per process, until restart). Build a new one for every call, including retries.
-- **Wrong route**: `htm` must be `POST` and the path of `htu` must be the path you call (`/v1/token/renew`, `/v1/token/release` or `/v1/delegate`). Host and port are not compared.
-- **Wrong token**: `ath` must be the base64url SHA-256 of the exact Bearer token sent with it. After a renewal, prove the new token.
+- **Wrong route or address**: `htm` must be `POST` and `htu` must be the broker's full address plus the path you call (`/v1/token/renew`, `/v1/token/release` or `/v1/delegate`). Scheme, host, port and path are all compared, with `AA_PUBLIC_URL`; when it is unset only a loopback host (`localhost`, `127.0.0.1`, `::1`) with the broker's own scheme (`https` when `AA_TLS_MODE` is `tls` or `mtls`, else `http`) and its listen port `AA_PORT` (default 8080) passes. Agents that call a service name (`http://broker:8080`), a remapped port (`AA_HOST_PORT` other than 8080) or a proxy need `AA_PUBLIC_URL` set to that address. Once it is set, only that one address works: `localhost` is then refused.
+- **Wrong token**: `ath` must be the base64url SHA-256 of the exact access token sent with it. After a renewal, prove the new token.
 - **Clock**: `iat` must be at most 30 seconds old and at most 5 seconds ahead of the broker's clock. Keep clocks in sync (NTP).
 - **Format**: header `typ` `dpop+jwt`, `alg` `EdDSA`, `jwk` with `kty` `OKP`, `crv` `Ed25519`, a 32-byte `x` and no `d`; all parts base64url without padding.
 
@@ -352,7 +367,7 @@ All broker error responses use the [RFC 7807](https://www.rfc-editor.org/rfc/rfc
 | `invalid_scope_format` | 400 | Scope not in `action:resource:identifier` format |
 | `invalid_ttl` | 400 | TTL negative or exceeds maximum |
 | `unauthorized` | 401 | Missing/invalid Bearer token, bad credentials, invalid launch token |
-| `invalid_key_proof` | 401 | Key proof (`DPoP` header) missing or invalid on renew, release or delegate |
+| `invalid_key_proof` | 401 | Key proof (`DPoP` header) missing or invalid on renew, release or delegate. `/v1/token/validate` reports it in a 200 body with `valid: false` |
 | `scope_violation` | 403 | Requested scope exceeds allowed scope |
 | `insufficient_scope` | 403 | Token lacks required scope for this endpoint |
 | `not_found` | 404 | Agent or resource not found |

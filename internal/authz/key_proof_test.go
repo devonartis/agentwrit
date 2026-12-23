@@ -164,7 +164,7 @@ func TestKeyProofCheck(t *testing.T) {
 		{name: "htm GET", proof: valid(func(_, p map[string]any) { p["htm"] = http.MethodGet }), wantErr: ErrProofWrongRoute, word: "wrong_route"},
 		{name: "other path", proof: valid(func(_, p map[string]any) { p["htu"] = "http://broker.example:8080/v1/token/release" }), wantErr: ErrProofWrongRoute, word: "wrong_route"},
 		{name: "trailing slash", proof: valid(func(_, p map[string]any) { p["htu"] = kpRenewURL + "/" }), wantErr: ErrProofWrongRoute, word: "wrong_route"},
-		{name: "other host and port ok (path only, D7)", proof: valid(func(_, p map[string]any) { p["htu"] = "https://other.example:9443" + kpRenew })},
+		{name: "other host", proof: valid(func(_, p map[string]any) { p["htu"] = "https://other.example:9443" + kpRenew }), wantErr: ErrProofWrongRoute, word: "wrong_route"},
 		{name: "query and fragment ignored", proof: valid(func(_, p map[string]any) { p["htu"] = kpRenewURL + "?x=1#frag" })},
 
 		{name: "iat 30 s old ok", proof: valid(func(_, p map[string]any) { p["iat"] = kpNow.Add(-30 * time.Second).Unix() })},
@@ -176,8 +176,8 @@ func TestKeyProofCheck(t *testing.T) {
 
 		{name: "registration-style signature", proof: []string{base64.StdEncoding.EncodeToString(ed25519.Sign(k.priv, []byte("0123456789abcdef")))}, wantErr: ErrProofMalformed, word: "malformed"},
 
-		{name: "release path ok", path: "/v1/token/release", proof: []string{keyprooftest.New(k.priv, http.MethodPost, "http://b/v1/token/release", kpToken, kpNow)}},
-		{name: "delegate path ok", path: "/v1/delegate", proof: []string{keyprooftest.New(k.priv, http.MethodPost, "http://b/v1/delegate", kpToken, kpNow)}},
+		{name: "release path ok", path: "/v1/token/release", proof: []string{keyprooftest.New(k.priv, http.MethodPost, "http://broker.example:8080/v1/token/release", kpToken, kpNow)}},
+		{name: "delegate path ok", path: "/v1/delegate", proof: []string{keyprooftest.New(k.priv, http.MethodPost, "http://broker.example:8080/v1/delegate", kpToken, kpNow)}},
 	}
 
 	for _, tc := range cases {
@@ -198,7 +198,7 @@ func TestKeyProofCheck(t *testing.T) {
 			}
 			seen := &fakeProofIDs{used: map[string]bool{}}
 			al := &fakeAudit{}
-			c := NewKeyProofChecker(seen, al, func() time.Time { return kpNow })
+			c := NewKeyProofChecker(seen, al, func() time.Time { return kpNow }, mustURL(t, "http://broker.example:8080"))
 
 			r := httptest.NewRequest(method, path, nil)
 			for _, p := range tc.proof {
@@ -283,7 +283,7 @@ func TestKeyProofCheck_ReplayRefused(t *testing.T) {
 	claims := &token.TknClaims{Sub: kpSub, Jti: "token-jti-0001", Cnf: &token.Cnf{Jkt: token.Thumbprint(pub)}}
 	seen := &fakeProofIDs{used: map[string]bool{}}
 	al := &fakeAudit{}
-	c := NewKeyProofChecker(seen, al, func() time.Time { return kpNow })
+	c := NewKeyProofChecker(seen, al, func() time.Time { return kpNow }, mustURL(t, "http://broker.example:8080"))
 	proof := keyprooftest.New(priv, http.MethodPost, kpRenewURL, kpToken, kpNow)
 
 	for i, want := range []error{nil, ErrProofReplayed} {
@@ -304,7 +304,7 @@ func TestKeyProofCheck_ReplayRefusedRealStoreFixedClock(t *testing.T) {
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	pub := priv.Public().(ed25519.PublicKey)
 	claims := &token.TknClaims{Sub: kpSub, Jti: "token-jti-0002", Cnf: &token.Cnf{Jkt: token.Thumbprint(pub)}}
-	c := NewKeyProofChecker(store.NewSqlStore(), nil, func() time.Time { return past })
+	c := NewKeyProofChecker(store.NewSqlStore(), nil, func() time.Time { return past }, mustURL(t, "http://broker.example:8080"))
 	proof := keyprooftest.New(priv, http.MethodPost, kpRenewURL, kpToken, past)
 
 	for i, want := range []error{nil, ErrProofReplayed} {
@@ -343,7 +343,7 @@ func TestKeyProofCheck_RefusesUnusableKey(t *testing.T) {
 				t.Fatal("no payload verified the fixed signature; test setup broken")
 			}
 			claims := &token.TknClaims{Sub: kpSub, Cnf: &token.Cnf{Jkt: token.Thumbprint(tc.key)}}
-			c := NewKeyProofChecker(&fakeProofIDs{used: map[string]bool{}}, nil, func() time.Time { return kpNow })
+			c := NewKeyProofChecker(&fakeProofIDs{used: map[string]bool{}}, nil, func() time.Time { return kpNow }, mustURL(t, "http://broker.example:8080"))
 			r := httptest.NewRequest(http.MethodPost, kpRenew, nil)
 			r.Header.Set(ProofHeader, proof)
 			if err := c.Check(r, claims, kpToken); !errors.Is(err, ErrProofMalformed) {
@@ -354,7 +354,7 @@ func TestKeyProofCheck_RefusesUnusableKey(t *testing.T) {
 }
 
 func TestKeyProofCheck_NilAuditLog(t *testing.T) {
-	c := NewKeyProofChecker(&fakeProofIDs{used: map[string]bool{}}, nil, func() time.Time { return kpNow })
+	c := NewKeyProofChecker(&fakeProofIDs{used: map[string]bool{}}, nil, func() time.Time { return kpNow }, mustURL(t, "http://broker.example:8080"))
 	r := httptest.NewRequest(http.MethodPost, kpRenew, nil)
 	err := c.Check(r, &token.TknClaims{Sub: kpSub, Cnf: &token.Cnf{Jkt: "x"}}, kpToken)
 	if !errors.Is(err, ErrProofMissing) {

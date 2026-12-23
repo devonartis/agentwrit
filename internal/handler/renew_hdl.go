@@ -46,7 +46,7 @@ type renewResp struct {
 func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	tokenStr := authz.TokenFromRequest(r)
 	if tokenStr == "" {
-		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "missing Bearer token", r.URL.Path)
+		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "missing token", r.URL.Path)
 		return
 	}
 

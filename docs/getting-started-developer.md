@@ -80,9 +80,12 @@ expires_in = data["expires_in"]
 
 print(f"Token acquired for {agent_id}, expires in {expires_in}s")
 
-# 5. Use the token in downstream requests
-headers = {"Authorization": f"Bearer {token}"}
-# resource_resp = requests.get("https://your-api/resource", headers=headers)
+# 5. Use the token in downstream requests: DPoP scheme, plus a fresh proof per call
+# (dpop_proof: see "Key proof: keep your key" below)
+url = "https://your-api/resource"
+headers = {"Authorization": f"DPoP {token}",
+           "DPoP": dpop_proof(private_key, "GET", url, token)}
+# resource_resp = requests.get(url, headers=headers)
 ```
 
 ### Go Working Example
@@ -208,30 +211,20 @@ You interact directly with the broker. The launch token authorizes registration,
 
 ## Using Your Token
 
-Attach the token to every request that requires authentication:
+Send the token with `Authorization: DPoP` and a fresh key proof for the exact method and URL you call (`dpop_proof` and `private_key` are from [Key proof: keep your key](#key-proof-keep-your-key)):
 
 ```python
 import requests
 
-BROKER = "https://broker.internal.company.com"
 token = "<your access_token from above>"
+url = "https://your-api.example.com/data"
 
-# Use the token in your requests
-headers = {"Authorization": f"Bearer {token}"}
-response = requests.get("https://your-api.example.com/data", headers=headers)
-
-# Optionally validate the token against the broker
-resp = requests.post(f"{BROKER}/v1/token/validate", json={"token": token})
-result = resp.json()
-
-if result["valid"]:
-    claims = result["claims"]
-    print(f"Agent: {claims['sub']}")
-    print(f"Scope: {claims['scope']}")
-    print(f"Task:  {claims['task_id']}")
-else:
-    print(f"Invalid: {result['error']}")
+headers = {"Authorization": f"DPoP {token}",
+           "DPoP": dpop_proof(private_key, "GET", url, token)}
+response = requests.get(url, headers=headers)
 ```
+
+The service checks both with the broker, as below. A token without your key's proof is refused.
 
 ---
 
@@ -252,19 +245,27 @@ import os
 import requests
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://agentwrit.internal.company.com")
+# This service's own public address. Never take it from the Host header or any
+# other value the caller controls.
+SERVICE_URL = os.environ.get("SERVICE_URL", "https://reports.example.com")
 
 
 def require_scope(request, required_scope):
-    """Validate token and check scope. Call this in every endpoint handler."""
-    token = request.headers.get("Authorization", "").removeprefix("Bearer ")
-    if not token:
-        raise HTTPException(401, "missing bearer token")
+    """Validate token and proof, check scope. Call this in every endpoint handler."""
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme != "DPoP" or not token:
+        raise HTTPException(401, "missing agent token")
 
-    # Step 1: Validate token
-    resp = requests.post(f"{BROKER}/v1/token/validate", json={"token": token})
+    # Step 1: Validate token and the agent's proof for this request
+    resp = requests.post(f"{BROKER}/v1/token/validate", json={
+        "token": token,
+        "proof": request.headers.get("DPoP", ""),
+        "method": request.method,
+        "url": SERVICE_URL + request.path,
+    })
     result = resp.json()
     if not result["valid"]:
-        raise HTTPException(403, f"invalid token: {result.get('error', 'unknown')}")
+        raise HTTPException(401, f"invalid token: {result.get('error', 'unknown')}")
 
     # Step 2: Check scope
     claims = result["claims"]
@@ -294,10 +295,25 @@ def scope_covers(allowed_scopes, required_scope):
 ### Go Example
 
 ```go
-func requireScope(brokerURL, token, required string) (*Claims, error) {
-    // Step 1: Validate
+// serviceURL is this service's own configured address, never the request's Host.
+func requireScope(brokerURL, serviceURL string, r *http.Request, required string) (*Claims, error) {
+    token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "DPoP ")
+    if !ok {
+        return nil, fmt.Errorf("missing agent token")
+    }
+
+    // Step 1: Validate token and the agent's proof for this request
+    body, err := json.Marshal(map[string]string{
+        "token":  token,
+        "proof":  r.Header.Get("DPoP"),
+        "method": r.Method,
+        "url":    serviceURL + r.URL.Path,
+    })
+    if err != nil {
+        return nil, fmt.Errorf("encode validation request: %w", err)
+    }
     resp, err := http.Post(brokerURL+"/v1/token/validate",
-        "application/json", tokenBody(token))
+        "application/json", bytes.NewReader(body))
     if err != nil {
         return nil, fmt.Errorf("validation request failed: %w", err)
     }
@@ -328,16 +344,23 @@ func requireScope(brokerURL, token, required string) (*Claims, error) {
 
 ```typescript
 const BROKER = process.env.AGENTWRIT_BROKER_URL || "https://agentwrit.internal.company.com";
+// This service's own public address, never taken from the request's Host header.
+const SERVICE_URL = process.env.SERVICE_URL || "https://reports.example.com";
 
 async function requireScope(request: Request, requiredScope: string) {
-  const token = request.headers.get("Authorization")?.replace("Bearer ", "");
-  if (!token) throw new Error("missing bearer token");
+  const [scheme, token] = (request.headers.get("Authorization") ?? "").split(" ");
+  if (scheme !== "DPoP" || !token) throw new Error("missing agent token");
 
-  // Step 1: Validate token
+  // Step 1: Validate token and the agent's proof for this request
   const resp = await fetch(`${BROKER}/v1/token/validate`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token }),
+    body: JSON.stringify({
+      token,
+      proof: request.headers.get("DPoP") ?? "",
+      method: request.method,
+      url: SERVICE_URL + new URL(request.url).pathname,
+    }),
   });
   const result = await resp.json();
   if (!result.valid) throw new Error(`invalid token: ${result.error}`);
@@ -369,7 +392,7 @@ Tokens are short-lived (default 5 minutes). Renew before expiry to avoid interru
 
 ### Key Proof (keep your key)
 
-Your token names the key you registered with (`cnf.jkt`). Release, renewal and delegation need, beside the Bearer token, a fresh proof signed with that key in a `DPoP` header, so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)). Keep `private_key` from registration for as long as the agent runs, and build a new proof for every call (one use, one token, one route, 30 seconds). Full rules: [API: Key proof](api.md#key-proof-dpop-header).
+Your token names the key you registered with (`cnf.jkt`). Every use of the token, at the broker and at the services you call, needs `Authorization: DPoP <token>` and a fresh proof signed with that key in a `DPoP` header, so a copied token is refused ([limits](api.md#key-proof-limits)). Keep `private_key` from registration for as long as the agent runs, and build a new proof for every call (one use, one token, one method and address, 30 seconds). Full rules: [API: Key proof](api.md#key-proof-dpop-header).
 
 ```python
 import base64, hashlib, json, secrets, time
@@ -379,7 +402,7 @@ def b64url(b: bytes) -> str:
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
 def dpop_proof(private_key, method, url, access_token):
-    """Key proof for one call: method + full URL + the Bearer token it goes with."""
+    """Key proof for one call: method + full URL + the access token it goes with."""
     x = private_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
     header = {"typ": "dpop+jwt", "alg": "EdDSA",
               "jwk": {"kty": "OKP", "crv": "Ed25519", "x": b64url(x)}}
@@ -442,7 +465,7 @@ def release_token(broker, token, private_key):
     url = f"{broker}/v1/token/release"
     resp = requests.post(
         url,
-        headers={"Authorization": f"Bearer {token}",
+        headers={"Authorization": f"DPoP {token}",
                  "DPoP": dpop_proof(private_key, "POST", url, token)}
     )
 
@@ -470,7 +493,7 @@ func releaseToken(brokerURL, token string, priv ed25519.PrivateKey) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "DPoP "+token)
 	req.Header.Set("DPoP", proof)
 
 	resp, err := http.DefaultClient.Do(req)
@@ -504,7 +527,7 @@ def renew_token(broker, token, private_key):
     url = f"{broker}/v1/token/renew"
     resp = requests.post(
         url,
-        headers={"Authorization": f"Bearer {token}",
+        headers={"Authorization": f"DPoP {token}",
                  "DPoP": dpop_proof(private_key, "POST", url, token)},
     )
     resp.raise_for_status()
@@ -544,7 +567,7 @@ sequenceDiagram
     App->>B: POST /v1/register<br/>(initial registration)
     B-->>App: token (TTL=300s)
     Note over App: Work for 240s (80% of 300)
-    App->>B: POST /v1/token/renew<br/>Authorization: Bearer <token><br/>DPoP: <key proof>
+    App->>B: POST /v1/token/renew<br/>Authorization: DPoP <token><br/>DPoP: <key proof>
     B-->>App: new token (TTL=300s)
     Note over App: Work for 240s
     App->>B: POST /v1/token/renew (with key proof)
@@ -573,7 +596,7 @@ func renewToken(brokerURL, token string, priv ed25519.PrivateKey) (*renewResp, e
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "DPoP "+token)
 	req.Header.Set("DPoP", proof)
 
 	resp, err := http.DefaultClient.Do(req)
@@ -695,7 +718,7 @@ async function renewToken(broker: string, token: string) {
   const url = `${broker}/v1/token/renew`;
   const resp = await fetch(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, DPoP: dpopProof(kp, "POST", url, token) },
+    headers: { Authorization: `DPoP ${token}`, DPoP: dpopProof(kp, "POST", url, token) },
   });
   if (!resp.ok) throw new Error(`Renewal failed: ${resp.status}`);
   return resp.json();

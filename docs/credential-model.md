@@ -455,13 +455,13 @@ At every arrow, the scope can never expand — same or narrower, never wider. Ev
 |----------|---------|
 | `GET /v1/challenge` | Get a nonce for agent registration |
 | `POST /v1/register` | Agent registration (requires launch token + signed nonce in body) |
-| `POST /v1/token/validate` | Check if an agent token is valid (token submitted in body) |
+| `POST /v1/token/validate` | Check if a token is valid (token in body; an agent token also needs the agent's proof) |
 | `POST /v1/admin/auth` | Operator authenticates with admin secret |
 | `POST /v1/app/auth` | App authenticates with client_id + client_secret |
 | `GET /v1/health` | Broker liveness check |
 | `GET /v1/metrics` | Prometheus metrics scrape |
 
-**Agent JWT required (Bearer auth):**
+**Agent JWT required (`DPoP` scheme):**
 
 | Endpoint | Purpose |
 |----------|---------|

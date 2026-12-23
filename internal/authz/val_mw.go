@@ -73,7 +73,8 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
-		if !strings.HasPrefix(authHeader, "Bearer ") {
+		scheme, tokenStr := splitAuthorization(authHeader)
+		if scheme == "" {
 			if m.auditLog != nil {
 				m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "invalid authorization scheme | path="+r.URL.Path,
 					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
@@ -82,7 +83,6 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 			return
 		}
 
-		tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
 		claims, err := m.tknSvc.Verify(tokenStr)
 		if err != nil {
 			if m.auditLog != nil {
@@ -96,6 +96,21 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 				}
 			}
 			problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "token verification failed", r.URL.Path)
+			return
+		}
+
+		// A key-bound token travels as DPoP, any other as Bearer (P2-1,
+		// RFC 9449 section 7.1). Checked after Verify, which says which it is.
+		if want := schemeFor(claims); scheme != want {
+			if m.auditLog != nil {
+				m.auditLog.Record(audit.EventTokenAuthFailed, claims.Sub, claims.TaskId, claims.OrchId,
+					"invalid authorization scheme | expected="+want+" | path="+r.URL.Path,
+					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
+			}
+			if want == schemeDPoP {
+				w.Header().Set("WWW-Authenticate", `DPoP algs="EdDSA"`)
+			}
+			problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "invalid authorization scheme", r.URL.Path)
 			return
 		}
 
@@ -234,13 +249,34 @@ func containsAudience(aud []string, expected string) bool {
 	return false
 }
 
-// TokenFromRequest extracts the raw bearer token string from the
-// Authorization header. It returns an empty string if the header is
-// missing or does not use the "Bearer " scheme.
-func TokenFromRequest(r *http.Request) string {
-	authHeader := r.Header.Get("Authorization")
-	if !strings.HasPrefix(authHeader, "Bearer ") {
-		return ""
+// The two Authorization schemes the broker reads.
+const (
+	schemeBearer = "Bearer"
+	schemeDPoP   = "DPoP"
+)
+
+func schemeFor(claims *token.TknClaims) string {
+	if claims.Cnf != nil {
+		return schemeDPoP
 	}
-	return strings.TrimPrefix(authHeader, "Bearer ")
+	return schemeBearer
+}
+
+// splitAuthorization returns the scheme and token of an Authorization header,
+// or two empty strings for any other scheme.
+func splitAuthorization(header string) (scheme, tok string) {
+	for _, s := range []string{schemeBearer, schemeDPoP} {
+		if rest, ok := strings.CutPrefix(header, s+" "); ok {
+			return s, rest
+		}
+	}
+	return "", ""
+}
+
+// TokenFromRequest extracts the raw token string from the Authorization
+// header, under either scheme. It returns an empty string if the header is
+// missing or uses neither.
+func TokenFromRequest(r *http.Request) string {
+	_, tok := splitAuthorization(r.Header.Get("Authorization"))
+	return tok
 }

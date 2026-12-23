@@ -304,7 +304,7 @@ printf '%s' "$AGENT_TOKEN" > "${AGENT_KEY_DIR}/token"
 chmod 600 "${AGENT_KEY_DIR}/token"
 R3_PROOF=$("$EDSIGN_BIN" -key "$AGENT_KEY_FILE" -proof POST "${BROKER_URL}/v1/token/renew" "${AGENT_KEY_DIR}/token")
 R3_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/token/renew" \
-  -H "Authorization: Bearer ${AGENT_TOKEN}" \
+  -H "Authorization: DPoP ${AGENT_TOKEN}" \
   -H "DPoP: ${R3_PROOF}")
 R3_TOKEN=$(echo "$R3_RESP" | jq -r .access_token)
 echo "  Renew response: ${R3_RESP:0:200}..."

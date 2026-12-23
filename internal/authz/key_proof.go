@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -24,15 +25,19 @@ import (
 // P0-2 the token alone was enough to renew, release or hand it on, so a copy
 // of the token was as good as the agent. Now those three routes also need a
 // fresh proof signed with that key, sent in the DPoP header beside the
-// unchanged Bearer token (RFC 9449 format, Ed25519 only).
+// "Authorization: DPoP" token (RFC 9449 format, Ed25519 only). Outside
+// services get the same check through POST /v1/token/validate (P2-1).
 //
 // Boundaries:
-//   - Only RenewHdl, ReleaseHdl and DelegHdl call this, after ValMw has
-//     verified the token. Resource servers that only call validate are not
-//     asked to check proofs (P2-1).
-//   - htu is compared by path only (D7): host, port, query and fragment are
-//     ignored, so a broker behind a proxy works without configuration. A
-//     proxy that adds a path prefix is not handled (B5).
+//   - RenewHdl, ReleaseHdl and DelegHdl call Check; ValHdl calls CheckRemote.
+//     Both run after the token itself has been verified.
+//   - The whole address in htu is compared (scheme, host, port, path; not the
+//     query or fragment). An agent now sends proofs to outside services, and a
+//     dishonest one must not be able to use such a proof on the broker.
+//   - With no AA_PUBLIC_URL the broker's own routes accept a proof naming a
+//     loopback host on the broker's scheme and listen port. Another service
+//     on the same machine has another port, so its proofs are refused.
+//     Remote agents, and a remapped or proxied port, need AA_PUBLIC_URL.
 //   - Tokens without cnf (operator, app, and agent tokens issued before
 //     P0-2) get ErrNoKeyBinding; the route decides what that means (D4).
 const (
@@ -94,42 +99,116 @@ type KeyProofChecker struct {
 	seen     ProofIDStore
 	auditLog AuditRecorder
 	now      func() time.Time
+	public   *url.URL // AA_PUBLIC_URL, or LocalAddress when unset; nil refuses all
 }
 
 // NewKeyProofChecker is called once at broker start (cmd/broker/main.go)
 // with the store, the audit log and time.Now; tests pass a fixed clock.
-// auditLog may be nil (tests only).
-func NewKeyProofChecker(seen ProofIDStore, auditLog AuditRecorder, now func() time.Time) *KeyProofChecker {
-	return &KeyProofChecker{seen: seen, auditLog: auditLog, now: now}
+// auditLog may be nil (tests only). public is AA_PUBLIC_URL, or LocalAddress
+// when that is unset.
+func NewKeyProofChecker(seen ProofIDStore, auditLog AuditRecorder, now func() time.Time, public *url.URL) *KeyProofChecker {
+	return &KeyProofChecker{seen: seen, auditLog: auditLog, now: now, public: public}
+}
+
+// LocalAddress stands for "no AA_PUBLIC_URL": any loopback host, on the
+// broker's own scheme and listen port. The missing host is what marks it.
+func LocalAddress(scheme, port string) *url.URL {
+	return &url.URL{Scheme: scheme, Host: ":" + port}
 }
 
 // Check verifies the proof in r against the token's cnf.jkt, the request's
-// method and path, and tokenStr (the Bearer token ValMw verified, whose
-// claims are claims). nil means the proof is good and has now been used.
+// method and the broker's own address, and tokenStr (the token ValMw verified,
+// whose claims are claims). nil means the proof is good and has now been used.
 // ErrNoKeyBinding means the token names no key and nothing was checked or
 // recorded. Any other error is a refusal and has been audited and logged.
 func (c *KeyProofChecker) Check(r *http.Request, claims *token.TknClaims, tokenStr string) error {
 	if claims == nil || claims.Cnf == nil {
 		return ErrNoKeyBinding
 	}
-	err := c.check(r, claims.Cnf.Jkt, tokenStr)
+	err := c.check(r.Header.Values(ProofHeader), claims.Cnf.Jkt, tokenStr, r.Method, func(u *url.URL) bool {
+		return c.isBrokerAddress(u, r.URL.Path)
+	})
+	return c.refused(err, claims, r.URL.Path)
+}
+
+// CheckRemote is Check for a request an outside service received (P2-1):
+// proof is what the agent sent it, method and target are the request the
+// service served. target must come from the service's own configuration, not
+// from a header its caller controls.
+func (c *KeyProofChecker) CheckRemote(claims *token.TknClaims, tokenStr, proof, method, target string) error {
+	if claims == nil || claims.Cnf == nil {
+		return ErrNoKeyBinding
+	}
+	want, err := url.Parse(target)
+	if err != nil {
+		want = &url.URL{}
+	}
+	var values []string
+	if proof != "" {
+		values = []string{proof}
+	}
+	err = c.check(values, claims.Cnf.Jkt, tokenStr, method, func(u *url.URL) bool {
+		return want.Host != "" && sameAddress(u, want, want.Path)
+	})
+	return c.refused(err, claims, "/v1/token/validate")
+}
+
+// refused audits and logs a failed check and returns err unchanged.
+func (c *KeyProofChecker) refused(err error, claims *token.TknClaims, route string) error {
 	if err == nil {
 		return nil
 	}
 	reason := proofReason[err]
 	if c.auditLog != nil {
 		c.auditLog.Record(audit.EventKeyProofFailed, claims.Sub, claims.TaskId, claims.OrchId,
-			"key proof refused | route="+r.URL.Path+" | reason="+reason,
-			audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
+			"key proof refused | route="+route+" | reason="+reason,
+			audit.WithOutcome("denied"), audit.WithResource(route))
 	}
-	obs.Warn("KEYPROOF", "check", "key proof refused", "agent="+claims.Sub, "route="+r.URL.Path, "reason="+reason)
+	obs.Warn("KEYPROOF", "check", "key proof refused", "agent="+claims.Sub, "route="+route, "reason="+reason)
 	return err
 }
 
+// isBrokerAddress reports whether htu names route on this broker.
+func (c *KeyProofChecker) isBrokerAddress(u *url.URL, route string) bool {
+	if c.public == nil {
+		return false
+	}
+	if c.public.Hostname() != "" {
+		return sameAddress(u, c.public, strings.TrimSuffix(c.public.Path, "/")+route)
+	}
+	host := u.Hostname()
+	ip := net.ParseIP(host)
+	return (strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())) &&
+		strings.EqualFold(u.Scheme, c.public.Scheme) && portOf(u) == c.public.Port() && u.Path == route
+}
+
+// portOf is the port a URL names; an omitted port is the scheme's default.
+func portOf(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+// sameAddress compares scheme, host, port and path as RFC 9449 does for htu:
+// query and fragment are ignored.
+func sameAddress(got, want *url.URL, wantPath string) bool {
+	path := func(p string) string {
+		if p == "" {
+			return "/"
+		}
+		return p
+	}
+	return strings.EqualFold(got.Scheme, want.Scheme) && strings.EqualFold(got.Hostname(), want.Hostname()) &&
+		portOf(got) == portOf(want) && path(got.Path) == path(wantPath)
+}
+
 // check runs the checks of plan 1b in order and returns the first failure.
-func (c *KeyProofChecker) check(r *http.Request, jkt, tokenStr string) error {
+func (c *KeyProofChecker) check(values []string, jkt, tokenStr, method string, addressOK func(*url.URL) bool) error {
 	// 1. Exactly one header, not empty.
-	values := r.Header.Values(ProofHeader)
 	if len(values) == 0 || (len(values) == 1 && values[0] == "") {
 		return ErrProofMissing
 	}
@@ -203,8 +282,8 @@ func (c *KeyProofChecker) check(r *http.Request, jkt, tokenStr string) error {
 		return ErrProofMalformed
 	}
 
-	// 8. This route: method and path, exact (D7).
-	if htm != r.Method || u.Path != r.URL.Path {
+	// 8. This request: method and whole address.
+	if htm != method || !addressOK(u) {
 		return ErrProofWrongRoute
 	}
 

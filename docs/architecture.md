@@ -220,9 +220,9 @@ sequenceDiagram
     participant TK as TknSvc
     participant B as Agent B (delegate)
 
-    A->>DH: POST /v1/delegate<br/>Bearer: agent-a-token, DPoP: proof (A's key)<br/>{"delegate_to": "spiffe://...agentB",<br/>"scope": ["read:data:*"], "ttl": 60}
+    A->>DH: POST /v1/delegate<br/>DPoP agent-a-token, DPoP: proof (A's key)<br/>{"delegate_to": "spiffe://...agentB",<br/>"scope": ["read:data:*"], "ttl": 60}
 
-    Note over DH: ValMw verifies Bearer token
+    Note over DH: ValMw verifies the token
     Note over DH: KeyProofChecker checks the proof against cnf.jkt (before the body is read)
 
     DH->>DS: Delegate(delegatorClaims, req)
@@ -279,7 +279,7 @@ flowchart LR
 | `GET /v1/challenge` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
 | `GET /v1/health` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
 | `GET /v1/metrics` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
-| `POST /v1/token/validate` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
+| `POST /v1/token/validate` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler (key proof via `KeyProofChecker.CheckRemote` for tokens with `cnf`) |
 | `POST /v1/register` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> Handler |
 | `POST /v1/token/renew` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler (owner checks, then key proof via `KeyProofChecker`) |
 | `POST /v1/delegate` | RequestID -> Logging -> MaxBytesBody -> SecurityHeaders -> ValMw -> Handler (key proof via `KeyProofChecker` for tokens with `cnf`, before the body) |

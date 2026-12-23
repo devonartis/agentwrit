@@ -23,6 +23,8 @@
 //	AA_TLS_KEY       – path to TLS private key PEM file
 //	AA_TLS_CLIENT_CA – path to client CA certificate PEM file (mtls only)
 //	AA_AUDIENCE      – expected token audience claim        (empty = skip — operator opt-in)
+//	AA_PUBLIC_URL    – address agents use to reach the broker; a key proof must name it
+//	                   (empty = localhost, 127.0.0.1 or ::1 on the listen port only)
 //	AA_APP_TOKEN_TTL – app JWT TTL in seconds              (default 1800 / 30 min)
 //	AA_ADMIN_TOKEN_TTL – admin JWT TTL in seconds          (default 300 / 5 min)
 //	AA_MAX_SESSION_TTL – hard end of an agent session, seconds after registration
@@ -31,6 +33,7 @@ package cfg
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"slices"
 	"strconv"
@@ -54,28 +57,29 @@ const defaultAdminTokenTTL = 300
 // Cfg holds the complete broker configuration derived from environment
 // variables. Use [Load] to create an instance with defaults applied.
 type Cfg struct {
-	Port            string // AA_PORT (default "8080")
-	BindAddress     string // AA_BIND_ADDRESS (default "127.0.0.1")
-	LogLevel        string // AA_LOG_LEVEL (default "verbose")
-	TrustDomain     string // AA_TRUST_DOMAIN (default "agentwrit.local")
-	Issuer          string // AA_ISSUER: JWT iss claim — broker identity. Empty = skip issuer check on verify (mirrors Audience contract). Operators set this to a value that uniquely identifies their broker instance.
-	DefaultTTL      int    // AA_DEFAULT_TTL (default 300 seconds)
-	AppTokenTTL     int    // AA_APP_TOKEN_TTL (default 1800 seconds / 30 min)
-	AdminTokenTTL   int    // AA_ADMIN_TOKEN_TTL (default 300 seconds / 5 min)
-	AdminSecret     string // AA_ADMIN_SECRET (required for admin auth)
-	SeedTokens      bool   // AA_SEED_TOKENS (dev only, default false)
-	DBPath          string // AA_DB_PATH (default "./data.db")
-	SigningKeyPath  string // AA_SIGNING_KEY_PATH (default "./signing.key")
-	TLSMode         string // AA_TLS_MODE: none|tls|mtls (default "none")
-	TLSCert         string // AA_TLS_CERT: path to TLS certificate PEM file
-	TLSKey          string // AA_TLS_KEY: path to TLS private key PEM file
-	TLSClientCA     string // AA_TLS_CLIENT_CA: path to client CA PEM file (mtls only)
-	Audience        string // AA_AUDIENCE: expected token audience (empty = skip — operator opt-in)
-	Mode            string // MODE: development|production (default "development")
-	AdminSecretHash string // bcrypt hash of admin secret (derived at load time)
-	ConfigPath      string // resolved config file path (empty if none found)
-	MaxTTL          int    // AA_MAX_TTL: max token TTL in seconds (default 86400 = 24h, 0 = no limit)
-	MaxSessionTTL   int    // AA_MAX_SESSION_TTL: hard end of an agent session, seconds after registration (default 3600, 1..2592000)
+	Port            string   // AA_PORT (default "8080")
+	BindAddress     string   // AA_BIND_ADDRESS (default "127.0.0.1")
+	LogLevel        string   // AA_LOG_LEVEL (default "verbose")
+	TrustDomain     string   // AA_TRUST_DOMAIN (default "agentwrit.local")
+	Issuer          string   // AA_ISSUER: JWT iss claim — broker identity. Empty = skip issuer check on verify (mirrors Audience contract). Operators set this to a value that uniquely identifies their broker instance.
+	DefaultTTL      int      // AA_DEFAULT_TTL (default 300 seconds)
+	AppTokenTTL     int      // AA_APP_TOKEN_TTL (default 1800 seconds / 30 min)
+	AdminTokenTTL   int      // AA_ADMIN_TOKEN_TTL (default 300 seconds / 5 min)
+	AdminSecret     string   // AA_ADMIN_SECRET (required for admin auth)
+	SeedTokens      bool     // AA_SEED_TOKENS (dev only, default false)
+	DBPath          string   // AA_DB_PATH (default "./data.db")
+	SigningKeyPath  string   // AA_SIGNING_KEY_PATH (default "./signing.key")
+	TLSMode         string   // AA_TLS_MODE: none|tls|mtls (default "none")
+	TLSCert         string   // AA_TLS_CERT: path to TLS certificate PEM file
+	TLSKey          string   // AA_TLS_KEY: path to TLS private key PEM file
+	TLSClientCA     string   // AA_TLS_CLIENT_CA: path to client CA PEM file (mtls only)
+	Audience        string   // AA_AUDIENCE: expected token audience (empty = skip — operator opt-in)
+	PublicURL       *url.URL // AA_PUBLIC_URL: the broker's address as agents see it; nil = loopback addresses only
+	Mode            string   // MODE: development|production (default "development")
+	AdminSecretHash string   // bcrypt hash of admin secret (derived at load time)
+	ConfigPath      string   // resolved config file path (empty if none found)
+	MaxTTL          int      // AA_MAX_TTL: max token TTL in seconds (default 86400 = 24h, 0 = no limit)
+	MaxSessionTTL   int      // AA_MAX_SESSION_TTL: hard end of an agent session, seconds after registration (default 3600, 1..2592000)
 }
 
 // Load reads AA_* environment variables and returns a Cfg with defaults
@@ -159,7 +163,29 @@ func Load() (Cfg, error) {
 	}
 	c.MaxSessionTTL = sessionTTL
 
+	public, err := parsePublicURL(os.Getenv("AA_PUBLIC_URL"))
+	if err != nil {
+		return Cfg{}, err
+	}
+	c.PublicURL = public
+
 	return c, nil
+}
+
+// parsePublicURL reads AA_PUBLIC_URL (P2-1). Empty means unset. Anything that
+// is not a plain http or https address stops the broker, because a mistyped
+// value would otherwise refuse every agent with no hint why. The value is not
+// echoed: a mistyped one may carry a password.
+func parsePublicURL(v string) (*url.URL, error) {
+	if v == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("AA_PUBLIC_URL must be an http or https address with no user, query or fragment")
+	}
+	return u, nil
 }
 
 // defaultMaxSessionTTL is how long one agent registration may keep renewing,
