@@ -1432,7 +1432,7 @@ AgentWrit provides four revocation levels, each with a different blast radius. U
 # Token-level: revoke a single token by JTI
 awrit revoke --level token --target a1b2c3d4e5f6...
 
-# Agent-level: revoke all tokens for one agent
+# Agent-level: revoke all tokens for one agent, and every token handed on through it
 awrit revoke --level agent --target spiffe://agentwrit.local/agent/orch/task/instance
 
 # Task-level: revoke all tokens for a task
