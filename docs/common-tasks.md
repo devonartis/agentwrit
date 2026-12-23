@@ -929,6 +929,7 @@ try {
 - You cannot widen resources: `read:data:users` cannot delegate `read:data:*`.
 - Maximum delegation chain depth is 5.
 - The `delegate_to` must be the SPIFFE ID of a registered agent.
+- The receiving agent and its task must not be revoked.
 - Default TTL is 60 seconds if not specified.
 - Each chain entry is cryptographically signed; the token includes a `chain_hash` claim for integrity verification.
 
@@ -938,6 +939,7 @@ try {
 |--------|---------|--------|
 | 400 | Invalid request (bad format, missing fields) | Verify `delegate_to` is a valid SPIFFE ID and `scope` is an array |
 | 403 | Scope escalation or widening attempted | Ensure delegated scope does not widen your scope (equal or narrower is accepted) |
+| 403 `forbidden`, "the receiving agent or its task has been revoked" | The operator revoked that agent or its task | Hand the work to an agent of another task |
 | 404 | Delegate agent not found in broker | Verify the agent's SPIFFE ID is correct and it has registered |
 | 401 | Your token is invalid or expired | Renew or re-register to get a fresh token |
 | 401 `invalid_key_proof` | Key proof missing or invalid | Build a fresh proof with your registered key and retry; no token was issued |
@@ -1423,7 +1425,7 @@ except requests.exceptions.RequestException as e:
 
 AgentWrit provides four revocation levels, each with a different blast radius. Use the narrowest level that addresses the incident.
 
-**What's happening:** Revocation is cryptographically verified: revoked tokens are immediately rejected on the next validation. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one task, or a root agent's token and everything handed down from it.
+**What's happening:** Revocation is cryptographically verified: revoked tokens are immediately rejected on the next validation. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one task and the access handed to or by its agents, or a root agent's token and everything handed down from it.
 
 **Using awrit (recommended):**
 
@@ -1436,7 +1438,7 @@ awrit revoke --level token --target a1b2c3d4e5f6...
 # Agent-level: revoke all tokens for one agent, and every token handed on through it
 awrit revoke --level agent --target spiffe://agentwrit.local/agent/orch/task/instance
 
-# Task-level: revoke all tokens for a task
+# Task-level: revoke all tokens for a task, and all access handed to or by its agents
 awrit revoke --level task --target task-001
 
 # Chain-level: revoke a root agent's own token and every token handed down from it
