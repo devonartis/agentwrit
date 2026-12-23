@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — removing an app or revoking works while the broker is busy (2026-12-23)
+
+- `awrit app remove` and `awrit revoke` no longer fail with 500 or 503 because the broker is busy with other requests. Before this, removing an app whose agents were busy could take many tries, and nothing was stopped until one worked. Renewals, releases, sign-ins and registrations no longer fail for that reason either.
+- The broker now uses one database connection, and its requests are served in the order they came instead of refusing each other. A request waits at most 2 seconds for its turn, then fails as before. That happens when a write hangs, or when more work is waiting than the disk can do in 2 seconds. A write that hangs once it has started still has no time limit, and a renewal or release queued behind such a write waits as long as it does, as before.
+- Checking a token no longer waits while another token's revocation is being saved. A token whose own renewal or release is waiting to be saved is not accepted until the outcome is known.
+- If several copies of one renewal arrive at the same moment, exactly one gets a new token. The others answer 401 like any revoked token, and each is recorded as `token_revoked_access`. The same goes for a renewal whose token the operator revokes while it is being saved.
+- **Not changed:** what callers send, the status codes, and the database file. If another program holds the database file, a revocation still answers 503 at once; repeat it until it succeeds.
+- `agentwrit_db_errors_total` has a new `operation` value, `wait_for_connection`, for requests that gave up waiting.
+
 ### Security — removing an app also stops its agents (2026-12-23)
 
 - Removing an app now stops every agent it registered and everything those agents handed on by delegation, at once and also after a restart. Their tokens answer 401 and validate as not valid. Before this, they kept working until their session ended.
