@@ -172,14 +172,6 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// Everything below (audit lines, agent ID, token, agent record) uses these.
 	req.OrchID, req.TaskID = ltRec.OrchID, ltRec.TaskID
 
-	// The creating app as it is now: removal voids its unused launch tokens,
-	// and a narrowed limit binds them. Checked here so a refusal uses up
-	// neither the nonce nor the launch token.
-	app, err := s.checkApp(ltRec, req.RequestedScope)
-	if err != nil {
-		return nil, err
-	}
-
 	// CRITICAL: Check scope BEFORE consuming the launch token
 	if !authz.ScopeIsSubset(req.RequestedScope, ltRec.AllowedScope) {
 		if s.auditLog != nil {
@@ -207,6 +199,15 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		obs.Warn("IDENTITY", "Register", "reserved permission requested", "scope="+reserved)
 		return nil, ErrReservedScope
+	}
+
+	// After the launch token's own limits, so the audit reason is the true one.
+	// The creating app as it is now: removal voids its unused launch tokens,
+	// and a narrowed limit binds them. Checked here so a refusal uses up
+	// neither the nonce nor the launch token.
+	app, err := s.checkApp(ltRec, req.RequestedScope)
+	if err != nil {
+		return nil, err
 	}
 
 	// Consume nonce
@@ -392,6 +393,7 @@ func (s *IdSvc) checkApp(ltRec *store.LaunchTokenRecord, requested []string) (*s
 			audit.WithOutcome("denied"))
 	}
 	obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+	obs.Warn("IDENTITY", "Register", "refused by the app's current record", "app_id="+ltRec.AppID, "err="+refusal.Error())
 	return nil, refusal
 }
 
