@@ -10,27 +10,28 @@ import (
 )
 
 // startAuditRetry retries held audit entries on a timer, so a recovered
-// database catches up with no traffic. The returned stop cancels the timer and
-// returns only when no retry is running; call it before closing the store.
+// database catches up with no traffic. The returned stop ends the timer and
+// returns only when no retry is running; call it before closing the store. A
+// retry already running finishes first, so the caller bounds the wait (see
+// finishAudit).
 func startAuditRetry(al *audit.AuditLog, every time.Duration) (stop func()) {
-	ctx, cancel := context.WithCancel(context.Background())
+	quit := make(chan struct{})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		defer cancel()
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-ctx.Done():
+			case <-quit:
 				return
 			case <-ticker.C:
-				al.Flush(ctx)
+				al.Flush(context.Background())
 			}
 		}
 	}()
 	return func() {
-		cancel()
+		close(quit)
 		<-done
 	}
 }
