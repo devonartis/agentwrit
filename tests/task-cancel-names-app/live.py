@@ -133,7 +133,7 @@ class Agent:
         self.key = WORK / f"{secrets.token_hex(4)}.key"
         _, lt = call(BROKER + "/v1/app/launch-tokens",
                      {"agent_name": "worker", "allowed_scope": ["read:data:*"], "max_ttl": 300, "orch_id": "ops",
-                      "task_id": f"{task}-{RUN}"}, {"Authorization": f"Bearer {app_token}"})
+                      "task_id": task}, {"Authorization": f"Bearer {app_token}"})
         _, ch = call(BROKER + "/v1/challenge", method="GET")
         sig = json.loads(subprocess.check_output(["./bin/edsign", "-key", str(self.key), ch["nonce"]]))
         self.status, reg = call(BROKER + "/v1/register", {"launch_token": lt.get("launch_token", ""), "nonce": ch["nonce"],
