@@ -4,9 +4,9 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -44,11 +44,16 @@ var tokenReleaseCmd = &cobra.Command{
 			fmt.Println("Token released successfully.")
 			return nil
 		}
-		// A 403 "token has been revoked" means the token was already released —
-		// the middleware rejects it before the handler runs. This is idempotent
-		// from the operator's perspective.
-		if status == 403 && strings.Contains(string(body), "revoked") {
-			fmt.Println("Token already released (revoked).")
+		// A retried release is refused by the broker before the handler runs,
+		// and the answer deliberately does not say why (ADR 023). Only that
+		// exact answer counts as "nothing left to release": any other 401
+		// (audience, key proof) means the token may still be live.
+		var p struct {
+			Code   string `json:"error_code"`
+			Detail string `json:"detail"`
+		}
+		if status == 401 && json.Unmarshal(body, &p) == nil && p.Code == "unauthorized" && p.Detail == "token verification failed" {
+			fmt.Println("Token is not active (already released, revoked or expired) — nothing to release.")
 			return nil
 		}
 		if status >= 400 {
