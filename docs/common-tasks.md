@@ -1082,7 +1082,8 @@ except requests.exceptions.HTTPError as e:
   "version": "2.0.0",
   "uptime": 1234,
   "db_connected": true,
-  "audit_events_count": 42
+  "audit_events_count": 42,
+  "audit_unsaved_events": 0
 }
 ```
 
@@ -2073,7 +2074,8 @@ curl -s http://localhost:8080/v1/metrics | head -20
   "version": "2.0.0",
   "uptime": 12345,
   "db_connected": true,
-  "audit_events_count": 42
+  "audit_events_count": 42,
+  "audit_unsaved_events": 0
 }
 ```
 

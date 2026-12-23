@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — audit events that cannot be saved are no longer dropped (2026-12-23)
+
+- An audit event whose database write fails is now held in memory and retried, oldest first, so the saved trail no longer gets a gap. Requests are not refused.
+- `GET /v1/health` has a new `audit_unsaved_events` field, and `status` is `degraded` (HTTP 200) while it is above 0. New gauge `agentwrit_audit_unsaved_events`.
+- Events still unsaved when the broker stops are lost. A normal shutdown logs how many.
+- On shutdown, requests in progress now get 6 seconds to finish (was 10), so the whole shutdown, including a last attempt to save held events, ends inside 8 seconds.
+- After a restart, numbering continues from the last saved event, so a database that already has a gap stops refusing new events. The old gap stays.
+
 ### Security — a chain cancel also stops the agent at the root (2026-12-23)
 
 - A `chain` revocation now also cancels the named agent's own token, not only the tokens handed down from it.

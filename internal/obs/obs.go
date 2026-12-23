@@ -217,6 +217,14 @@ var AuditEventsLoaded = promauto.NewGauge(prometheus.GaugeOpts{
 	Help: "Number of audit events loaded from SQLite at startup",
 })
 
+// AuditUnsavedEvents is the number of audit entries held in memory because
+// they could not be saved. Above zero, operators should fix the database
+// before the broker stops (see audit.AuditLog.Unsaved).
+var AuditUnsavedEvents = promauto.NewGauge(prometheus.GaugeOpts{
+	Name: "agentwrit_audit_unsaved_events",
+	Help: "Audit events not yet saved to the database",
+})
+
 // RecordIssuance records a token issuance duration. The caller provides
 // the elapsed time in milliseconds; it is converted to seconds before
 // being observed in the [RequestDuration] histogram.

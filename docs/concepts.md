@@ -414,7 +414,8 @@ Scope attenuation rules at each delegation hop:
   - `agentwrit_launch_tokens_created_total` — launch tokens created
   - `agentwrit_launch_token_reuse_attempts_total` — every refused attempt to use a launch token that was already used
   - `agentwrit_audit_events_loaded` — events loaded from SQLite on startup
-- `GET /v1/health` returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N}`
+  - `agentwrit_audit_unsaved_events` — audit events that could not be saved yet
+- `GET /v1/health` returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N,"audit_unsaved_events":0}` (`status` is `"degraded"` while audit events cannot be saved)
 - `GET /v1/metrics` exposes all Prometheus metrics for scraping
 - `internal/problemdetails/problemdetails.go` provides RFC 7807 `application/problem+json` error responses with request IDs on every error, enabling correlation between client errors and broker logs
 - Every HTTP request is logged with method, path, status code, latency, and request ID via `handler.LoggingMiddleware`

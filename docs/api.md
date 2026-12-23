@@ -144,11 +144,12 @@ Broker health check.
 
 | Field | Type | Description |
 |---|---|---|
-| `status` | string | Always `"ok"` |
+| `status` | string | `"ok"`, or `"degraded"` while audit events cannot be saved to the database. The HTTP status is 200 either way. |
 | `version` | string | Broker version (currently `"2.0.0"`) |
 | `uptime` | int | Seconds since startup |
-| `db_connected` | bool | Whether the SQLite audit database is connected and responsive. `false` if `AA_DB_PATH` is unset or the database is unreachable. |
+| `db_connected` | bool | Whether the broker has its SQLite database open. It does not test that writes work; see `audit_unsaved_events`. |
 | `audit_events_count` | int | Total number of audit events in the in-memory log. Useful for verifying persistence — this count should survive broker restarts when `AA_DB_PATH` is configured. |
+| `audit_unsaved_events` | int | Audit events held in memory because saving them failed. `0` when all are saved. See [Audit events that cannot be saved](#audit-events-that-cannot-be-saved). |
 
 ```bash
 curl http://localhost:8080/v1/health
@@ -160,9 +161,18 @@ curl http://localhost:8080/v1/health
   "version": "2.0.0",
   "uptime": 42,
   "db_connected": true,
-  "audit_events_count": 56
+  "audit_events_count": 56,
+  "audit_unsaved_events": 0
 }
 ```
+
+#### Audit events that cannot be saved
+
+If writing an audit event to the database fails (locked, disk full, read-only), the request that caused it is **not** refused. The broker keeps the event in memory and retries, oldest first, on every new event, every second, and at shutdown. A newer event is never written before an older one, so the saved trail has no gap. Once writes work again, a small backlog is saved in about a second; a large one, or a slow disk, takes longer, and requests that record an event wait while each batch of up to 100 is written.
+
+While events are waiting, `status` is `"degraded"`, `audit_unsaved_events` and the `agentwrit_audit_unsaved_events` gauge show how many, and the log has `audit entries are not being saved`. **Events still waiting when the broker stops are lost.** A normal shutdown tries once more, for at most a few seconds, and logs how many are lost; a crash or kill logs nothing more. After the restart the saved trail does not show that events are missing, and their ids are used again by new events, so an id seen before the restart (in a log line or a query result) can name a different event afterwards. Fix the database before restarting the broker.
+
+One event that can never be saved, because its id is already taken by a different event (for example two brokers writing one database), holds back every event behind it. `status` stays `degraded` until the broker is restarted, and the held events are then lost.
 
 ---
 
@@ -1213,6 +1223,7 @@ Applied to `POST /v1/admin/auth` and `POST /v1/app/auth`:
 | `agentwrit_launch_tokens_created_total` | Counter | -- | Launch tokens created |
 | `agentwrit_launch_token_reuse_attempts_total` | Counter | -- | Refused attempts to use a launch token that was already used. Rises on every attempt; the `launch_token_reused` audit entries are limited per launch token |
 | `agentwrit_active_agents` | Gauge | -- | Currently registered agents |
+| `agentwrit_audit_unsaved_events` | Gauge | -- | Audit events held in memory because saving them failed |
 | `agentwrit_request_duration_seconds` | HistogramVec | `endpoint` | Request latency |
 | `agentwrit_clock_skew_total` | Counter | -- | Clock skew events |
 
