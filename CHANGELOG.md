@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — cancelling a task names the app (2026-12-23)
+
+- **Breaking for operators: a `task` revocation must name the app.** Use `awrit revoke --level task --app <app-id> --target <task>`, or add `app_id` to `POST /v1/revoke`. Without it the answer is 400 and nothing is cancelled, so update scripts and runbooks before you need them. `awrit app list` shows the IDs.
+- Only the named app's agents on that task stop, with what they were handed and what they handed on. Apps choose their own task names. Before this, a task revocation also stopped every other app's agents that used the same name.
+- `app_id` is refused with 400 at the other levels, which are otherwise unchanged. An app the broker never had answers 404 and nothing is cancelled. A removed app is accepted.
+- The answer, the audit event (`app_id=`) and the `awrit` table (APP column) name the app.
+- **Task revocations made before upgrading** name no app and keep stopping that task name in every app.
+- **Agent tokens issued before the `app_id` claim** do not say whose they are. Any app's revocation of their task name stops them. They end at their session end at the latest.
+- **Going back to an older broker:** it ignores task revocations made after upgrading, so repeat them there. A new `awrit` with an older broker still revokes the task in every app; the APP column is then empty.
+
 ### Security — cancelling a task also stops access handed on to its agents (2026-12-23)
 
 - A `task` revocation now also cancels every token whose access passed through an agent of that task, as giver or receiver, at any depth, at once and also after a restart. Before this, a token handed on by delegation followed only the task of the agent that started the chain.

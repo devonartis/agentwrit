@@ -229,7 +229,7 @@ flowchart TB
         direction TB
         L1["Token Level<br/>Revoke by JTI"]
         L2["Agent Level<br/>Revoke by SPIFFE ID"]
-        L3["Task Level<br/>Revoke by task_id"]
+        L3["Task Level<br/>Revoke by app and task_id"]
         L4["Chain Level<br/>Revoke by root delegator"]
     end
 
@@ -237,7 +237,7 @@ flowchart TB
         direction TB
         B1["Single credential<br/>1 token invalidated"]
         B2["All credentials for one agent<br/>Every token for that SPIFFE ID"]
-        B3["All credentials for an entire task<br/>and all access handed to or by its agents"]
+        B3["All credentials for one app's entire task<br/>and all access handed to or by its agents"]
         B4["The root's own token<br/>and every token handed down from it"]
     end
 
@@ -260,7 +260,7 @@ flowchart TB
 |-------|-------------|--------|
 | **Token** | Single credential stolen or leaked | The token's JTI |
 | **Agent** | Agent instance compromised (prompt injection, exploit); also stops what it handed on | The agent's SPIFFE ID |
-| **Task** | Entire task is suspect (data poisoning, wrong inputs); also stops what its agents were handed and what they handed on | The task_id |
+| **Task** | Entire task is suspect (data poisoning, wrong inputs); also stops what its agents were handed and what they handed on. Another app's task of the same name keeps working | The app ID and the task_id |
 | **Chain** | Delegation chain exploited (privilege escalation); stops the root's own token and everything handed down from it | The root delegator's agent ID |
 
 **What AgentWrit implements:**

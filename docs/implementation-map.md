@@ -189,11 +189,17 @@ Four-level revocation:
     level="agent" → revoke all tokens for a SPIFFE ID, and tokens handed on through it
                     (target app:<app id>: the app's own tokens, its agents and what they handed on;
                     internal/app/app_svc.go:DeregisterApp saves this entry when an app is removed)
-    level="task"  → revoke all tokens of a task's agents, and tokens handed to them or on through them
+    level="task"  → refused here; a task goes through RevokeTask(app, task)
     level="chain" → revoke the root agent's own token and every token handed down from it
 
+  → internal/revoke/rev_svc.go:RevokeTask(app, task)
+    revoke all tokens of one app's agents on a task, and tokens handed to them or on through them.
+    Saved as level "task", target <app_id>/<task_id>; a target without a slash is from before and
+    counts for every app. internal/handler/revoke_hdl.go calls HoldTask first, which stops the app's
+    tokens in memory, then looks the app up (404 if it never existed)
+
   → internal/revoke/rev_svc.go:IsRevoked(claims)
-    Check order: JTI → agent (sub, earlier holders in delegation_chain, app:<app_id>) → task (task_id, or the task in the ID of sub or an earlier holder) → chain (delegation_chain[0].agent, or sub when there is no chain)
+    Check order: JTI → agent (sub, earlier holders in delegation_chain, app:<app_id>) → task (task_id, or the task in the ID of sub or an earlier holder; in the token's app_id, or in any app when the token or the saved cancel names none) → chain (delegation_chain[0].agent, or sub when there is no chain)
 
 Revocation inside Verify() (the only check):
   → internal/token/tkn_svc.go:Verify() step 6
@@ -219,9 +225,10 @@ JTI pruning (background):
 
 | File | What it does |
 |------|-------------|
-| `internal/revoke/rev_svc.go:195` | `Revoke()` — 4-level revocation with SQLite persistence |
-| `internal/revoke/rev_svc.go:101` | `IsRevoked()` — checks all 4 levels |
-| `internal/revoke/rev_svc.go:249` | `RevokeByJTI()` — implements `token.Revoker` interface |
+| `internal/revoke/rev_svc.go:220` | `Revoke()` — token, agent and chain revocation with SQLite persistence |
+| `internal/revoke/rev_svc.go:246` | `RevokeTask()` — task revocation for one app, with SQLite persistence |
+| `internal/revoke/rev_svc.go:114` | `IsRevoked()` — checks all 4 levels |
+| `internal/revoke/rev_svc.go:336` | `RevokeByJTI()` — implements `token.Revoker` interface |
 | `internal/token/revoker.go` | `Revoker` interface — `RevokeByJTI()` + `IsRevoked()` |
 | `internal/handler/release_hdl.go` | `POST /v1/token/release` — self-revocation (with key proof for a token with `cnf`) |
 | `internal/handler/revoke_hdl.go` | `POST /v1/revoke` — admin revocation |

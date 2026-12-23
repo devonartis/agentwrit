@@ -1362,7 +1362,7 @@ flowchart TB
         direction LR
         TokenRev["Token Level<br/>Single token by JTI"]
         AgentRev["Agent Level<br/>All tokens for SPIFFE ID"]
-        TaskRev["Task Level<br/>All tokens for task_id, and access handed to or by its agents"]
+        TaskRev["Task Level<br/>All tokens for one app's task_id, and access handed to or by its agents"]
         ChainRev["Chain Level<br/>Root's own token and all handed down"]
     end
 
@@ -1425,7 +1425,7 @@ class RevocationLevel(Enum):
     """Four levels of revocation with increasing blast radius."""
     TOKEN = "token"      # Single token
     AGENT = "agent"      # All tokens for an agent
-    TASK = "task"        # All tokens for a task, and access handed to or by its agents
+    TASK = "task"        # All tokens for one app's task, and access handed to or by its agents
     CHAIN = "chain"      # Root's own token and all tokens handed down from it
 
 
@@ -1486,12 +1486,13 @@ class EmergencyRevocationManager:
             reason=reason
         )
 
-    def revoke_task(self, task_id: str, reason: str) -> bool:
-        """Revoke a task's tokens and access handed to or by its agents (task level)."""
+    def revoke_task(self, app_id: str, task_id: str, reason: str) -> bool:
+        """Revoke one app's task: its tokens and access handed to or by its agents (task level)."""
         return self._revoke(
             level=RevocationLevel.TASK,
             target=task_id,
-            reason=reason
+            reason=reason,
+            app_id=app_id
         )
 
     def revoke_chain(self, root_agent_id: str, reason: str) -> bool:
@@ -1502,8 +1503,8 @@ class EmergencyRevocationManager:
             reason=reason
         )
 
-    def _revoke(self, level: RevocationLevel, target: str, reason: str) -> bool:
-        """Execute revocation at specified level."""
+    def _revoke(self, level: RevocationLevel, target: str, reason: str, app_id: Optional[str] = None) -> bool:
+        """Execute revocation at specified level. app_id is for the task level only."""
         if not self.admin_token:
             print("[Revocation] Not authenticated")
             return False
@@ -1515,6 +1516,7 @@ class EmergencyRevocationManager:
                 "level": level.value,
                 "target": target,
                 "reason": reason,
+                **({"app_id": app_id} if app_id else {}),
             }, headers=headers, timeout=10)
             resp.raise_for_status()
 
@@ -1597,6 +1599,7 @@ def run_incident_response():
     print("An entire task was tainted with poisoned data")
     print("Blast radius: Task-level (all agents in task, and access handed to or by them)")
     mgr.revoke_task(
+        app_id="app-analysis-a1b2c3",
         task_id="analysis-2026-0215",
         reason="Data poisoning detected: invalid input values"
     )
@@ -1701,7 +1704,7 @@ class IncidentResponseWithoutRevocation:
 
 # With AgentWrit emergency revocation:
 # 1. Agent revocation: Invalidates only compromised agent's tokens
-# 2. Task revocation: If needed, invalidate all agents in a task, and access handed to or by them
+# 2. Task revocation: If needed, invalidate all of one app's agents in a task, and access handed to or by them
 # 3. Chain revocation: If needed, invalidate a root agent's token and all it handed down
 # 4. Immediate effect: Active in milliseconds, not hours or months
 # 5. No collateral damage: Other agents continue working

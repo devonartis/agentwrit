@@ -302,7 +302,8 @@ requests.post(f"{BROKER}/v1/revoke",
 # Or revoke all agents for this consultation:
 requests.post(f"{BROKER}/v1/revoke",
     headers={"Authorization": f"Bearer {admin_token}"},
-    json={"level": "task", "target": "consultation-789"})
+    json={"level": "task", "app_id": EHR_APP_ID,   # the hospital app's ID: awrit app list
+          "target": "consultation-789"})
 
 # ━━━ Component 5: Audit Trail ━━━
 # Compliance query: "who accessed patient-456's records?"

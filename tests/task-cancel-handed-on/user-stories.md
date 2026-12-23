@@ -16,7 +16,7 @@ Each agent works on its own task. "Lead" hands access to "helper", and "helper" 
 
 - T1 [PRECONDITION] The broker is healthy. The operator registers an app, the app signs in and starts its agents, each on its own task.
 - T2 [ACCEPTANCE] Before any cancel, the outside service serves every agent, with its own token and with every handed-on token.
-- T3 [ACCEPTANCE] The operator cancels the helper's task with `awrit revoke --level task`. At once the outside service refuses the helper's own token, the token it was handed, and the token it handed to the reviewer. Those tokens can no longer renew or hand access on (401).
+- T3 [ACCEPTANCE] The operator cancels the helper's task with `awrit revoke --level task --app`. At once the outside service refuses the helper's own token, the token it was handed, and the token it handed to the reviewer. Those tokens can no longer renew or hand access on (401).
 - T4 [ACCEPTANCE] The lead tries to hand access to the helper again, and to a second agent on the cancelled task. Both are refused (403) with a plain sentence, and no token is given out.
 - T5 [ACCEPTANCE] Everyone else carries on: the lead is served and renews, the backup is served with what it was handed, the reviewer is served with its own token, and the lead hands the work to the reviewer directly.
 - T6 [ACCEPTANCE] In another pair, the operator cancels the giver's task. The giver and what it handed on are refused; the receiver's own token still works.

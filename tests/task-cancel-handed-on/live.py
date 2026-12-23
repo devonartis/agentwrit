@@ -121,8 +121,8 @@ def awrit(*args):
     return json.loads(done.stdout)
 
 
-def cancel_task(task):
-    return awrit("revoke", "--level", "task", "--target", f"{task}-{RUN}")["revoked"]
+def cancel_task(app_id, task):
+    return awrit("revoke", "--level", "task", "--app", app_id, "--target", f"{task}-{RUN}")["revoked"]
 
 
 class Agent:
@@ -199,7 +199,7 @@ def stories():
 
     table("T3 [ACCEPTANCE]: the operator cancels the helper's task", "Operator, then the agents",
           "A task is cancelled when it has gone wrong. An agent that keeps borrowed access is still inside.")
-    check("awrit revoke --level task", True, cancel_task("helper"))
+    check("awrit revoke --level task", True, cancel_task(reg["app_id"], "helper"))
 
     def all_refused():
         for label, who, token in stopped:
@@ -231,7 +231,7 @@ def stories():
 
     table("T6 [ACCEPTANCE]: the giver's task is cancelled", "Operator, then the other pair",
           "Access must also end when the agent it came from is stopped.")
-    check("awrit revoke --level task", True, cancel_task("giver"))
+    check("awrit revoke --level task", True, cancel_task(reg["app_id"], "giver"))
     check("outside service refuses: giver", "refused", giver.served())
     check("outside service refuses: receiver, token from the giver", "refused", receiver.served(giver_to_receiver))
     check("outside service serves: receiver, own token", "served", receiver.served())
@@ -248,7 +248,7 @@ def stories():
     check("outside service refuses: the new agent on the cancelled task", "refused", new_helper.served())
     hand_on_refused(new_lead, new_helper, "new lead to that new agent")
     check("outside service still serves: backup, token from before the restart", "served", backup.served(lead_to_backup))
-    check("operator now cancels the lead's task", True, cancel_task("lead"))
+    check("operator now cancels the lead's task", True, cancel_task(reg["app_id"], "lead"))
     check("outside service refuses: backup, token from before the restart", "refused", backup.served(lead_to_backup))
     check("outside service serves: backup, own token", "served", backup.served())
 

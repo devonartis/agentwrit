@@ -240,7 +240,7 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 - **App removed:** The operator removed the app your agent belongs to. All its agents are stopped, and the app can no longer create launch tokens, so registering again is not possible.
 - **Token-level:** Your specific token's JTI was revoked.
 - **Agent-level:** All tokens for your SPIFFE agent ID were revoked, or an agent earlier in your token's delegation chain was.
-- **Task-level:** All tokens for your task were revoked. For a delegated token, this can also be the task of an agent earlier in its delegation chain.
+- **Task-level:** All tokens for your app's task were revoked. For a delegated token, this can also be the task of an agent earlier in its delegation chain.
 - **Chain-level:** The root of your token's delegation chain was revoked. For a token that was not delegated, the root is your own agent.
 
 **Fix:** You cannot unrevoke a token. Re-acquire a fresh token by re-registering:

@@ -65,7 +65,10 @@ func TestRevoke_TokenReminder(t *testing.T) {
 			t.Setenv("AACTL_BROKER_URL", srv.URL)
 			t.Setenv("AACTL_ADMIN_SECRET", "s")
 			revokeLevel, revokeTarget, jsonOutput = tc.level, "x", tc.json
-			t.Cleanup(func() { revokeLevel, revokeTarget, jsonOutput = "", "", false })
+			if tc.level == "task" {
+				revokeApp = "app-a"
+			}
+			t.Cleanup(func() { revokeLevel, revokeTarget, revokeApp, jsonOutput = "", "", "", false })
 
 			stdout, stderr, err := captured(t, func() error { return revokeCmd.RunE(revokeCmd, nil) })
 			if (err != nil) != (tc.status >= 400) {
