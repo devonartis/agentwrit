@@ -4,7 +4,7 @@
 **Why:** each app is one customer; its access must not reach another customer.  
 **How to run:** `uv run --no-project tests/delegation-same-app/live.py container`  
 **Expected:** every row PASS.  
-Run 2026-12-23 04:58 at commit 1ef57d4.
+Run 2026-12-23 04:59 at commit dab6389.
 
 ## S1: two apps, three agents in one and one in the other
 
