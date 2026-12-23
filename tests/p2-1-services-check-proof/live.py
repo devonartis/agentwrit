@@ -87,7 +87,7 @@ class Service(BaseHTTPRequestHandler):
 class Agent:
     def __init__(self, app_token, name):
         self.key = WORK / f"{name}-{secrets.token_hex(4)}.key"
-        _, lt = call("/v1/app/launch-tokens", {"agent_name": name, "allowed_scope": ["read:data:*"], "max_ttl": 300},
+        _, lt = call("/v1/app/launch-tokens", {"agent_name": name, "orch_id": "p21-orch", "task_id": name, "allowed_scope": ["read:data:*"], "max_ttl": 300},
                      {"Authorization": f"Bearer {app_token}"})
         _, ch = call("/v1/challenge", method="GET")
         sig = json.loads(subprocess.check_output(["./bin/edsign", "-key", str(self.key), ch["nonce"]]))

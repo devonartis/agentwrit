@@ -20,7 +20,7 @@ svc="https://service.test/data"
 agent() { # agent TASK - prints the register answer; keeps the agent's key in $keys/TASK
   local lt nonce sig
   lt="$(post /v1/app/launch-tokens -H "Authorization: Bearer $app_token" \
-    -d '{"agent_name":"rt-reg","allowed_scope":["read:data:*"]}' | jq -r .launch_token)"
+    -d "$(jq -nc --arg t "$1" '{agent_name:"rt-reg",orch_id:"rt-orch",task_id:$t,allowed_scope:["read:data:*"]}')" | jq -r .launch_token)"
   nonce="$(curl -s "$url/v1/challenge" | jq -r .nonce)"
   sig="$(./bin/edsign -key "$keys/$1" "$nonce")"
   post /v1/register -d "$(jq -nc --arg l "$lt" --arg n "$nonce" --arg t "$1" --argjson k "$sig" \

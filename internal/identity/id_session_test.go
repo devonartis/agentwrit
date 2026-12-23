@@ -33,6 +33,7 @@ func TestRegister_StartsSession(t *testing.T) {
 
 	const lt = "p03-session-launch-token-0001"
 	if err := sqlStore.SaveLaunchToken(store.LaunchTokenRecord{
+		OrchID: "orch-lt", TaskID: "task-lt",
 		Token: lt, AgentName: "a", AllowedScope: []string{"read:data:*"}, MaxTTL: 600, SingleUse: true,
 		CreatedAt: time.Now(), ExpiresAt: time.Now().Add(30 * time.Second), CreatedBy: "app:app-1", AppID: "app-1",
 	}); err != nil {
@@ -44,7 +45,7 @@ func TestRegister_StartsSession(t *testing.T) {
 
 	resp, err := idSvc.Register(RegisterReq{
 		LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
-		OrchID: "orch-1", TaskID: "task-1", RequestedScope: []string{"read:data:x"},
+		RequestedScope: []string{"read:data:x"},
 	})
 	if err != nil {
 		t.Fatalf("Register: %v", err)

@@ -25,6 +25,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
+	"github.com/spiffe/go-spiffe/v2/spiffeid"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -54,7 +55,11 @@ var adminScope = []string{
 var (
 	ErrInvalidSecret  = errors.New("invalid client secret")
 	ErrAgentNameEmpty = errors.New("agent_name is required")
-	ErrScopeEmpty     = errors.New("allowed_scope must not be empty")
+	// ErrLaunchTokenNames refuses a launch token without usable task names; they
+	// become segments of the agent ID, so a bad one must fail here, not after the
+	// agent has used the token up.
+	ErrLaunchTokenNames = errors.New("orch_id and task_id are required: letters, digits, dot, dash or underscore")
+	ErrScopeEmpty       = errors.New("allowed_scope must not be empty")
 
 	// ErrLaunchTokenTTL and ErrLaunchTokenReusable refuse a launch token that
 	// would outlive 30 seconds or work more than once (P3-2). The owner chose
@@ -84,6 +89,8 @@ var (
 // (NEW-APP-N1): omitted is cut to the app's limit, an explicit 0 is refused.
 type CreateLaunchTokenReq struct {
 	AgentName    string   `json:"agent_name"`
+	OrchID       string   `json:"orch_id"`
+	TaskID       string   `json:"task_id"`
 	AllowedScope []string `json:"allowed_scope"`
 	MaxTTL       *int     `json:"max_ttl"`
 	SingleUse    *bool    `json:"single_use"`
@@ -209,6 +216,11 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 	if len(req.AllowedScope) == 0 {
 		return nil, ErrScopeEmpty
 	}
+	for _, name := range []string{req.OrchID, req.TaskID} {
+		if spiffeid.ValidatePathSegment(name) != nil {
+			return nil, ErrLaunchTokenNames
+		}
+	}
 
 	ttl := defaultTokenTTL
 	if req.TTL != nil {
@@ -246,6 +258,8 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 	rec := &store.LaunchTokenRecord{
 		Token:        tokenStr,
 		AgentName:    req.AgentName,
+		OrchID:       req.OrchID,
+		TaskID:       req.TaskID,
 		AllowedScope: req.AllowedScope,
 		MaxTTL:       maxTTL,
 		SingleUse:    true,

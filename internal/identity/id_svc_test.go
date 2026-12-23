@@ -58,6 +58,8 @@ func createLaunchToken(t *testing.T, s *store.SqlStore, allowedScope []string) s
 	err := s.SaveLaunchToken(store.LaunchTokenRecord{
 		Token:        tok,
 		AgentName:    "test-agent",
+		OrchID:       "orch-lt",
+		TaskID:       "task-lt",
 		AllowedScope: allowedScope,
 		MaxTTL:       300,
 		SingleUse:    true,
@@ -100,8 +102,6 @@ func TestRegisterSuccess(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-1",
-		TaskID:         "task-1",
 		RequestedScope: []string{"read:Customers:12345"},
 	})
 	if err != nil {
@@ -123,11 +123,11 @@ func TestRegisterSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse SPIFFE ID: %v", err)
 	}
-	if orchID != "orch-1" {
-		t.Errorf("orchID = %q, want orch-1", orchID)
+	if orchID != "orch-lt" {
+		t.Errorf("orchID = %q, want orch-lt", orchID)
 	}
-	if taskID != "task-1" {
-		t.Errorf("taskID = %q, want task-1", taskID)
+	if taskID != "task-lt" {
+		t.Errorf("taskID = %q, want task-lt", taskID)
 	}
 
 	// Verify audit events were recorded
@@ -169,8 +169,6 @@ func TestRegisterScopeViolation(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-1",
-		TaskID:         "task-1",
 		RequestedScope: []string{"read:Customers:*"},
 	})
 	if err != ErrScopeViolation {
@@ -198,8 +196,6 @@ func TestRegisterDifferentActionViolation(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-1",
-		TaskID:         "task-1",
 		RequestedScope: []string{"write:Customers:*"},
 	})
 	if err != ErrScopeViolation {
@@ -225,8 +221,6 @@ func TestRegisterInvalidSignature(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      wrongSigB64,
-		OrchID:         "orch-1",
-		TaskID:         "task-1",
 		RequestedScope: []string{"read:Customers:12345"},
 	})
 	if err != ErrInvalidSignature {
@@ -254,6 +248,7 @@ func TestRegister_AgentInheritsAppIDFromLaunchToken(t *testing.T) {
 	tok := hex.EncodeToString(tokenVal)
 
 	err := sqlStore.SaveLaunchToken(store.LaunchTokenRecord{
+		OrchID: "orch-lt", TaskID: "task-lt",
 		Token:        tok,
 		AgentName:    "weather-agent",
 		AllowedScope: []string{"read:Weather:*"},
@@ -277,8 +272,6 @@ func TestRegister_AgentInheritsAppIDFromLaunchToken(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-weather",
-		TaskID:         "task-forecast",
 		RequestedScope: []string{"read:Weather:12345"},
 	})
 	if err != nil {
@@ -310,8 +303,6 @@ func TestRegister_AdminLaunchTokenAgentHasNoAppID(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-admin",
-		TaskID:         "task-admin",
 		RequestedScope: []string{"read:Customers:12345"},
 	})
 	if err != nil {
@@ -343,8 +334,6 @@ func TestRegisterLaunchTokenConsumed(t *testing.T) {
 		Nonce:          nonce1,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-1",
-		TaskID:         "task-1",
 		RequestedScope: []string{"read:Customers:12345"},
 	})
 	if err != nil {
@@ -360,8 +349,6 @@ func TestRegisterLaunchTokenConsumed(t *testing.T) {
 		Nonce:          nonce2,
 		PublicKey:      pubB64_2,
 		Signature:      sigB64_2,
-		OrchID:         "orch-1",
-		TaskID:         "task-2",
 		RequestedScope: []string{"read:Customers:12345"},
 	})
 	if err == nil {
@@ -384,6 +371,7 @@ func TestRegister_StoredReusableLaunchTokenWorksOnce(t *testing.T) {
 	}
 	lt := hex.EncodeToString(tokenVal)
 	if err := sqlStore.SaveLaunchToken(store.LaunchTokenRecord{
+		OrchID: "orch-lt", TaskID: "task-lt",
 		Token:        lt,
 		AgentName:    "old-reusable",
 		AllowedScope: []string{"read:Customers:*"},
@@ -402,8 +390,7 @@ func TestRegister_StoredReusableLaunchTokenWorksOnce(t *testing.T) {
 		_, agentPriv, _ := ed25519.GenerateKey(rand.Reader)
 		pubB64, sigB64 := signNonce(t, nonce, agentPriv)
 		_, err := idSvc.Register(RegisterReq{
-			LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
-			OrchID: "orch-1", TaskID: task, RequestedScope: []string{"read:Customers:12345"},
+			LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64, RequestedScope: []string{"read:Customers:12345"},
 		})
 		return err
 	}
@@ -429,6 +416,7 @@ func TestRegister_AuditIncludesAppID(t *testing.T) {
 	tok := hex.EncodeToString(tokenVal)
 
 	err := sqlStore.SaveLaunchToken(store.LaunchTokenRecord{
+		OrchID: "orch-lt", TaskID: "task-lt",
 		Token:        tok,
 		AgentName:    "audit-agent",
 		AllowedScope: []string{"read:Customers:*"},
@@ -452,8 +440,6 @@ func TestRegister_AuditIncludesAppID(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-audit",
-		TaskID:         "task-audit",
 		RequestedScope: []string{"read:Customers:12345"},
 	})
 	if err != nil {
@@ -500,8 +486,6 @@ func TestRegister_AuditNoAppIDForAdminToken(t *testing.T) {
 		Nonce:          nonce,
 		PublicKey:      pubB64,
 		Signature:      sigB64,
-		OrchID:         "orch-noid",
-		TaskID:         "task-noid",
 		RequestedScope: []string{"read:Customers:12345"},
 	})
 	if err != nil {
@@ -531,8 +515,7 @@ func TestRegister_ReservedScope(t *testing.T) {
 		_, agentPriv, _ := ed25519.GenerateKey(rand.Reader)
 		pubB64, sigB64 := signNonce(t, nonce, agentPriv)
 		_, err := idSvc.Register(RegisterReq{
-			LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
-			OrchID: "orch-1", TaskID: "task-1", RequestedScope: scope,
+			LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64, RequestedScope: scope,
 		})
 		return err
 	}
@@ -584,6 +567,7 @@ func saveAppLaunchToken(t *testing.T, s *store.SqlStore, appID string, rec store
 	if rec.ExpiresAt.IsZero() {
 		rec.ExpiresAt = time.Now().Add(30 * time.Second)
 	}
+	rec.OrchID, rec.TaskID = "orch-lt", "task-lt"
 	if err := s.SaveLaunchToken(rec); err != nil {
 		t.Fatalf("save launch token: %v", err)
 	}
@@ -591,14 +575,13 @@ func saveAppLaunchToken(t *testing.T, s *store.SqlStore, appID string, rec store
 }
 
 // registerWith registers a new agent (fresh key and nonce) with lt.
-func registerWith(t *testing.T, idSvc *IdSvc, s *store.SqlStore, lt, task string) error {
+func registerWith(t *testing.T, idSvc *IdSvc, s *store.SqlStore, lt string) error {
 	t.Helper()
 	nonce := s.CreateNonce()
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
 	pubB64, sigB64 := signNonce(t, nonce, priv)
 	_, err := idSvc.Register(RegisterReq{
-		LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
-		OrchID: "orch-a8", TaskID: task, RequestedScope: []string{"read:data:*"},
+		LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64, RequestedScope: []string{"read:data:*"},
 	})
 	return err
 }
@@ -641,13 +624,13 @@ func TestRegister_ReusedLaunchTokenIsAudited(t *testing.T) {
 	idSvc, s, al := setupIdSvc(t)
 	lt := saveAppLaunchToken(t, s, "app-a8", store.LaunchTokenRecord{})
 
-	if err := registerWith(t, idSvc, s, lt, "task-1"); err != nil {
+	if err := registerWith(t, idSvc, s, lt); err != nil {
 		t.Fatalf("first registration: %v", err)
 	}
 	if n := len(reuseEvents(al)); n != 0 {
 		t.Fatalf("a normal registration wrote %d reuse entries", n)
 	}
-	err := registerWith(t, idSvc, s, lt, "task-2")
+	err := registerWith(t, idSvc, s, lt)
 	if !errors.Is(err, store.ErrTokenConsumed) {
 		t.Fatalf("reuse: err = %v, want ErrTokenConsumed (answer unchanged)", err)
 	}
@@ -668,7 +651,7 @@ func TestRegister_LateReuseIsAudited(t *testing.T) {
 		ConsumedAt: &usedAt,
 	})
 
-	err := registerWith(t, idSvc, s, lt, "task-late")
+	err := registerWith(t, idSvc, s, lt)
 	if !errors.Is(err, store.ErrTokenExpired) {
 		t.Fatalf("late reuse: err = %v, want ErrTokenExpired (answer unchanged)", err)
 	}
@@ -710,7 +693,7 @@ func TestRegister_NonReuseRefusalsNotAudited(t *testing.T) {
 			lt := tc.setup(t, s)
 			before := len(al.Events())
 			attemptsBefore := reuseAttempts(t)
-			err := registerWith(t, idSvc, s, lt, "task-x")
+			err := registerWith(t, idSvc, s, lt)
 			if !errors.Is(err, tc.wantErr) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
@@ -748,7 +731,7 @@ func TestRegister_ConcurrentSameLaunchTokenAuditsEveryLoser(t *testing.T) {
 			go func(i int) {
 				defer done.Done()
 				start.Wait()
-				errs[i] = registerWith(t, idSvc, s, lt, "task-race")
+				errs[i] = registerWith(t, idSvc, s, lt)
 			}(i)
 		}
 		start.Done()
@@ -796,12 +779,12 @@ func TestRegister_ConcurrentSameLaunchTokenAuditsEveryLoser(t *testing.T) {
 func TestRegister_ReuseFloodLogsOnce(t *testing.T) {
 	idSvc, s, al := setupIdSvc(t)
 	lt := saveAppLaunchToken(t, s, "app-flood", store.LaunchTokenRecord{})
-	if err := registerWith(t, idSvc, s, lt, "task-1"); err != nil {
+	if err := registerWith(t, idSvc, s, lt); err != nil {
 		t.Fatalf("first registration: %v", err)
 	}
 	attemptsBefore := reuseAttempts(t)
 	for i := 0; i < 3000; i++ {
-		if err := registerWith(t, idSvc, s, lt, "task-flood"); !errors.Is(err, store.ErrTokenConsumed) {
+		if err := registerWith(t, idSvc, s, lt); !errors.Is(err, store.ErrTokenConsumed) {
 			t.Fatalf("reuse %d: err = %v, want ErrTokenConsumed", i, err)
 		}
 	}
@@ -854,7 +837,7 @@ func TestRegister_ReuseAfterIntervalCarriesSuppressedCount(t *testing.T) {
 		ReuseSuppressed: 7,
 	})
 	for i := 0; i < 2; i++ {
-		_ = registerWith(t, idSvc, s, lt, "task-later")
+		_ = registerWith(t, idSvc, s, lt)
 	}
 	evts := reuseEvents(al)
 	if len(evts) != 1 {
@@ -874,9 +857,9 @@ func TestRegister_ReuseLimitIsPerToken(t *testing.T) {
 	ltA := saveAppLaunchToken(t, s, "app-a", store.LaunchTokenRecord{ConsumedAt: &usedAt})
 	ltB := saveAppLaunchToken(t, s, "app-b", store.LaunchTokenRecord{ConsumedAt: &usedAt})
 	for i := 0; i < 50; i++ {
-		_ = registerWith(t, idSvc, s, ltA, "task-a")
+		_ = registerWith(t, idSvc, s, ltA)
 	}
-	_ = registerWith(t, idSvc, s, ltB, "task-b")
+	_ = registerWith(t, idSvc, s, ltB)
 	evts := reuseEvents(al)
 	if len(evts) != 2 {
 		t.Fatalf("reuse entries = %d, want 2 (one per token)", len(evts))
@@ -891,7 +874,7 @@ func TestRegister_ReuseWithoutAppIDNamesNone(t *testing.T) {
 	idSvc, s, al := setupIdSvc(t)
 	usedAt := time.Now().Add(-time.Second)
 	lt := saveAppLaunchToken(t, s, "", store.LaunchTokenRecord{ConsumedAt: &usedAt})
-	_ = registerWith(t, idSvc, s, lt, "task-none")
+	_ = registerWith(t, idSvc, s, lt)
 	evts := reuseEvents(al)
 	if len(evts) != 1 {
 		t.Fatalf("reuse entries = %d, want 1", len(evts))
@@ -932,8 +915,7 @@ func TestRegister_RefusesUnusableKey(t *testing.T) {
 			resp, err := idSvc.Register(RegisterReq{
 				LaunchToken: lt, Nonce: nonce,
 				PublicKey: base64.StdEncoding.EncodeToString(tc.key),
-				Signature: base64.StdEncoding.EncodeToString(fixedSig),
-				OrchID:    "orch-1", TaskID: "task-1", RequestedScope: []string{"read:Customers:1"},
+				Signature: base64.StdEncoding.EncodeToString(fixedSig), RequestedScope: []string{"read:Customers:1"},
 			})
 			if !errors.Is(err, ErrInvalidPublicKey) || resp != nil {
 				t.Fatalf("Register = %v, %v; want nil, ErrInvalidPublicKey", resp != nil, err)
@@ -965,8 +947,7 @@ func TestRegister_BindsKey(t *testing.T) {
 				_, sigB64 = signNonce(t, nonce, otherPriv)
 			}
 			resp, err := idSvc.Register(RegisterReq{
-				LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64,
-				OrchID: "orch-1", TaskID: "task-1", RequestedScope: []string{"read:Customers:1"},
+				LaunchToken: lt, Nonce: nonce, PublicKey: pubB64, Signature: sigB64, RequestedScope: []string{"read:Customers:1"},
 			})
 			if tc.wantError != nil {
 				if !errors.Is(err, tc.wantError) || resp != nil {
