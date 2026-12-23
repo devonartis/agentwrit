@@ -235,7 +235,7 @@ JTI pruning (background):
 Recording an event:
   → internal/audit/audit_log.go:Record()
     1. Create AuditEvent with all fields (type, agent_id, task_id, orch_id, detail, outcome, resource, etc.)
-    2. PII sanitization: redact values matching "secret", "password", "token_value", "private_key"; escape unprintable characters
+    2. PII sanitization: redact values matching "secret", "password", "token_value", "private_key" (lists of well-formed permissions are kept whole); escape unprintable characters
        (caller-chosen values arrive already formatted by audit.Value / audit.Values)
     3. Compute SHA-256 hash: H(prev_hash || event_type || agent_id || timestamp || detail)
     4. Link to previous event's hash (chain integrity)
