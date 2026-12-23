@@ -46,7 +46,7 @@ func (h *RegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "name_mismatch", err.Error(), r.URL.Path)
 		case errors.Is(err, identity.ErrScopeViolation), errors.Is(err, identity.ErrReservedScope):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", err.Error(), r.URL.Path)
-		case errors.Is(err, store.ErrTokenNotFound), errors.Is(err, store.ErrTokenExpired), errors.Is(err, store.ErrTokenConsumed):
+		case errors.Is(err, identity.ErrAppRemoved), errors.Is(err, store.ErrTokenNotFound), errors.Is(err, store.ErrTokenExpired), errors.Is(err, store.ErrTokenConsumed):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", err.Error(), r.URL.Path)
 		case errors.Is(err, store.ErrNonceNotFound), errors.Is(err, store.ErrNonceConsumed):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", err.Error(), r.URL.Path)

@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/revoke"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 	"golang.org/x/crypto/bcrypt"
@@ -51,11 +53,13 @@ func newTestAppMux(t *testing.T) (*http.ServeMux, *AppSvc) {
 	}
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local"})
 	al := audit.NewAuditLog(nil)
+	revSvc := revoke.NewRevSvc(st)
+	tknSvc.SetRevoker(revSvc)
 
 	adminSvc := admin.NewAdminSvc(testAdminSecretHash, tknSvc, st, al, "", 300)
 	valMw := authz.NewValMw(tknSvc, nil, "")
 
-	appSvc := NewAppSvc(st, tknSvc, al, "", 1800)
+	appSvc := NewAppSvc(st, tknSvc, revSvc, al, "", 1800)
 	appHdl := NewAppHdl(appSvc, valMw)
 	adminHdl := admin.NewAdminHdl(adminSvc, valMw, al, nil, st)
 
@@ -472,6 +476,78 @@ func TestHandleAppAuth_DeregisteredApp(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after deregister, got %d", rec.Code)
+	}
+}
+
+// A removed app's token is dead at once, and the launch-token route also
+// refuses an app that is only marked inactive (removed before the upgrade).
+func TestRemovedApp_CannotCreateLaunchTokens(t *testing.T) {
+	cases := []struct {
+		name   string
+		remove func(*AppSvc, string) error
+		want   int
+	}{
+		{"removed", func(s *AppSvc, id string) error { return s.DeregisterApp(id, "admin") }, http.StatusUnauthorized},
+		{"inactive without revocation", func(s *AppSvc, id string) error { return s.store.UpdateAppStatus(id, "inactive") }, http.StatusForbidden},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux, appSvc := newTestAppMux(t)
+			reg, err := appSvc.RegisterApp("my-app", []string{"read:data:*"}, "admin", 0)
+			if err != nil {
+				t.Fatalf("seed: %v", err)
+			}
+			tok, err := appSvc.AuthenticateApp(reg.ClientID, reg.ClientSecret)
+			if err != nil {
+				t.Fatalf("auth: %v", err)
+			}
+			create := func() int {
+				return authReq(t, mux, http.MethodPost, "/v1/app/launch-tokens", map[string]any{
+					"agent_name": "a", "orch_id": "o", "task_id": "t", "allowed_scope": []string{"read:data:x"},
+				}, tok.AccessToken).Code
+			}
+			if code := create(); code != http.StatusCreated {
+				t.Fatalf("before removal: %d", code)
+			}
+			if err := tc.remove(appSvc, reg.AppID); err != nil {
+				t.Fatalf("remove: %v", err)
+			}
+			if code := create(); code != tc.want {
+				t.Errorf("after removal: got %d, want %d", code, tc.want)
+			}
+		})
+	}
+}
+
+// failingRevoker stands for a revocation the database would not save.
+type failingRevoker struct{ fail bool }
+
+func (f *failingRevoker) Revoke(_, _ string) (int, error) {
+	if f.fail {
+		return 0, fmt.Errorf("%w: disk busy", revoke.ErrNotSaved)
+	}
+	return 1, nil
+}
+
+// The operator is told when the cancel is not permanent, and can send it again.
+func TestHandleDeregisterApp_RevocationNotSaved(t *testing.T) {
+	mux, appSvc := newTestAppMux(t)
+	tok := getAdminToken(t, mux)
+	rev := &failingRevoker{fail: true}
+	appSvc.rev = rev
+	reg, err := appSvc.RegisterApp("my-app", []string{"read:data:*"}, "admin", 0)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	remove := func() int {
+		return authReq(t, mux, http.MethodDelete, "/v1/admin/apps/"+reg.AppID, nil, tok).Code
+	}
+	if code := remove(); code != http.StatusServiceUnavailable {
+		t.Fatalf("not saved: got %d, want 503", code)
+	}
+	rev.fail = false
+	if code := remove(); code != http.StatusOK {
+		t.Errorf("retry: got %d, want 200", code)
 	}
 }
 

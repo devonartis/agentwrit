@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — removing an app now cuts it off (2026-12-23)
+
+- Removing an app revokes every token it holds, so they answer 401 and validate as not valid, also after a restart.
+- Launch tokens the app created but no agent has used are refused at `/v1/register` (401), and the launch-token route refuses a removed app.
+- `DELETE /v1/admin/apps/{id}` answers 503 `revocation_not_saved` if the cancel could not be saved; send it again.
+- Agents the app already registered keep their sessions.
+- Apps removed before upgrading are not revoked by the upgrade: their old token can create nothing, but still validates until it expires. Remove the app again to revoke it.
+
 ### Security (breaking) — the app names an agent's orchestrator and task, not the agent (2026-12-23)
 
 - `POST /v1/app/launch-tokens` now requires `orch_id` and `task_id` (1 to 128 letters, digits, dot, dash or underscore), otherwise 400.

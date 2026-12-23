@@ -140,7 +140,7 @@ func main() {
 	idSvc := identity.NewIdSvc(sqlStore, tknSvc, c.TrustDomain, auditLog, c.Audience)
 	delegSvc := deleg.NewDelegSvc(tknSvc, sqlStore, auditLog, privKey)
 	adminSvc := admin.NewAdminSvc(c.AdminSecretHash, tknSvc, sqlStore, auditLog, c.Audience, c.AdminTokenTTL)
-	appSvc := app.NewAppSvc(sqlStore, tknSvc, auditLog, c.Audience, c.AppTokenTTL)
+	appSvc := app.NewAppSvc(sqlStore, tknSvc, revSvc, auditLog, c.Audience, c.AppTokenTTL)
 
 	// Seed an operator token for development (AA_SEED_TOKENS=true). There is
 	// no seed launch token: launch tokens come only from a registered app,

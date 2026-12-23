@@ -42,6 +42,7 @@ var (
 	ErrInvalidPublicKey = errors.New("invalid Ed25519 public key")
 	ErrMissingField     = errors.New("missing required field")
 	ErrNameMismatch     = errors.New("orch_id or task_id differs from the launch token")
+	ErrAppRemoved       = errors.New("launch token: the app that created it was removed")
 )
 
 // RegisterReq contains the fields submitted by an agent in the
@@ -150,6 +151,12 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("launch token: %w", err)
+	}
+
+	// Removing an app also voids the launch tokens it has not used yet.
+	// Checked here so a refusal uses up neither the nonce nor the launch token.
+	if err := s.refuseRemovedApp(ltRec); err != nil {
+		return nil, err
 	}
 
 	// The app named the task when it created the launch token; the agent may
@@ -326,6 +333,12 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 			audit.WithOutcome("success"))
 	}
 
+	// Checked again as the last step: the app may have been removed while this
+	// registration ran, and then its token must not be handed out.
+	if err := s.refuseRemovedApp(ltRec); err != nil {
+		return nil, err
+	}
+
 	// Metrics
 	obs.ActiveAgents.Inc()
 	obs.RegistrationsTotal.WithLabelValues("success").Inc()
@@ -338,6 +351,29 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		AccessToken: issResp.AccessToken,
 		ExpiresIn:   issResp.ExpiresIn,
 	}, nil
+}
+
+// refuseRemovedApp returns [ErrAppRemoved], and records the refusal, when the
+// app that created the launch token is no longer active. A token with no app is
+// not checked. An app that cannot be looked up is refused or fails: fail closed.
+func (s *IdSvc) refuseRemovedApp(ltRec *store.LaunchTokenRecord) error {
+	if ltRec.AppID == "" {
+		return nil
+	}
+	app, err := s.store.GetAppByID(ltRec.AppID)
+	if err != nil && !errors.Is(err, store.ErrAppNotFound) {
+		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+		return fmt.Errorf("look up app: %w", err)
+	}
+	if err == nil && app.Status == "active" {
+		return nil
+	}
+	if s.auditLog != nil {
+		s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID,
+			"launch token of a removed app app_id="+ltRec.AppID, audit.WithOutcome("denied"))
+	}
+	obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+	return ErrAppRemoved
 }
 
 // launchTokenReuseLogEvery is how often a reuse of one launch token may be
