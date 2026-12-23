@@ -903,7 +903,9 @@ Update an application's scope ceiling or token TTL.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `scopes` | string[] | No | New scope ceiling |
-| `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value applies to the next launch token |
+| `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value also shortens agent tokens from launch tokens already made |
+
+A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused. Agents already registered keep their scope.
 
 **Response 200:** Updated application object.
 

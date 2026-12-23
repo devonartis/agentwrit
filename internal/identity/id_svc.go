@@ -153,12 +153,6 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		return nil, fmt.Errorf("launch token: %w", err)
 	}
 
-	// Removing an app also voids the launch tokens it has not used yet.
-	// Checked here so a refusal uses up neither the nonce nor the launch token.
-	if err := s.refuseRemovedApp(ltRec); err != nil {
-		return nil, err
-	}
-
 	// The app named the task when it created the launch token; the agent may
 	// repeat those names but not choose others. Checked before the nonce and
 	// launch token are used, so a refusal does not burn the app's invitation.
@@ -205,6 +199,15 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		obs.Warn("IDENTITY", "Register", "reserved permission requested", "scope="+reserved)
 		return nil, ErrReservedScope
+	}
+
+	// After the launch token's own limits, so the audit reason is the true one.
+	// The creating app as it is now: removal voids its unused launch tokens,
+	// and a narrowed limit binds them. Checked here so a refusal uses up
+	// neither the nonce nor the launch token.
+	app, err := s.checkApp(ltRec, req.RequestedScope)
+	if err != nil {
+		return nil, err
 	}
 
 	// Consume nonce
@@ -277,6 +280,11 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		ttl = 300
 	}
 
+	// A token_ttl lowered since the launch token was made shortens the token.
+	if app != nil && app.TokenTTL > 0 {
+		ttl = min(ttl, app.TokenTTL)
+	}
+
 	// Issue token. Registration is the only place a session starts (P0-3):
 	// the token gets a new sid and a signed session_exp, and is shortened if
 	// the launch token's max_ttl runs past the session end. Every renewal
@@ -333,9 +341,9 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 			audit.WithOutcome("success"))
 	}
 
-	// Checked again as the last step: the app may have been removed while this
-	// registration ran, and then its token must not be handed out.
-	if err := s.refuseRemovedApp(ltRec); err != nil {
+	// Checked again as the last step: the app may have been removed or narrowed
+	// while this registration ran, and then its token must not be handed out.
+	if _, err := s.checkApp(ltRec, req.RequestedScope); err != nil {
 		return nil, err
 	}
 
@@ -353,27 +361,40 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	}, nil
 }
 
-// refuseRemovedApp returns [ErrAppRemoved], and records the refusal, when the
-// app that created the launch token is no longer active. A token with no app is
-// not checked. An app that cannot be looked up is refused or fails: fail closed.
-func (s *IdSvc) refuseRemovedApp(ltRec *store.LaunchTokenRecord) error {
+// checkApp holds a registration to the current record of the app that created
+// the launch token. A launch token was checked against the app's limit when it
+// was made; the operator may have removed or narrowed the app since. It returns
+// [ErrAppRemoved] or [ErrScopeViolation] and records the refusal. A launch token
+// with no app returns (nil, nil). An app that cannot be looked up fails closed.
+func (s *IdSvc) checkApp(ltRec *store.LaunchTokenRecord, requested []string) (*store.AppRecord, error) {
 	if ltRec.AppID == "" {
-		return nil
+		return nil, nil
 	}
 	app, err := s.store.GetAppByID(ltRec.AppID)
 	if err != nil && !errors.Is(err, store.ErrAppNotFound) {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
-		return fmt.Errorf("look up app: %w", err)
+		return nil, fmt.Errorf("look up app: %w", err)
 	}
-	if err == nil && app.Status == "active" {
-		return nil
+
+	var refusal error
+	var detail string
+	switch {
+	case err != nil || app.Status != "active":
+		refusal, detail = ErrAppRemoved, "launch token of a removed app app_id="+ltRec.AppID
+	case !authz.ScopeIsSubset(requested, app.ScopeCeiling):
+		refusal = ErrScopeViolation
+		detail = fmt.Sprintf("scope violation: requested %v exceeds the app's current limit %v app_id=%s",
+			requested, app.ScopeCeiling, ltRec.AppID)
+	default:
+		return app, nil
 	}
 	if s.auditLog != nil {
-		s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID,
-			"launch token of a removed app app_id="+ltRec.AppID, audit.WithOutcome("denied"))
+		s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID, detail,
+			audit.WithOutcome("denied"))
 	}
 	obs.RegistrationsTotal.WithLabelValues("failure").Inc()
-	return ErrAppRemoved
+	obs.Warn("IDENTITY", "Register", "refused by the app's current record", "app_id="+ltRec.AppID, "err="+refusal.Error())
+	return nil, refusal
 }
 
 // launchTokenReuseLogEvery is how often a reuse of one launch token may be
