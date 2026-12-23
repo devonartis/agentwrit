@@ -4,7 +4,7 @@
 **Why:** the limit is cut because the app had too much; old invitations must not hand it out.  
 **How to run:** `uv run --no-project tests/narrowed-limit/live.py container`  
 **Expected:** every row PASS.  
-Run 2026-12-23 04:30 at commit 84c6c71.
+Run 2026-12-23 04:32 at commit 2d10f74.
 
 ## N1: two apps, both allowed to read and write
 
