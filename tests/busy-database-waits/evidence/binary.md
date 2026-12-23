@@ -1,0 +1,98 @@
+# Removing and canceling while the broker is busy: live test, binary mode
+
+**Who:** an operator, six applications and their agents, and an outside data service.  
+**What:** the operator removes applications and cancels agents while other agents keep the broker as busy as they can.  
+**Why:** an application is removed when it is no longer trusted. If being busy makes the removal fail, it can keep itself inside.  
+**How to run:** `uv run --no-project tests/busy-database-waits/live.py binary`  
+**Expected:** every removal and cancel works on the first try, nobody else waits long, and a cancel that cannot be saved says so quickly. Every row PASS.  
+Run 2026-12-23 10:17, at commit 27cbb39.
+
+## B1 [PRECONDITION]: everyone works first
+
+**Who:** Operator, six apps and their agents, an outside service  
+**Why it matters:** Nothing below means anything unless everyone really works first.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| agents signed up | 70 | 70 | PASS |
+| outside service serves them all | 70 | 70 | PASS |
+
+## B2 [ACCEPTANCE]: remove a busy app, 5 rounds
+
+**Who:** Operator; the app's agents, working nonstop  
+**Why it matters:** An app is removed when it is no longer trusted. If it can hold off its own removal by being busy, we cannot shut it out.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| round 1: tries until the removal worked (errors: none) | 1 | 1 | PASS |
+| round 1: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
+| round 2: tries until the removal worked (errors: none) | 1 | 1 | PASS |
+| round 2: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
+| round 3: tries until the removal worked (errors: none) | 1 | 1 | PASS |
+| round 3: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
+| round 4: tries until the removal worked (errors: none) | 1 | 1 | PASS |
+| round 4: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
+| round 5: tries until the removal worked (errors: none) | 1 | 1 | PASS |
+| round 5: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
+| requests by these agents that failed with a server error, of 7646 | 0 | 0 | PASS |
+| slowest removal that worked, sign-in included | under 3 s | 0.326 s | PASS |
+
+## B3 [ACCEPTANCE]: cancel at every level, 5 rounds
+
+**Who:** Operator; other agents, working nonstop  
+**Why it matters:** In an incident the operator has seconds, and each failed try is time the wrong agent is still inside.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| level token: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
+| level agent: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
+| level task: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
+| level chain: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
+| outside service refuses every canceled agent | 20 | 20 | PASS |
+| requests by the other agents that failed with a server error, of 7124 | 0 | 0 | PASS |
+| slowest cancel that worked, sign-in included | under 3 s | 0.212 s | PASS |
+
+## B4 [ACCEPTANCE]: nobody else notices
+
+**Who:** Outside service, health monitor and an auditor, asking all the time during B2 and B3  
+**Why it matters:** A fix that makes removal work by making everyone wait would only move the problem.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| good agent wrongly refused, of 992 requests | 0 | 0 | PASS |
+| longest wait for the outside service (middle value 1 ms) | under 1 s | 0.144 s | PASS |
+| health checks not answered, of 225 | 0 | 0 | PASS |
+| longest wait for the health check | under 1 s | 0.118 s | PASS |
+
+All 13 audit searches worked.
+
+Load: 8 agents, 226 to 1537 requests a second.
+
+## B5 [ACCEPTANCE]: after a broker restart
+
+**Who:** Outside service  
+**Why it matters:** A cancel that is forgotten at the next restart is not a cancel.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| agents of removed apps, and what they handed on, refused | 80 | 80 | PASS |
+| canceled agents refused | 20 | 20 | PASS |
+| the agent left alone | served | served | PASS |
+
+## B6 [ACCEPTANCE]: a cancel that really cannot be saved
+
+**Who:** Operator, while another program holds the database  
+**Why it matters:** The operator must hear quickly that it did not work, and nobody else may be held up meanwhile.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| awrit fails and says 503, not saved | True | True | PASS |
+| time until the operator hears it, sign-in included | under 3 s | 0.184 s | PASS |
+| the agent is blocked anyway | refused | refused | PASS |
+| good agent wrongly refused meanwhile, of 91 requests | 0 | 0 | PASS |
+| longest wait for the outside service meanwhile | under 1 s | 0.003 s | PASS |
+| the database is free: the operator repeats it, tries | 1 | 1 | PASS |
+| audit entries still waiting to be saved | 0 | 0 | PASS |
+| after another restart that agent is still | refused | refused | PASS |
+
+**Result: 36 of 36 passed.**
