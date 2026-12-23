@@ -86,7 +86,7 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 	}
 
 	// Check agent-level: the subject, and every agent that handed this access
-	// on. Cancelling an agent in the middle of a chain must also stop what it
+	// on. Canceling an agent in the middle of a chain must also stop what it
 	// passed further down (private #43). The chain is inside the signed token,
 	// so nothing extra is stored and the saved agent entry still works after a
 	// restart.

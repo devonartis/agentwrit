@@ -13,7 +13,7 @@ type discardRevStore struct{}
 
 func (discardRevStore) SaveRevocation(_, _ string) error { return nil }
 
-// Tokens made by real hand-offs A -> B -> C -> D: cancelling B must stop
+// Tokens made by real hand-offs A -> B -> C -> D: canceling B must stop
 // B's, C's and D's tokens at verification, and leave A's working.
 func TestDelegate_CancelMiddleAgentStopsLaterTokens(t *testing.T) {
 	delegSvc, tknSvc, st := newTestDelegSvc(t)
