@@ -284,7 +284,13 @@ func (s *AppSvc) DeregisterApp(appID string, deregisteredBy string) error {
 	s.record(audit.EventAppDeregistered, "",
 		fmt.Sprintf("app_id=%s name=%s deregistered_by=%s", appID, rec.Name, deregisteredBy),
 		audit.WithOutcome("success"))
-	if _, err := s.rev.Revoke("agent", "app:"+appID); err != nil {
+	_, err = s.rev.Revoke("agent", "app:"+appID)
+	outcome, detail := "success", "level=agent target=app:"+appID+" reason=app removed"
+	if err != nil {
+		outcome, detail = "denied", detail+" not saved"
+	}
+	s.record(audit.EventTokenRevoked, "", detail, audit.WithOutcome(outcome))
+	if err != nil {
 		return fmt.Errorf("revoke app tokens: %w", err)
 	}
 	return nil

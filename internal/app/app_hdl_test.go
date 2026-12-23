@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -515,6 +516,38 @@ func TestRemovedApp_CannotCreateLaunchTokens(t *testing.T) {
 				t.Errorf("after removal: got %d, want %d", code, tc.want)
 			}
 		})
+	}
+}
+
+// failingRevoker stands for a revocation the database would not save.
+type failingRevoker struct{ fail bool }
+
+func (f *failingRevoker) Revoke(_, _ string) (int, error) {
+	if f.fail {
+		return 0, fmt.Errorf("%w: disk busy", revoke.ErrNotSaved)
+	}
+	return 1, nil
+}
+
+// The operator is told when the cancel is not permanent, and can send it again.
+func TestHandleDeregisterApp_RevocationNotSaved(t *testing.T) {
+	mux, appSvc := newTestAppMux(t)
+	tok := getAdminToken(t, mux)
+	rev := &failingRevoker{fail: true}
+	appSvc.rev = rev
+	reg, err := appSvc.RegisterApp("my-app", []string{"read:data:*"}, "admin", 0)
+	if err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	remove := func() int {
+		return authReq(t, mux, http.MethodDelete, "/v1/admin/apps/"+reg.AppID, nil, tok).Code
+	}
+	if code := remove(); code != http.StatusServiceUnavailable {
+		t.Fatalf("not saved: got %d, want 503", code)
+	}
+	rev.fail = false
+	if code := remove(); code != http.StatusOK {
+		t.Errorf("retry: got %d, want 200", code)
 	}
 }
 

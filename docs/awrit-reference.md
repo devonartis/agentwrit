@@ -624,8 +624,6 @@ awrit app remove --id <app-id>
 
 Deregister an app (soft delete). The app record is retained for audit purposes, but the app can no longer authenticate, its tokens are revoked and its unused launch tokens register no agent. Agents it already registered keep their sessions; revoke them separately if needed.
 
-Existing agent tokens issued by this app remain valid until expiration; use `awrit revoke` if immediate token revocation is needed.
-
 **Flags:**
 
 | Flag | Type | Default | Description |
