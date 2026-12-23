@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - A `task` revocation now also cancels every token whose access passed through an agent of that task, as giver or receiver, at any depth, at once and also after a restart. Before this, a token handed on by delegation followed only the task of the agent that started the chain.
 - **A task can lose a helper.** If an agent of task A handed access to an agent of task B, revoking task B ends that help. Task A's own agents keep working and can hand the work to another agent.
-- `POST /v1/delegate` refuses a receiving agent that is revoked, or whose task is, with 403 `forbidden` and `the receiving agent or its task has been revoked`. The refusal is audited as `scope_violation`. Before this, handing access to a revoked agent answered 200 with a token that never worked.
+- `POST /v1/delegate` refuses a receiving agent that is revoked, or whose task is, with 403 `forbidden` and `the receiving agent, its task or the access being handed on has been revoked`. The refusal is audited as `scope_violation`. Before this, handing access to a revoked agent answered 200 with a token that never worked.
 - Task revocations saved, and tokens issued, before upgrading follow the same rule after it. Tokens, `awrit revoke` and `POST /v1/revoke` are unchanged.
 
 ### Security — removing an app or revoking works while the broker is busy (2026-12-23)

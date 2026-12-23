@@ -207,7 +207,10 @@ paths:
         The new token never ends later than the delegating token: a longer ttl (or
         the 60-second default) is shortened and expires_in states the real
         lifetime. Delegating to oneself or back to an agent already in the chain
-        gets 403 forbidden. An agent token that carries cnf.jkt also needs a
+        gets 403 forbidden. So does delegating to an agent that is revoked or
+        whose task is, and a request whose caller is revoked while it runs
+        ("the receiving agent, its task or the access being handed on has been
+        revoked"). An agent token that carries cnf.jkt also needs a
         key proof in the DPoP header signed with that key, checked before the
         body is read; a missing or invalid proof gets 401 with error_code
         invalid_key_proof. The new token's cnf.jkt names the receiving agent's
@@ -248,7 +251,8 @@ paths:
         - level=token: revoke specific JTI
         - level=agent: revoke all tokens for an agent, and every token handed on through it;
           with target app:<app_id>, the app's own tokens, its agents and what they handed on
-        - level=task: revoke all tokens in a task
+        - level=task: revoke all tokens of a task's agents, and every token whose access
+          passed through one of them, as giver or receiver, at any depth
         - level=chain: revoke the root agent's own token and every token handed down from it
       operationId: revokeTokens
       security:
@@ -988,7 +992,8 @@ components:
             Revocation level:
             - token: revoke a specific JTI
             - agent: revoke all tokens for an agent, and every token handed on through it
-            - task: revoke all tokens in a task
+            - task: revoke all tokens of a task's agents, and every token whose access
+              passed through one of them, as giver or receiver, at any depth
             - chain: revoke the root agent's own token and every token handed down from it
         target:
           type: string

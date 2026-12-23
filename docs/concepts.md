@@ -367,7 +367,7 @@ sequenceDiagram
 
     A->>Broker: POST /v1/delegate (key proof signed by A)<br/>{ delegate_to: B, scope: ["read:data:customers"], ttl: 60 }
 
-    Note over Broker: 1. Verify depth < 5<br/>2. Verify scope is subset<br/>(read:data:customers subset of read:data:*)<br/>3. Verify Agent B exists<br/>4. Sign delegation record<br/>5. Compute chain_hash = SHA256(chain)<br/>6. Issue token for Agent B
+    Note over Broker: 1. Verify depth < 5<br/>2. Verify scope is subset<br/>(read:data:customers subset of read:data:*)<br/>3. Verify Agent B exists<br/>4. Sign delegation record<br/>5. Verify Agent B, its task and the access<br/>handed on are not revoked<br/>6. Compute chain_hash = SHA256(chain)<br/>7. Issue token for Agent B
 
     Broker-->>A: { access_token: "jwt-for-B",<br/>delegation_chain: [{ agent: A, scope: "read:data:*",<br/>signature: "..." }], chain_hash: "sha256..." }
 

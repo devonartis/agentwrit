@@ -344,9 +344,9 @@ POST /v1/delegate
       4. Build DelegRecord: {agent, scope, delegated_at, signature}
          Signed with broker's Ed25519 key
       5. Append to delegation_chain
-      6. Compute chain_hash: SHA-256 of JSON-serialized chain
-      7. Refuse if the new token would be revoked at once: the receiver or its task is revoked
-         (internal/token/tkn_svc.go:WouldBeRevoked)
+      6. Refuse if the new token would be revoked at once: the receiver, its task or the
+         access being handed on is revoked (internal/token/tkn_svc.go:WouldBeRevoked)
+      7. Compute chain_hash: SHA-256 of JSON-serialized chain
       8. Issue new token with narrowed scope + updated chain + chain_hash,
          and cnf.jkt = thumbprint of the receiving agent's registered key
       ← Returns {access_token, expires_in, delegation_chain}
@@ -356,7 +356,7 @@ POST /v1/delegate
 
 | File | What it does |
 |------|-------------|
-| `internal/deleg/deleg_svc.go:172` | `Delegate()` — scope attenuation + chain building |
+| `internal/deleg/deleg_svc.go:175` | `Delegate()` — scope attenuation + chain building |
 | `internal/token/tkn_claims.go:47` | `DelegRecord` struct — chain entry |
 | `internal/handler/deleg_hdl.go` | `POST /v1/delegate` — HTTP handler; checks the key proof before the body |
 | `internal/authz/key_proof.go` | `KeyProofChecker` — checks the `DPoP` key proof on renew, release, delegate and validate |

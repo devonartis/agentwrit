@@ -939,7 +939,7 @@ try {
 |--------|---------|--------|
 | 400 | Invalid request (bad format, missing fields) | Verify `delegate_to` is a valid SPIFFE ID and `scope` is an array |
 | 403 | Scope escalation or widening attempted | Ensure delegated scope does not widen your scope (equal or narrower is accepted) |
-| 403 `forbidden`, "the receiving agent or its task has been revoked" | The operator revoked that agent or its task | Hand the work to an agent of another task |
+| 403 `forbidden`, "the receiving agent, its task or the access being handed on has been revoked" | The operator revoked that agent or its task, or your own access while you were calling | Hand the work to an agent of another task. If your next call answers 401, your own access was revoked |
 | 404 | Delegate agent not found in broker | Verify the agent's SPIFFE ID is correct and it has registered |
 | 401 | Your token is invalid or expired | Renew or re-register to get a fresh token |
 | 401 `invalid_key_proof` | Key proof missing or invalid | Build a fresh proof with your registered key and retry; no token was issued |

@@ -235,6 +235,8 @@ sequenceDiagram
     DS->>DS: Build DelegRecord:<br/>agent, scope, timestamp
     DS->>DS: Sign record with Ed25519 broker key
     DS->>DS: Append to delegation_chain
+    DS->>TK: WouldBeRevoked(sub=agentB, delegation_chain, ...)
+    TK-->>DS: no (yes: 403, nothing issued)
     DS->>DS: chain_hash = SHA-256(JSON(chain))
 
     DS->>TK: Issue(sub=agentB, scope=subset,<br/>delegation_chain, chain_hash, ttl=60)
