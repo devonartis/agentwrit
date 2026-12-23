@@ -6,7 +6,8 @@
 // Revocation operates at four granularity levels:
 //
 //   - token: revoke a single token by its JTI.
-//   - agent: revoke all tokens belonging to a SPIFFE agent ID.
+//   - agent: revoke all tokens belonging to a SPIFFE agent ID, and every
+//     token handed on through that agent, at any depth.
 //   - task:  revoke all tokens associated with a task_id.
 //   - chain: revoke all tokens in a delegation chain by the root delegator's agent ID.
 //
@@ -72,7 +73,8 @@ func NewRevSvc(store RevocationStore) *RevSvc {
 
 // IsRevoked checks whether the given token claims match any active
 // revocation entry. It checks all four levels in order: token (JTI),
-// agent (subject), task (task_id), and chain (root delegator agent ID).
+// agent (subject or any earlier holder in the delegation chain), task
+// (task_id), and chain (root delegator agent ID).
 // It returns true if any match is found.
 func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 	s.mu.RLock()
@@ -83,9 +85,18 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 		return true
 	}
 
-	// Check agent-level (subject = SPIFFE ID)
+	// Check agent-level: the subject, and every agent that handed this access
+	// on. Cancelling an agent in the middle of a chain must also stop what it
+	// passed further down (private #43). The chain is inside the signed token,
+	// so nothing extra is stored and the saved agent entry still works after a
+	// restart.
 	if s.agents[claims.Sub] {
 		return true
+	}
+	for _, rec := range claims.DelegChain {
+		if s.agents[rec.Agent] {
+			return true
+		}
 	}
 
 	// Check task-level

@@ -257,7 +257,7 @@ awrit revoke --level <level> --target <target>
 Revoke tokens at various granularity levels. Supports four revocation scopes:
 
 - **token** — Revoke a specific token by its JTI (JWT ID)
-- **agent** — Revoke all tokens issued to an agent (by SPIFFE ID)
+- **agent** — Revoke all tokens issued to an agent (by SPIFFE ID), and every token handed on through that agent by delegation, at any depth
 - **task** — Revoke all tokens for a specific task (by task ID)
 - **chain** — Revoke all tokens in a delegation chain rooted at a given agent
 

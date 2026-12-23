@@ -653,6 +653,8 @@ curl -X POST http://localhost:8080/v1/app/launch-tokens \
 
 Revoke tokens at one of four levels.
 
+An `agent` cancel reaches further than the agent's own tokens: every token handed on through that agent with `/v1/delegate` is cancelled too, at any depth. In a chain A → B → C, cancelling B stops B's and C's handed-on tokens; A's keeps working, and so does any token C got another way. It holds after a broker restart. A `token` cancel stops only that one token, not tokens handed on from it.
+
 **Auth:** Bearer token with `admin:revoke:*` scope
 
 **Request body:**

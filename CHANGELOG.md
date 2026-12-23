@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — cancelling an agent also stops what it handed on (2026-12-23)
+
+- An `agent` revocation now also cancels every token handed on through that agent by delegation, at any depth. Tokens held by agents above it in the chain keep working.
+- Agent revocations saved before upgrading apply the same way after it. The automatic revocation on missed heartbeats uses the same level.
+- A `token` revocation still cancels that one token only.
+
 ### Security — delegation stays inside one app (2026-12-23)
 
 - `POST /v1/delegate` refuses a receiver from another app with the same 404 as an unknown agent; the audit log records the reason.
