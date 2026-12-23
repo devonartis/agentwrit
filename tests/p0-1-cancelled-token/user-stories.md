@@ -197,7 +197,7 @@ One shell command per call: no `&&`, `;` or pipes in anything a story tells you 
   6. Developer: `ct_valid s2a`, `ct_valid s2b`, `ct_valid s2c`, `ct_valid s2f`, `ct_valid s2g` (all five must print `valid=true`).
   7. Operator: `./bin/awrit revoke --level token --target "$(ct_val jti s2a)"`.
   8. Operator: `./bin/awrit revoke --level agent --target "$(ct_val agent s2b)"`.
-  9. Operator: `./bin/awrit revoke --level task --target "$(ct_val task s2c)"`.
+  9. Operator: `./bin/awrit revoke --level task --app "$(jq -r .app_id "$CT_WORK/app.json")" --target "$(ct_val task s2c)"`.
   10. Operator: `./bin/awrit revoke --level chain --target "$(ct_val agent s2d)"`.
   11. Developer: the same five `ct_valid` commands as step 6.
   12. `ct_restart`.

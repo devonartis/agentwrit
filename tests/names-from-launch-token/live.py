@@ -191,7 +191,7 @@ def stories():
           f"{status} {body.get('orch')} {body.get('task')}")
 
     table("S4: the operator cancels one task", "Operator", "Cancelling a task must hit that task only.")
-    awrit("revoke", "--level", "task", "--target", NEWS)
+    awrit("revoke", "--level", "task", "--app", reg["app_id"], "--target", NEWS)
     check("agent on the cancelled task", 401, b.at_service()[0])
     check("agent on the other task keeps working", 200, a.at_service()[0])
 

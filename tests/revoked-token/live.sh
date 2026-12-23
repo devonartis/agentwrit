@@ -22,7 +22,7 @@ jtiof() { rt_claim "$1" jti; }
 valid() { echo "validate -> $(curl -s -X POST "$BROKER_URL/v1/token/validate" -d "$(jq -nc --arg t "$1" '{token:$t}')" | jq -c '{valid,error}')"; }
 agent() { rt_agent "$@"; keep "$TOKEN"; }
 held() { rt_held "$1"; keep "$TOKEN"; }
-revoke() { run ./bin/awrit revoke --level "$1" --target "$2"; }
+revoke() { run ./bin/awrit revoke --level "$1" --target "$2" "${@:3}"; }
 totals() { echo "totals: token_revoked_access=$(rt_count token_revoked_access) token_auth_failed=$(rt_count token_auth_failed)"; }
 door() { show POST "$1" "$2"; rt_call "$1" "$2" "${3:-}"; }
 events() { rt_events token_revoked_access --agent-id "$1"; }
@@ -72,7 +72,7 @@ s3() {
     echo "--- by token"; agent s3tok rt-orch rt-s3-tok; revoke token "$(jtiof "$TOKEN")"; use "$TOKEN" "$ID"
     echo "--- by agent"; agent s3ag rt-orch rt-s3-ag; revoke agent "$ID"; use "$TOKEN" "$ID"
     echo "--- by task, two agents"; agent s3t1 rt-orch rt-s3-task; local t1="$TOKEN" i1="$ID"; agent s3t2 rt-orch rt-s3-task
-    revoke task rt-s3-task; use "$t1" "$i1"; use "$TOKEN" "$ID"
+    revoke task rt-s3-task --app "$(jq -r .app_id "$RT_WORK/app.json")"; use "$t1" "$i1"; use "$TOKEN" "$ID"
     echo "--- by chain: A hands work to B"
     run rt_client agent "a-$MODE"; run rt_client agent "b-$MODE"
     run rt_client delegate "a-$MODE" --to "b-$MODE" --scope "read:data:*" --as "handed-$MODE"
