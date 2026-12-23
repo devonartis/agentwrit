@@ -34,12 +34,10 @@ import (
 //   - The whole address in htu is compared (scheme, host, port, path; not the
 //     query or fragment). An agent now sends proofs to outside services, and a
 //     dishonest one must not be able to use such a proof on the broker.
-//   - With no AA_PUBLIC_URL the broker's own routes accept a proof that names
-//     any loopback host, whatever its scheme or port, because a container
-//     cannot know the port it is published on. This is not proof that the
-//     broker is only reachable locally: agents naming a remote address are
-//     refused, and remote deployments must set AA_PUBLIC_URL. A service the
-//     agent reaches on a loopback address could reuse its proof here.
+//   - With no AA_PUBLIC_URL the broker's own routes accept a proof naming a
+//     loopback host on the broker's scheme and listen port. Another service
+//     on the same machine has another port, so its proofs are refused.
+//     Remote agents, and a remapped or proxied port, need AA_PUBLIC_URL.
 //   - Tokens without cnf (operator, app, and agent tokens issued before
 //     P0-2) get ErrNoKeyBinding; the route decides what that means (D4).
 const (
@@ -101,14 +99,21 @@ type KeyProofChecker struct {
 	seen     ProofIDStore
 	auditLog AuditRecorder
 	now      func() time.Time
-	public   *url.URL // AA_PUBLIC_URL; nil = loopback only
+	public   *url.URL // AA_PUBLIC_URL, or LocalAddress when unset; nil refuses all
 }
 
 // NewKeyProofChecker is called once at broker start (cmd/broker/main.go)
 // with the store, the audit log and time.Now; tests pass a fixed clock.
-// auditLog may be nil (tests only). public is AA_PUBLIC_URL, nil when unset.
+// auditLog may be nil (tests only). public is AA_PUBLIC_URL, or LocalAddress
+// when that is unset.
 func NewKeyProofChecker(seen ProofIDStore, auditLog AuditRecorder, now func() time.Time, public *url.URL) *KeyProofChecker {
 	return &KeyProofChecker{seen: seen, auditLog: auditLog, now: now, public: public}
+}
+
+// LocalAddress stands for "no AA_PUBLIC_URL": any loopback host, on the
+// broker's own scheme and listen port. The missing host is what marks it.
+func LocalAddress(scheme, port string) *url.URL {
+	return &url.URL{Scheme: scheme, Host: ":" + port}
 }
 
 // Check verifies the proof in r against the token's cnf.jkt, the request's
@@ -165,26 +170,32 @@ func (c *KeyProofChecker) refused(err error, claims *token.TknClaims, route stri
 
 // isBrokerAddress reports whether htu names route on this broker.
 func (c *KeyProofChecker) isBrokerAddress(u *url.URL, route string) bool {
-	if c.public != nil {
+	if c.public == nil {
+		return false
+	}
+	if c.public.Hostname() != "" {
 		return sameAddress(u, c.public, strings.TrimSuffix(c.public.Path, "/")+route)
 	}
 	host := u.Hostname()
 	ip := net.ParseIP(host)
-	return (strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())) && u.Path == route
+	return (strings.EqualFold(host, "localhost") || (ip != nil && ip.IsLoopback())) &&
+		strings.EqualFold(u.Scheme, c.public.Scheme) && portOf(u) == c.public.Port() && u.Path == route
+}
+
+// portOf is the port a URL names; an omitted port is the scheme's default.
+func portOf(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
 }
 
 // sameAddress compares scheme, host, port and path as RFC 9449 does for htu:
-// query and fragment are ignored, an omitted port is the scheme's default.
+// query and fragment are ignored.
 func sameAddress(got, want *url.URL, wantPath string) bool {
-	port := func(u *url.URL) string {
-		if p := u.Port(); p != "" {
-			return p
-		}
-		if strings.EqualFold(u.Scheme, "https") {
-			return "443"
-		}
-		return "80"
-	}
 	path := func(p string) string {
 		if p == "" {
 			return "/"
@@ -192,7 +203,7 @@ func sameAddress(got, want *url.URL, wantPath string) bool {
 		return p
 	}
 	return strings.EqualFold(got.Scheme, want.Scheme) && strings.EqualFold(got.Hostname(), want.Hostname()) &&
-		port(got) == port(want) && path(got.Path) == path(wantPath)
+		portOf(got) == portOf(want) && path(got.Path) == path(wantPath)
 }
 
 // check runs the checks of plan 1b in order and returns the first failure.

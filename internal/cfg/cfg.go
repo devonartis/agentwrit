@@ -24,7 +24,7 @@
 //	AA_TLS_CLIENT_CA – path to client CA certificate PEM file (mtls only)
 //	AA_AUDIENCE      – expected token audience claim        (empty = skip — operator opt-in)
 //	AA_PUBLIC_URL    – address agents use to reach the broker; a key proof must name it
-//	                   (empty = only localhost, 127.0.0.1 and ::1 are accepted)
+//	                   (empty = localhost, 127.0.0.1 or ::1 on the listen port only)
 //	AA_APP_TOKEN_TTL – app JWT TTL in seconds              (default 1800 / 30 min)
 //	AA_ADMIN_TOKEN_TTL – admin JWT TTL in seconds          (default 300 / 5 min)
 //	AA_MAX_SESSION_TTL – hard end of an agent session, seconds after registration

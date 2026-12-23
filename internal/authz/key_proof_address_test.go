@@ -46,7 +46,9 @@ func TestKeyProofBrokerAddress(t *testing.T) {
 		ok     bool
 	}{
 		{"unset: localhost", "", "http://localhost:8080/v1/token/release", true},
-		{"unset: 127.0.0.1", "", "http://127.0.0.1:9999/v1/token/release", true},
+		{"unset: 127.0.0.1", "", "http://127.0.0.1:8080/v1/token/release", true},
+		{"unset: another local port", "", "http://localhost:9999/v1/token/release", false},
+		{"unset: other scheme", "", "https://localhost:8080/v1/token/release", false},
 		{"unset: ::1", "", "http://[::1]:8080/v1/token/release", true},
 		{"unset: another host", "", "https://bad.example/v1/token/release", false},
 		{"unset: localhost look-alike", "", "http://localhost.bad.example/v1/token/release", false},
@@ -61,7 +63,7 @@ func TestKeyProofBrokerAddress(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			var public *url.URL
+			public := LocalAddress("http", "8080")
 			if tc.public != "" {
 				public = mustURL(t, tc.public)
 			}

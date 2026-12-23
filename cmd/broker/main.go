@@ -152,12 +152,18 @@ func main() {
 	// Middleware
 	valMw := authz.NewValMw(tknSvc, auditLog, c.Audience)
 
-	// Proof of the agent's key on renew, release and delegate (P0-2). One
-	// checker for the three routes, so a proof id used on one is used on all.
-	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now, c.PublicURL)
-	if c.PublicURL == nil {
-		obs.Warn("BROKER", "main", "AA_PUBLIC_URL is not set: agents can renew, release and delegate only through localhost, 127.0.0.1 or ::1")
+	// Proof of the agent's key on renew, release, delegate (P0-2) and validate
+	// (P2-1). One checker, so a proof id used on one route is used on all.
+	public := c.PublicURL
+	if public == nil {
+		scheme := "http"
+		if c.TLSMode == "tls" || c.TLSMode == "mtls" {
+			scheme = "https"
+		}
+		public = authz.LocalAddress(scheme, c.Port)
+		obs.Warn("BROKER", "main", "AA_PUBLIC_URL is not set: agents can renew, release and delegate only through localhost, 127.0.0.1 or ::1 on port "+c.Port)
 	}
+	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now, public)
 
 	// Handlers
 	challengeHdl := handler.NewChallengeHdl(sqlStore)

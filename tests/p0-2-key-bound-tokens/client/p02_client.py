@@ -511,7 +511,9 @@ class Broker:
     ) -> Answer:
         headers: dict[str, str] = {}
         if bearer is not None:
-            headers["Authorization"] = f"Bearer {bearer}"
+            # key-bound (agent) tokens travel as DPoP, app tokens as Bearer (P2-1)
+            scheme = "DPoP" if cnf_jkt(jwt_claims(bearer)) else "Bearer"
+            headers["Authorization"] = f"{scheme} {bearer}"
         if proof is not None:
             headers["DPoP"] = proof
         try:
@@ -572,7 +574,18 @@ class Broker:
     # -- agent and outside-service calls
 
     def validate(self, token: str) -> Answer:
-        return self.request("POST", "/v1/token/validate", body={"token": token})
+        """As an outside service: the token, plus the agent's proof when this work folder
+        holds the key the token names (P2-1). A thief's folder has no key, so no proof."""
+        body = {"token": token}
+        jkt = cnf_jkt(jwt_claims(token))
+        if jkt and self.ws:
+            for h in self.ws.holdings():
+                key = self.ws.key(h.key_name)
+                if key and key.fingerprint == jkt:
+                    url = "https://service.test/data"
+                    body |= {"proof": make_proof(key, "GET", url, token), "method": "GET", "url": url}
+                    break
+        return self.request("POST", "/v1/token/validate", body=body)
 
     def health(self) -> Answer:
         return self.request("GET", "/v1/health")
@@ -914,7 +927,7 @@ class Actions:
 
     def service(self, name: str, which: str = "current", expect: str | None = None) -> None:
         """A separate service that trusts AgentWrit: accepts a token only if validate says valid
-        and its scope covers read:data:*. It does not ask for proofs (that is P2-1)."""
+        and its scope covers read:data:*. It passes validate the agent's proof (P2-1)."""
         h = self.ws.need_holding(name)
         if which == "previous":
             if not h.history:
