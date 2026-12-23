@@ -97,6 +97,7 @@ func startBroker(t *testing.T, dbPath string, signing ed25519.PrivateKey) *broke
 	mux.Handle("POST /v1/token/validate", handler.NewValHdl(tkn, revs, proofs))
 	mux.Handle("POST /v1/token/renew", mw.Wrap(handler.NewRenewHdl(tkn, nil, proofs)))
 	mux.Handle("POST /v1/delegate", mw.Wrap(handler.NewDelegHdl(deleg.NewDelegSvc(tkn, st, nil, signing), proofs)))
+	mux.Handle("POST /v1/revoke", mw.Wrap(mw.RequireScope("admin:revoke:*", handler.NewRevokeHdl(revs, nil))))
 	return &broker{
 		h: mux, tkn: tkn, revs: revs, st: st, saves: saves, dbPath: dbPath, signing: signing,
 		apps: app.NewAppSvc(st, tkn, revs, nil, "", 1800),
@@ -136,6 +137,12 @@ type agent struct {
 
 func (b *broker) agent(t *testing.T, appID string) agent {
 	t.Helper()
+	return b.agentOn(t, appID, "task")
+}
+
+// agentOn registers an agent of the app on the named task.
+func (b *broker) agentOn(t *testing.T, appID, task string) agent {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -147,7 +154,7 @@ func (b *broker) agent(t *testing.T, appID string) agent {
 	}
 	lt := "lt-" + nonce
 	if err := b.st.SaveLaunchToken(store.LaunchTokenRecord{
-		Token: lt, AgentName: "a", OrchID: "orch", TaskID: "task", AppID: appID,
+		Token: lt, AgentName: "a", OrchID: "orch", TaskID: task, AppID: appID,
 		AllowedScope: []string{"read:data:*"}, MaxTTL: 300, ExpiresAt: time.Now().Add(30 * time.Second),
 	}); err != nil {
 		t.Fatal(err)
@@ -174,11 +181,16 @@ func (b *broker) post(path, body, auth, proof string) *httptest.ResponseRecorder
 	return rec
 }
 
+// proof is a fresh proof of a's key for a POST to the broker.
+func (b *broker) proof(a agent, path string) string {
+	return keyprooftest.New(a.priv, http.MethodPost, brokerURL+path, a.tok, time.Now())
+}
+
 // asAgent calls a broker route with the agent's token and a fresh proof. It
 // returns the status and the new token, if the answer holds one.
 func (b *broker) asAgent(t *testing.T, a agent, path, body string) (int, string) {
 	t.Helper()
-	rec := b.post(path, body, a.tok, keyprooftest.New(a.priv, http.MethodPost, brokerURL+path, a.tok, time.Now()))
+	rec := b.post(path, body, a.tok, b.proof(a, path))
 	var out struct {
 		AccessToken string `json:"access_token"`
 	}
