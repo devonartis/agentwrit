@@ -18,7 +18,7 @@ var revokeTarget string
 
 // revokeCmd revokes broker tokens at a specified granularity level.
 // Supported levels: token (by JTI), agent (by SPIFFE ID, with what it handed on), task (by task ID),
-// chain (all tokens in a delegation chain rooted at the given agent).
+// chain (the given agent's own token and every token handed down from it).
 var revokeCmd = &cobra.Command{
 	Use:   "revoke",
 	Short: "Revoke tokens (token, agent, task, or chain level)",

@@ -103,7 +103,7 @@ If something goes wrong, you can kill the token immediately — before it expire
 - **Token** — kill one specific credential by its JTI
 - **Agent** — kill everything one agent holds, by its SPIFFE ID
 - **Task** — kill everything associated with a task, across all agents
-- **Chain** — kill everything in a delegation tree, from the root delegator down
+- **Chain** — kill the root delegator's own token and every token handed down from it
 
 Revocation is checked on every authenticated request. A revoked token gets rejected even if it hasn't expired yet.
 

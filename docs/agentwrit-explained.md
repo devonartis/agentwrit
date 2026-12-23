@@ -142,7 +142,7 @@ Before you go further, a few things AgentWrit explicitly does not do:
 API keys are permanent, usually over-permissioned, and shared across multiple agents — so when one leaks, you rotate the key and take down every agent that depends on it. AgentWrit tokens expire on a configurable TTL, are scoped to a specific task, and can be revoked individually. The revocation takes effect on the next request. No rotation, no collateral damage.
 
 **"What if an agent is compromised?"**
-The operator revokes it. One API call cancels the specific token, the specific agent, all agents on a task, or an entire delegation chain — four levels of surgical revocation, matched to the blast radius. Every subsequent validation request for the revoked credential is rejected. No key rotation, no downtime for other agents.
+The operator revokes it. One API call cancels the specific token, the specific agent, all agents on a task, or a root agent and everything it handed down — four levels of surgical revocation, matched to the blast radius. Every subsequent validation request for the revoked credential is rejected. No key rotation, no downtime for other agents.
 
 **"Can a developer give an agent more access than they should?"**
 No. The platform team sets the scope ceiling when registering the application. When the developer's code requests a launch token, the broker checks every requested scope against that ceiling. If any scope exceeds it, the request is rejected before the launch token is created.

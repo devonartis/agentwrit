@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a chain cancel also stops the agent at the root (2026-12-23)
+
+- A `chain` revocation now also cancels the named agent's own token, not only the tokens handed down from it.
+- If the named agent is in the middle of a delegation chain, this cancels its own registration token and what it handed on from it, not what it was handed or passed on from that. Use `agent` level for those.
+- Chain revocations saved before upgrading apply the same way after it.
+
 ### Security — cancelling an agent also stops what it handed on (2026-12-23)
 
 - An `agent` revocation now also cancels every token handed on through that agent by delegation, at any depth. Tokens held by agents above it in the chain keep working.

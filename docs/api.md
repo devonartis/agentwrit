@@ -655,6 +655,8 @@ Revoke tokens at one of four levels.
 
 An `agent` cancel reaches further than the agent's own tokens: every token handed on through that agent with `/v1/delegate` is cancelled too, at any depth. In a chain A → B → C, cancelling B stops B's and C's handed-on tokens; A's keeps working, and so does any token C got another way. It holds after a broker restart. A `token` cancel stops only that one token, not tokens handed on from it.
 
+A `chain` cancel stops the tree that starts at the target agent's own access: that agent's own token and every token whose delegation chain starts with it. Other agents' own registration tokens keep working, and so does a token the target was handed by another agent. If the target is in the middle of a chain A → B → C (cancel B), only B's own registration token and what B handed on from it are stopped; what A handed to B, and what B passed to C from that, keep working. To stop those, use `agent`, which covers everything `chain` covers and more.
+
 **Auth:** Bearer token with `admin:revoke:*` scope
 
 **Request body:**
@@ -662,7 +664,7 @@ An `agent` cancel reaches further than the agent's own tokens: every token hande
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `level` | string | Yes | One of: `token`, `agent`, `task`, `chain` |
-| `target` | string | Yes | JTI, SPIFFE ID, task ID, or root delegator agent ID |
+| `target` | string | Yes | JTI (`token`), SPIFFE ID (`agent`), task ID (`task`), or root delegator agent ID (`chain`) |
 
 **Response 200:**
 

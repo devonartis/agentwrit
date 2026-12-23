@@ -240,7 +240,7 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 - **Token-level:** Your specific token's JTI was revoked.
 - **Agent-level:** All tokens for your SPIFFE agent ID were revoked, or an agent earlier in your token's delegation chain was.
 - **Task-level:** All tokens for your task were revoked.
-- **Chain-level:** The delegation chain root was revoked (if your token was delegated).
+- **Chain-level:** The root of your token's delegation chain was revoked. For a token that was not delegated, the root is your own agent.
 
 **Fix:** You cannot unrevoke a token. Re-acquire a fresh token by re-registering:
 

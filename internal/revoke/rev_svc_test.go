@@ -170,20 +170,54 @@ func TestIsRevoked_Chain(t *testing.T) {
 	}
 }
 
-func TestIsRevoked_ChainDoesNotAffectNonDelegated(t *testing.T) {
-	svc := NewRevSvc(nopRevStore{})
-	rootAgent := "spiffe://example/agent/root"
-
-	// A non-delegated token from the same agent should NOT be caught by chain revocation.
-	claims := &token.TknClaims{
-		Jti: "direct-jti",
-		Sub: rootAgent,
+// A chain cancel stops the tree that starts at the target's own access: the
+// target's own token and everything handed down from it (private #27).
+func TestIsRevoked_ChainTree(t *testing.T) {
+	const a, b, c, e = "agent-a", "agent-b", "agent-c", "agent-e"
+	rec := func(agents ...string) []token.DelegRecord {
+		out := make([]token.DelegRecord, len(agents))
+		for i, ag := range agents {
+			out[i] = token.DelegRecord{Agent: ag, Scope: []string{"read:res:*"}, DelegatedAt: time.Now()}
+		}
+		return out
 	}
 
-	_, _ = svc.Revoke("chain", rootAgent) //nolint:errcheck // test setup
+	tests := []struct {
+		name   string
+		target string
+		sub    string
+		chain  []token.DelegRecord
+		want   bool
+	}{
+		{"root's own token", a, a, nil, true},
+		{"handed on by the root", a, b, rec(a), true},
+		{"two hops from the root", a, c, rec(a, b), true},
+		{"unrelated agent", a, e, nil, false},
+		{"received by the target from another agent", a, a, rec(e), false},
+		{"downstream agent's own token", a, b, nil, false},
+		{"middle target: its own token", b, b, nil, true},
+		{"middle target: handed on from its own token", b, c, rec(b), true},
+		{"middle target: what it was given", b, b, rec(a), false},
+		{"middle target: what it passed on from that", b, c, rec(a, b), false},
+		{"middle target: the root above it", b, a, nil, false},
+	}
 
-	if svc.IsRevoked(claims) {
-		t.Fatal("non-delegated token should not be affected by chain revocation")
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := &token.TknClaims{Jti: "j", Sub: tc.sub, DelegChain: tc.chain}
+
+			live := NewRevSvc(nopRevStore{})
+			_, _ = live.Revoke("chain", tc.target) //nolint:errcheck // test setup
+			if got := live.IsRevoked(claims); got != tc.want {
+				t.Errorf("after cancel: IsRevoked = %v, want %v", got, tc.want)
+			}
+
+			restarted := NewRevSvc(nopRevStore{})
+			restarted.LoadFromEntries([]struct{ Level, Target string }{{"chain", tc.target}})
+			if got := restarted.IsRevoked(claims); got != tc.want {
+				t.Errorf("after reload: IsRevoked = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

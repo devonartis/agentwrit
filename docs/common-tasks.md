@@ -1422,7 +1422,7 @@ except requests.exceptions.RequestException as e:
 
 AgentWrit provides four revocation levels, each with a different blast radius. Use the narrowest level that addresses the incident.
 
-**What's happening:** Revocation is cryptographically verified: revoked tokens are immediately rejected on the next validation. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one task, or an entire delegation chain.
+**What's happening:** Revocation is cryptographically verified: revoked tokens are immediately rejected on the next validation. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one task, or a root agent's token and everything handed down from it.
 
 **Using awrit (recommended):**
 
@@ -1438,7 +1438,7 @@ awrit revoke --level agent --target spiffe://agentwrit.local/agent/orch/task/ins
 # Task-level: revoke all tokens for a task
 awrit revoke --level task --target task-001
 
-# Chain-level: revoke an entire delegation chain
+# Chain-level: revoke a root agent's own token and every token handed down from it
 awrit revoke --level chain --target spiffe://agentwrit.local/agent/orch/task/instance
 ```
 
@@ -1542,7 +1542,7 @@ ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
-# Revoke entire delegation chain rooted at this agent
+# Revoke this root agent's own token and every token handed down from it
 curl -s -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
@@ -1617,7 +1617,7 @@ try:
 except ValueError as e:
     print(f"✗ Revocation failed: {e}")
 
-# Example: revoke entire delegation chain
+# Example: revoke a root agent's token and everything handed down from it
 try:
     result = revoke_tokens(
         BROKER,
