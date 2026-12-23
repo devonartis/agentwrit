@@ -153,7 +153,8 @@ func (s *AppSvc) RegisterApp(name string, scopes []string, createdBy string, tok
 	}
 
 	s.record(audit.EventAppRegistered, "",
-		fmt.Sprintf("app=%s client_id=%s scopes=%v token_ttl=%d", name, clientID, scopes, ttl),
+		fmt.Sprintf("app=%s client_id=%s scopes=%s token_ttl=%d",
+			audit.Value(name), audit.Value(clientID), audit.Values(scopes, " "), ttl),
 		audit.WithOutcome("success"))
 
 	return &RegisterAppResp{
@@ -172,7 +173,7 @@ func (s *AppSvc) AuthenticateApp(clientID, clientSecret string) (*token.IssueRes
 	rec, err := s.store.GetAppByClientID(clientID)
 	if errors.Is(err, store.ErrAppNotFound) {
 		s.record(audit.EventAppAuthFailed, "",
-			fmt.Sprintf("client_id=%s reason=unknown_client_id", clientID),
+			fmt.Sprintf("client_id=%s reason=unknown_client_id", audit.Value(clientID)),
 			audit.WithOutcome("denied"))
 		return nil, ErrInvalidCredentials
 	}
@@ -182,14 +183,14 @@ func (s *AppSvc) AuthenticateApp(clientID, clientSecret string) (*token.IssueRes
 
 	if rec.Status != "active" {
 		s.record(audit.EventAppAuthFailed, "",
-			fmt.Sprintf("client_id=%s reason=app_inactive", clientID),
+			fmt.Sprintf("client_id=%s reason=app_inactive", audit.Value(clientID)),
 			audit.WithOutcome("denied"))
 		return nil, ErrInvalidCredentials
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(rec.ClientSecretHash), []byte(clientSecret)); err != nil {
 		s.record(audit.EventAppAuthFailed, "",
-			fmt.Sprintf("client_id=%s reason=wrong_secret", clientID),
+			fmt.Sprintf("client_id=%s reason=wrong_secret", audit.Value(clientID)),
 			audit.WithOutcome("denied"))
 		return nil, ErrInvalidCredentials
 	}
@@ -210,7 +211,7 @@ func (s *AppSvc) AuthenticateApp(clientID, clientSecret string) (*token.IssueRes
 	}
 
 	s.record(audit.EventAppAuthenticated, "",
-		fmt.Sprintf("client_id=%s app_id=%s", clientID, rec.AppID),
+		fmt.Sprintf("client_id=%s app_id=%s", audit.Value(clientID), rec.AppID),
 		audit.WithOutcome("success"))
 
 	return resp, nil
@@ -236,7 +237,7 @@ func (s *AppSvc) UpdateApp(appID string, newScopes []string, updatedBy string) e
 		return err
 	}
 	s.record(audit.EventAppUpdated, "",
-		fmt.Sprintf("app_id=%s scopes=%v updated_by=%s", appID, newScopes, updatedBy),
+		fmt.Sprintf("app_id=%s scopes=%s updated_by=%s", audit.Value(appID), audit.Values(newScopes, " "), audit.Value(updatedBy)),
 		audit.WithOutcome("success"))
 	return nil
 }
@@ -261,7 +262,7 @@ func (s *AppSvc) UpdateAppTTL(appID string, newTTL int, updatedBy string) error 
 	}
 
 	s.record(audit.EventAppUpdated, "",
-		fmt.Sprintf("app_id=%s token_ttl=%d->%d updated_by=%s", appID, oldTTL, newTTL, updatedBy),
+		fmt.Sprintf("app_id=%s token_ttl=%d->%d updated_by=%s", audit.Value(appID), oldTTL, newTTL, audit.Value(updatedBy)),
 		audit.WithOutcome("success"))
 	return nil
 }
@@ -282,10 +283,11 @@ func (s *AppSvc) DeregisterApp(appID string, deregisteredBy string) error {
 		return err
 	}
 	s.record(audit.EventAppDeregistered, "",
-		fmt.Sprintf("app_id=%s name=%s deregistered_by=%s", appID, rec.Name, deregisteredBy),
+		fmt.Sprintf("app_id=%s name=%s deregistered_by=%s",
+			audit.Value(appID), audit.Value(rec.Name), audit.Value(deregisteredBy)),
 		audit.WithOutcome("success"))
 	_, err = s.rev.Revoke("agent", "app:"+appID)
-	outcome, detail := "success", "level=agent target=app:"+appID+" reason=app removed"
+	outcome, detail := "success", "level=agent target="+audit.Value("app:"+appID)+" reason=app removed"
 	if err != nil {
 		outcome, detail = "denied", detail+" not saved"
 	}

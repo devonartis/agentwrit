@@ -163,7 +163,7 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	if !strings.HasPrefix(claims.Sub, "app:") {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
-				fmt.Sprintf("launch token denied for caller=%s reason=not an app", claims.Sub),
+				fmt.Sprintf("launch token denied for caller=%s reason=not an app", audit.Value(claims.Sub)),
 				audit.WithOutcome("denied"))
 		}
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
@@ -187,7 +187,7 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
 				fmt.Sprintf("launch token denied for agent=%s by=%s reason=reserved permission %q",
-					req.AgentName, claims.Sub, reserved),
+					audit.Value(req.AgentName), audit.Value(claims.Sub), reserved),
 				audit.WithOutcome("denied"))
 		}
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
@@ -209,7 +209,7 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	if appRec.Status != "active" {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
-				fmt.Sprintf("launch token denied for caller=%s reason=app removed", claims.Sub),
+				fmt.Sprintf("launch token denied for caller=%s reason=app removed", audit.Value(claims.Sub)),
 				audit.WithOutcome("denied"))
 		}
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "app has been removed", r.URL.Path)
@@ -218,7 +218,8 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	if !authz.ScopeIsSubset(req.AllowedScope, appRec.ScopeCeiling) {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventScopeCeilingExceeded, claims.Sub, "", "",
-				fmt.Sprintf("app=%s requested=%v ceiling=%v", appID, req.AllowedScope, appRec.ScopeCeiling),
+				fmt.Sprintf("app=%s requested=%s ceiling=%s",
+					audit.Value(appID), audit.Values(req.AllowedScope, " "), audit.Values(appRec.ScopeCeiling, " ")),
 				audit.WithOutcome("denied"))
 		}
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
@@ -234,7 +235,7 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
 				fmt.Sprintf("launch token denied for agent=%s by=%s reason=%s",
-					req.AgentName, claims.Sub, err.Error()),
+					audit.Value(req.AgentName), audit.Value(claims.Sub), err.Error()),
 				audit.WithOutcome("denied"))
 		}
 		switch {

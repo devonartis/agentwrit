@@ -66,7 +66,7 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 		authHeader := r.Header.Get("Authorization")
 		if authHeader == "" {
 			if m.auditLog != nil {
-				m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "missing authorization header | path="+r.URL.Path,
+				m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "missing authorization header | path="+audit.Value(r.URL.Path),
 					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 			}
 			problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "missing authorization header", r.URL.Path)
@@ -76,7 +76,7 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 		scheme, tokenStr := splitAuthorization(authHeader)
 		if scheme == "" {
 			if m.auditLog != nil {
-				m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "invalid authorization scheme | path="+r.URL.Path,
+				m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "invalid authorization scheme | path="+audit.Value(r.URL.Path),
 					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 			}
 			problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "invalid authorization scheme", r.URL.Path)
@@ -88,10 +88,10 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 			if m.auditLog != nil {
 				var revoked *token.RevokedError
 				if errors.As(err, &revoked) {
-					m.auditLog.Record(audit.EventTokenRevokedAccess, revoked.Sub, revoked.TaskId, revoked.OrchId, "revoked token used | path="+r.URL.Path,
+					m.auditLog.Record(audit.EventTokenRevokedAccess, revoked.Sub, revoked.TaskId, revoked.OrchId, "revoked token used | path="+audit.Value(r.URL.Path),
 						audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 				} else {
-					m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "token verification failed: "+err.Error()+" | path="+r.URL.Path,
+					m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "token verification failed: "+err.Error()+" | path="+audit.Value(r.URL.Path),
 						audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 				}
 			}
@@ -104,7 +104,7 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 		if want := schemeFor(claims); scheme != want {
 			if m.auditLog != nil {
 				m.auditLog.Record(audit.EventTokenAuthFailed, claims.Sub, claims.TaskId, claims.OrchId,
-					"invalid authorization scheme | expected="+want+" | path="+r.URL.Path,
+					"invalid authorization scheme | expected="+want+" | path="+audit.Value(r.URL.Path),
 					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 			}
 			if want == schemeDPoP {
@@ -118,7 +118,7 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 		if m.audience != "" && !containsAudience(claims.Aud, m.audience) {
 			if m.auditLog != nil {
 				m.auditLog.Record(audit.EventTokenAuthFailed, claims.Sub, claims.TaskId, claims.OrchId,
-					"audience mismatch | expected="+m.audience+" | path="+r.URL.Path,
+					"audience mismatch | expected="+m.audience+" | path="+audit.Value(r.URL.Path),
 					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 			}
 			problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "token audience mismatch", r.URL.Path)
@@ -177,7 +177,7 @@ func (m *ValMw) RequireScope(scope string, next http.Handler) http.Handler {
 			}
 			if m.auditLog != nil {
 				m.auditLog.Record(audit.EventScopeViolation, claims.Sub, claims.TaskId, claims.OrchId,
-					"scope_violation | required="+scope+" | actual="+strings.Join(claims.Scope, ",")+" | path="+r.URL.Path+reason,
+					"scope_violation | required="+scope+" | actual="+audit.Values(claims.Scope, ",")+" | path="+audit.Value(r.URL.Path)+reason,
 					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 			}
 			problemdetails.WriteProblem(r.Context(), w, 403, "insufficient_scope", "token lacks required scope: "+scope, r.URL.Path)
@@ -212,7 +212,7 @@ func (m *ValMw) RequireAnyScope(scopes []string, next http.Handler) http.Handler
 		if m.auditLog != nil {
 			m.auditLog.Record(audit.EventScopeViolation, claims.Sub, claims.TaskId, claims.OrchId,
 				fmt.Sprintf("scope_violation | required_any=%v | actual=%s | path=%s",
-					scopes, strings.Join(claims.Scope, ","), r.URL.Path),
+					scopes, audit.Values(claims.Scope, ","), audit.Value(r.URL.Path)),
 				audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 		}
 		problemdetails.WriteProblem(r.Context(), w, 403, "insufficient_scope",

@@ -751,7 +751,7 @@ Each `AuditEvent`:
 | `agent_id` | string | Agent SPIFFE ID (if applicable) |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
-| `detail` | string | Human-readable description (PII-sanitized) |
+| `detail` | string | Human-readable description (PII-sanitized). Values the caller chose may appear in quotes, see below |
 | `resource` | string | Target resource path (e.g. API endpoint) |
 | `outcome` | string | Event outcome: `success` or `denied` |
 | `deleg_depth` | int | Delegation chain depth (0 = direct) |
@@ -759,6 +759,8 @@ Each `AuditEvent`:
 | `bytes_transferred` | int | Bytes transferred (for metered operations) |
 | `hash` | string | SHA-256 hex hash of this event |
 | `prev_hash` | string | SHA-256 hex hash of the previous event |
+
+**Caller-chosen text.** A name, permission, client id, revoke target, delegation target or request path is written as it is when it holds only letters, digits and `. _ - : / * @` and does not end in `:`. Otherwise it is written as a quoted ASCII string with backslash escapes (for example `agent="data reader"`), so that it cannot be read as part of the broker's own words. Treat everything between the quotes as the caller's text. Unprintable characters and invalid UTF-8 in `detail`, `agent_id`, `task_id`, `orch_id` and `resource` are written as escapes. Events saved by earlier versions are not rewritten.
 
 The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
