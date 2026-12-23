@@ -259,7 +259,7 @@ flowchart TB
 | Level | When to Use | Target |
 |-------|-------------|--------|
 | **Token** | Single credential stolen or leaked | The token's JTI |
-| **Agent** | Agent instance compromised (prompt injection, exploit) | The agent's SPIFFE ID |
+| **Agent** | Agent instance compromised (prompt injection, exploit); also stops what it handed on | The agent's SPIFFE ID |
 | **Task** | Entire task is suspect (data poisoning, wrong inputs) | The task_id |
 | **Chain** | Delegation chain exploited (privilege escalation) | The root delegator's agent ID |
 

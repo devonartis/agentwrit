@@ -262,7 +262,7 @@ export AACTL_ADMIN_SECRET="your-secret"
 
 awrit init                                         # Generate broker config
 awrit app register --name my-pipeline --scopes "read:data:*"  # Register an app
-awrit revoke --level agent --target <agent-id>     # Revoke all agent tokens
+awrit revoke --level agent --target <agent-id>     # Revoke an agent, and what it handed on
 awrit audit events --outcome denied --limit 20     # Query audit trail
 ```
 
