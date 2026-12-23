@@ -8,9 +8,9 @@ This replaces one line of the earlier `tests/removed-app/` stories (R7), where a
 
 | Prerequisite | Purpose | Smoke test story | Status |
 |---|---|---|---|
-| Docker with compose | Container mode | A1 | NOT VERIFIED |
-| Compiled `./bin/broker`, `./bin/awrit`, `./bin/edsign` | Binary mode, operator tool, agent signatures | A1 | NOT VERIFIED |
-| `uv` with Python 3 | Runs the test and the outside service | A1 | NOT VERIFIED |
+| Docker with compose | Container mode | A1 | VERIFIED 2026-12-23 |
+| Compiled `./bin/broker`, `./bin/awrit`, `./bin/edsign` | Binary mode, operator tool, agent signatures | A1 | VERIFIED 2026-12-23 |
+| `uv` with Python 3 | Runs the test and the outside service | A1 | VERIFIED 2026-12-23 |
 
 **Mode, every story:** container first, then compiled binary. A8 is binary only.
 
