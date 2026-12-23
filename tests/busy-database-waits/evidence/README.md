@@ -9,12 +9,12 @@
 | Run | Removals: tries needed, 5 rounds | Cancels that worked on the first try | Agents' requests that failed | Longest wait, outside service | Longest wait, health check | File |
 |---|---|---|---|---|---|---|
 | Container, before the fix | 71, 65, 33, 47, 22 | 1 of 20 | 64,171 of 132,418 | 1.081 s | 3.122 s | [before-container.md](before-container.md) |
-| Container, with the fix | 1, 1, 1, 1, 1 | 20 of 20 | 0 of 6,534 | 0.007 s | 0.012 s | [container.md](container.md) |
+| Container, with the fix | 1, 1, 1, 1, 1 | 20 of 20 | 0 of 3,374 | 0.010 s | 0.022 s | [container.md](container.md) |
 | Bare binary, before the fix | 63, 17, 1, 9, 23 | 0 of 20 | 143,513 of 290,594 | 2.824 s | 2.981 s | [before-binary.md](before-binary.md) |
 | Bare binary, with the fix | 1, 1, 1, 1, 1 | 20 of 20 | 0 of 17,076 | 0.112 s | 0.081 s | [binary.md](binary.md) |
 
 An agent also sent 20 copies of the same renewal at the same moment, for 200 tokens on an idle broker and 200 on a busy one. In both runs exactly one copy of each got a new token, and the other 7,600 were refused like any canceled token, each with its own audit entry.
 
-With the fix, both runs passed 44 of 44 checks. The runs before the fix fail on purpose: 11 of 25 and 13 of 25 checks passed. They made more requests because the operator had to keep trying, so they lasted longer. They were recorded before the test with the copies was added, so it is not in them.
+With the fix, both runs passed 44 of 44 checks. The container run is on the version that serves database calls in the order they came. The bare binary run is from just before that change and is repeated before merging. The runs before the fix fail on purpose: 11 of 25 and 13 of 25 checks passed. They made more requests because the operator had to keep trying, so they lasted longer. They were recorded before the test with the copies was added, so it is not in them.
 
-**Known limits:** if another program holds the database file, a cancel still answers 503 at once. The agent is blocked until the broker restarts, and the operator repeats the cancel until it is saved. If a disk hangs in the middle of a write, that call waits until the disk answers, and so do renewals and releases queued behind it. That was not tested here.
+**Known limits:** if another program holds the database file, a cancel still answers 503 at once. The agent is blocked until the broker restarts, and the operator repeats the cancel until it is saved. If a disk hangs in the middle of a write, that call waits until the disk answers, and so do renewals and releases queued behind it. If more work is waiting than the disk can do in 2 seconds, the requests at the back fail and have to be sent again. Neither was tested here.
