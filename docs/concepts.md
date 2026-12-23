@@ -115,7 +115,7 @@ spiffe://{trust_domain}/agent/{orchestration_id}/{task_id}/{instance_id}
 
 For example: `spiffe://agentwrit.local/agent/orch-456/task-789/a1b2c3d4`
 
-**Who names a task:** the app, not the agent. The app sets `orch_id` and `task_id` when it creates the launch token (both required; each one path segment of letters, digits, dot, dash or underscore). The agent that registers with that token gets those names in its SPIFFE ID, its token and its audit entries. It may repeat them in the register request, but a different value is refused with 403 `name_mismatch` and the launch token is not used up. The broker generates the instance ID.
+**Who names a task:** the app, not the agent. The app sets `orch_id` and `task_id` when it creates the launch token (both required; each one path segment of up to 128 letters, digits, dot, dash or underscore). The agent that registers with that token gets those names in its SPIFFE ID, its token and its audit entries. It may repeat them in the register request, but a different value is refused with 403 `name_mismatch` and the launch token is not used up. The broker generates the instance ID.
 
 This identity is globally unique per agent instance, includes task context and orchestration lineage, is cryptographically bound to the agent's Ed25519 key pair, and cannot be forged or transferred between agents.
 

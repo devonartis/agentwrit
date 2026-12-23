@@ -1102,12 +1102,14 @@ components:
         orch_id:
           type: string
           pattern: "^[a-zA-Z0-9._-]+$"
+          maxLength: 128
           description: >
             Orchestrator name the agent will carry. One path segment: letters,
             digits, dot, dash or underscore (not "." or "..").
         task_id:
           type: string
           pattern: "^[a-zA-Z0-9._-]+$"
+          maxLength: 128
           description: >
             Task name the agent will carry, same format as orch_id. Task-level
             revocation targets it.

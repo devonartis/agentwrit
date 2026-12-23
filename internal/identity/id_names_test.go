@@ -39,6 +39,16 @@ func TestRegister_NamesComeFromLaunchToken(t *testing.T) {
 				t.Fatalf("err = %v, want %v", err, tc.wantErr)
 			}
 			if tc.wantErr != nil {
+				denied := 0
+				for _, e := range al.Events() {
+					if e.EventType == "registration_policy_violation" && e.Outcome == "denied" &&
+						e.TaskID == "task-lt" && e.OrchID == "orch-lt" {
+						denied++
+					}
+				}
+				if denied != 1 {
+					t.Errorf("refusals on the record = %d, want 1", denied)
+				}
 				for _, e := range al.Events() {
 					if e.TaskID != "task-lt" && e.TaskID != "" {
 						t.Errorf("audit filed under %q", e.TaskID)
@@ -54,6 +64,18 @@ func TestRegister_NamesComeFromLaunchToken(t *testing.T) {
 			}
 			if !strings.Contains(resp.AgentID, "/agent/orch-lt/task-lt/") {
 				t.Errorf("agent id = %q", resp.AgentID)
+			}
+			// Cancelling a task and outside services read the claims, not the ID.
+			claims, err := idSvc.tknSvc.Verify(resp.AccessToken)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec, err := sqlStore.GetAgent(resp.AgentID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if claims.TaskId != "task-lt" || claims.OrchId != "orch-lt" || rec.TaskID != "task-lt" || rec.OrchID != "orch-lt" {
+				t.Errorf("claims %q/%q, record %q/%q", claims.OrchId, claims.TaskId, rec.OrchID, rec.TaskID)
 			}
 		})
 	}

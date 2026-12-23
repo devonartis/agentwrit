@@ -51,6 +51,10 @@ var adminScope = []string{
 	"admin:audit:*",
 }
 
+// maxNameLen bounds orch_id and task_id: both go into the agent ID, every token
+// and every audit line, and SPIFFE IDs are limited to 2048 bytes.
+const maxNameLen = 128
+
 // Sentinel errors returned by admin operations.
 var (
 	ErrInvalidSecret  = errors.New("invalid client secret")
@@ -58,7 +62,7 @@ var (
 	// ErrLaunchTokenNames refuses a launch token without usable task names; they
 	// become segments of the agent ID, so a bad one must fail here, not after the
 	// agent has used the token up.
-	ErrLaunchTokenNames = errors.New("orch_id and task_id are required: letters, digits, dot, dash or underscore")
+	ErrLaunchTokenNames = errors.New("orch_id and task_id are required: 1 to 128 letters, digits, dot, dash or underscore")
 	ErrScopeEmpty       = errors.New("allowed_scope must not be empty")
 
 	// ErrLaunchTokenTTL and ErrLaunchTokenReusable refuse a launch token that
@@ -78,7 +82,8 @@ var (
 )
 
 // CreateLaunchTokenReq is the JSON request body for
-// POST /v1/app/launch-tokens. AgentName and AllowedScope are required;
+// POST /v1/app/launch-tokens. AgentName, OrchID, TaskID and AllowedScope are
+// required;
 // all other fields have sensible defaults.
 //
 // TTL and SingleUse are pointers so an omitted field (nil, meaning the
@@ -217,7 +222,7 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 		return nil, ErrScopeEmpty
 	}
 	for _, name := range []string{req.OrchID, req.TaskID} {
-		if spiffeid.ValidatePathSegment(name) != nil {
+		if len(name) > maxNameLen || spiffeid.ValidatePathSegment(name) != nil {
 			return nil, ErrLaunchTokenNames
 		}
 	}
@@ -285,7 +290,7 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 		if appID != "" {
 			detail += fmt.Sprintf(" app_id=%s", appID)
 		}
-		s.auditLog.Record(audit.EventLaunchTokenIssued, "", "", "",
+		s.auditLog.Record(audit.EventLaunchTokenIssued, "", req.TaskID, req.OrchID,
 			detail,
 			audit.WithOutcome("success"))
 	}

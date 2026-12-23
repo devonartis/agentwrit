@@ -597,7 +597,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `agent_name` | string | Yes | -- | Name of the agent this token is for |
-| `orch_id` | string | Yes | -- | Orchestrator name the agent will carry. One path segment: letters, digits, dot, dash or underscore |
+| `orch_id` | string | Yes | -- | Orchestrator name the agent will carry. 1 to 128 letters, digits, dot, dash or underscore |
 | `task_id` | string | Yes | -- | Task name the agent will carry, same format. Task-level revocation targets it |
 | `allowed_scope` | string[] | Yes | -- | Scope ceiling for the agent |
 | `max_ttl` | int | No | 300, or the app's `token_ttl` if that is lower | Longest agent token this launch token can give, in seconds: 1 to the app's `token_ttl`. `0`, a negative value or one above `token_ttl` is refused with 400 |
@@ -620,7 +620,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
-| 400 | `invalid_request` | `orch_id` or `task_id` missing or not one path segment. Detail: `"orch_id and task_id are required: letters, digits, dot, dash or underscore"` |
+| 400 | `invalid_request` | `orch_id` or `task_id` missing or not one path segment. Detail: `"orch_id and task_id are required: 1 to 128 letters, digits, dot, dash or underscore"` |
 | 400 | `invalid_request` | `ttl` outside 1 to 30. Detail: `"ttl must be between 1 and 30 seconds"` |
 | 400 | `invalid_request` | `single_use` is `false`. Detail: `"launch tokens are single use; single_use:false is not allowed"` |
 | 400 | `invalid_request` | `max_ttl` below 1 or above the app's `token_ttl`. Detail: `"max_ttl must be between 1 and T seconds (the app's token_ttl)"`, where `T` is the app's `token_ttl` |

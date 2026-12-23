@@ -4,6 +4,7 @@ package admin
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -18,6 +19,8 @@ func TestCreateLaunchToken_RequiresTaskNames(t *testing.T) {
 		{"slash", "orch-1", "a/b", false},
 		{"space", "my orch", "task-1", false},
 		{"dot dot", "orch-1", "..", false},
+		{"128 characters", "orch-1", strings.Repeat("a", 128), true},
+		{"129 characters", "orch-1", strings.Repeat("a", 129), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

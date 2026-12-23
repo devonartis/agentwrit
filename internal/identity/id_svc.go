@@ -158,8 +158,11 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// The agent's claimed names are not logged: they are caller text.
 	if (req.OrchID != "" && req.OrchID != ltRec.OrchID) || (req.TaskID != "" && req.TaskID != ltRec.TaskID) {
 		if s.auditLog != nil {
-			s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID,
-				"agent sent an orch_id or task_id that differs from the launch token",
+			detail := "agent sent an orch_id or task_id that differs from the launch token"
+			if ltRec.AppID != "" {
+				detail += " app_id=" + ltRec.AppID
+			}
+			s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID, detail,
 				audit.WithOutcome("denied"))
 		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
