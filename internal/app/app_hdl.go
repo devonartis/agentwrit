@@ -326,7 +326,7 @@ func (h *AppHdl) handleDeregisterApp(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, revoke.ErrNotSaved) {
 			problemdetails.WriteProblem(r.Context(), w, http.StatusServiceUnavailable, "revocation_not_saved",
-				"app removed but cancelling its tokens was not saved; remove it again", r.URL.Path)
+				"app removed but canceling its tokens was not saved; remove it again", r.URL.Path)
 			return
 		}
 		obs.Fail(hdlMod, hdlCmp, "deregister app failed", "app_id="+appID, "err="+err.Error())
