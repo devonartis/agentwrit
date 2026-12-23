@@ -189,9 +189,9 @@ Release (self-revoke) an agent token. The token being released must be provided 
 
 **Key-bound agent tokens cannot be released with this command.** Since key binding, every agent token names the agent's key (`cnf.jkt`), and releasing it needs a proof signed with that key (see [API: Key proof](api.md#key-proof-dpop-header)). `awrit` does not hold the agent's key and sends no proof, so the broker answers 401 (`invalid_key_proof`) and the token stays valid. The agent releases its own token with a key proof; an operator who needs to cancel an agent token uses `awrit revoke --level token --target <jti>`. This command still releases tokens that name no key (agent tokens issued before key binding).
 
-When a token is released, it is added to the revocation list. Subsequent requests with that token are rejected (HTTP 401) and recorded in the audit log as `token_revoked_access`.
+When a token is released, it is added to the revocation list. Subsequent requests with that token are rejected (HTTP 401). On authenticated endpoints they are recorded in the audit log as `token_revoked_access` until the token expires; `/v1/token/validate` records nothing.
 
-Running the command again is safe: the broker refuses the token with 401 `"token verification failed"`, and `awrit` reports that there is nothing to release and exits 0. The broker gives that answer for any token it does not accept, so the message does not say which of released, revoked or expired applies. Any other error exits non-zero.
+Running the command again is safe: the broker refuses the token with 401 `"token verification failed"`, and `awrit` reports that there is nothing to release and exits 0. The broker gives that answer for any token it does not accept, so the message does not say which of released, revoked or expired applies. A token issued by a different broker, or a damaged one (truncated, quoted, or with `Bearer ` in front), gets the same answer: nothing was released. If you are releasing a leaked token, check that `AACTL_BROKER_URL` points at the broker that issued it. Any other error exits non-zero.
 
 **Flags:**
 

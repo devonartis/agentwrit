@@ -990,10 +990,10 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 401 | `unauthorized`, `error_code` `invalid_key_proof` | The token names a key and the key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. The token is not released. |
-| 401 | `unauthorized` | The token is already released, revoked or expired. Detail: `"token verification failed"` |
+| 401 | `unauthorized` | The broker does not accept the token: already released, revoked, expired, malformed or issued by another broker. Detail: `"token verification failed"` |
 | 503 | `service_unavailable` | The release could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is still valid; release it again until you get 204. |
 
-**Retrying a release:** releasing an already-released token returns 401 `"token verification failed"`, the same answer as for any token the broker does not accept. Each retry is recorded as `token_revoked_access`. The `awrit` CLI reports that there is nothing to release and exits 0.
+**Retrying a release:** releasing an already-released token returns 401 `"token verification failed"`, the same answer as for any token the broker does not accept. Each retry before the token expires is recorded as `token_revoked_access`. The `awrit` CLI reports that there is nothing to release and exits 0; it cannot tell this apart from a token this broker never issued, so check which broker you are calling.
 
 **Audit event:** `token_released` with the agent's SPIFFE ID and JTI.
 

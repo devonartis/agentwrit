@@ -403,9 +403,9 @@ def renew_token(broker, token, private_key):
     if resp.status_code == 401 and resp.json().get("error_code") == "invalid_key_proof":
         raise RuntimeError("Key proof refused -- check the key and the clock, then retry")
     if resp.status_code == 401:
-        raise RuntimeError("Token expired -- re-register to get a new one")
+        raise RuntimeError("Token expired or revoked -- re-register to get a new one")
     if resp.status_code == 403:
-        # Session limit reached, or token revoked: "detail" says which.
+        # Session limit reached, or this token may not renew: "detail" says which.
         raise RuntimeError(f"{resp.json().get('detail')} -- re-register to get a new token")
 
     resp.raise_for_status()

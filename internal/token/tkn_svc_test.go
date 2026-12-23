@@ -756,7 +756,13 @@ func TestVerify_RejectsRevokedToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
-	for name, tok := range map[string]string{"tampered": bad, "expired": expired} {
+	other, err := svc.sign(&TknClaims{Sub: "someone-else", Jti: claims.Jti, Exp: time.Now().Unix() + 60})
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	parts := strings.Split(resp.AccessToken, ".")
+	spliced := parts[0] + "." + strings.Split(other, ".")[1] + "." + parts[2]
+	for name, tok := range map[string]string{"tampered": bad, "tampered payload": spliced, "not a token": "abc", "expired": expired} {
 		t.Run(name, func(t *testing.T) {
 			_, err := svc.Verify(tok)
 			var re *RevokedError
