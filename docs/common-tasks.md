@@ -2241,8 +2241,8 @@ from datetime import datetime, timedelta
 
 BROKER = "http://localhost:8080"
 
-def emergency_incident_response(broker, admin_secret, compromised_task_id, affected_app_id):
-    """Execute emergency incident response: revoke tokens and restrict app scope."""
+def emergency_incident_response(broker, admin_secret, compromised_task_id, affected_app_id, restrict_app=False):
+    """Execute emergency incident response: revoke one app's task and, if asked, restrict the whole app's scope."""
 
     print(f"[{datetime.utcnow().isoformat()}] EMERGENCY INCIDENT RESPONSE INITIATED")
 
@@ -2273,18 +2273,19 @@ def emergency_incident_response(broker, admin_secret, compromised_task_id, affec
         print(f"[✗] Revocation failed: {e}")
         return False
 
-    # Step 3: Restrict affected app scope to read-only
-    try:
-        app_resp = requests.put(
-            f"{broker}/v1/admin/apps/{affected_app_id}",
-            headers={"Authorization": f"Bearer {admin_token}"},
-            json={"scopes": ["read:data:*"]}
-        )
-        app_resp.raise_for_status()
-        print(f"[✓] Restricted app {affected_app_id} to read-only scope")
-    except requests.exceptions.RequestException as e:
-        print(f"[✗] App scope restriction failed: {e}")
-        return False
+    # Step 3 (optional): Restrict the app's scope to read-only. This limits all its tasks, not only the bad one
+    if restrict_app:
+        try:
+            app_resp = requests.put(
+                f"{broker}/v1/admin/apps/{affected_app_id}",
+                headers={"Authorization": f"Bearer {admin_token}"},
+                json={"scopes": ["read:data:*"]}
+            )
+            app_resp.raise_for_status()
+            print(f"[✓] Restricted app {affected_app_id} to read-only scope")
+        except requests.exceptions.RequestException as e:
+            print(f"[✗] App scope restriction failed: {e}")
+            return False
 
     # Step 4: Audit trail check
     try:
@@ -2313,7 +2314,8 @@ def emergency_incident_response(broker, admin_secret, compromised_task_id, affec
 
     print(f"[{datetime.utcnow().isoformat()}] EMERGENCY RESPONSE COMPLETE")
     print("[!] Tokens for the compromised task have been revoked.")
-    print(f"[!] App {affected_app_id} is now read-only.")
+    if restrict_app:
+        print(f"[!] App {affected_app_id} is now read-only.")
     print("[!] Investigate and restore normal scope settings once the incident is resolved.")
 
     return True
@@ -2324,6 +2326,7 @@ if not admin_secret:
     print("Error: AA_ADMIN_SECRET not set")
     sys.exit(1)
 
+# Add restrict_app=True if the whole app is suspect, not only this task
 success = emergency_incident_response(BROKER, admin_secret, "task-compromised", "affected-app")
 sys.exit(0 if success else 1)
 ```

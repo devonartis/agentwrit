@@ -151,6 +151,18 @@ func TestRevokeTask_TaskWithASlashStopsNobody(t *testing.T) {
 	}
 }
 
+// Saved by the version before, after a typing mistake. It stopped nobody then.
+// An empty app means every app, so the slash must not be read as a separator.
+func TestIsRevoked_SavedTargetStartsWithASlash(t *testing.T) {
+	svc := NewRevSvc(nopRevStore{})
+	svc.LoadFromEntries([]entry{{"task", "/task-b"}})
+	for _, app := range []string{"app-a", "app-b", ""} {
+		if svc.IsRevoked(&token.TknClaims{Jti: "j", AppId: app, Sub: taskAgent("task-b"), TaskId: "task-b"}) {
+			t.Errorf("app %q is stopped", app)
+		}
+	}
+}
+
 // The hold is what runs before the app is known to exist: that app's tokens
 // only, nothing saved, and never every app because the app was left out.
 func TestHoldTask(t *testing.T) {

@@ -228,7 +228,7 @@ JTI pruning (background):
 | `internal/revoke/rev_svc.go:220` | `Revoke()` — token, agent and chain revocation with SQLite persistence |
 | `internal/revoke/rev_svc.go:246` | `RevokeTask()` — task revocation for one app, with SQLite persistence |
 | `internal/revoke/rev_svc.go:114` | `IsRevoked()` — checks all 4 levels |
-| `internal/revoke/rev_svc.go:333` | `RevokeByJTI()` — implements `token.Revoker` interface |
+| `internal/revoke/rev_svc.go:336` | `RevokeByJTI()` — implements `token.Revoker` interface |
 | `internal/token/revoker.go` | `Revoker` interface — `RevokeByJTI()` + `IsRevoked()` |
 | `internal/handler/release_hdl.go` | `POST /v1/token/release` — self-revocation (with key proof for a token with `cnf`) |
 | `internal/handler/revoke_hdl.go` | `POST /v1/revoke` — admin revocation |

@@ -679,6 +679,8 @@ A `task` cancel names the app as well as the task (`app_id`), because apps choos
 
 A removed app is accepted. An app the broker never had answers 404 and nothing is cancelled. If the broker cannot look the app up because of a database problem, it goes ahead with the cancel and writes a warning to its log, so check the `app_id` in the answer.
 
+If the database was replaced, or restored from before the app was registered, while the signing key was kept, the app's agents still hold working tokens but the broker does not know the app. A `task` cancel then answers 404 and stops those agents only until the broker restarts. Cancel them by their agent ID (`level: "agent"`) instead: that is saved and lasts.
+
 A `chain` cancel stops the tree that starts at the target agent's own access: that agent's own token and every token whose delegation chain starts with it. Other agents' own registration tokens keep working, and so does a token the target was handed by another agent. If the target is in the middle of a chain A → B → C (cancel B), only B's own registration token and what B handed on from it are stopped; what A handed to B, and what B passed to C from that, keep working. To stop those, use `agent`, which covers everything `chain` covers and more.
 
 **Auth:** Bearer token with `admin:revoke:*` scope

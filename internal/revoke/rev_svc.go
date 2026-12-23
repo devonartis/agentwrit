@@ -259,9 +259,10 @@ func (s *RevSvc) RevokeTask(app, task string) (int, error) {
 // cancel route calls it before it looks the app up, because an app that keeps
 // the database busy could otherwise hold off its own cancel, and then calls
 // [RevSvc.RevokeTask] to finish. If the app turns out not to exist the entry
-// stays: no token names such an app, so it stops nobody. For the same reason it
-// leaves out tokens that name no app, which a mistyped app must not stop. An
-// empty app would mean every app, so it does nothing.
+// stays until a restart. For a mistyped app it stops nobody, and tokens that name
+// no app are left out so that this stays true. It does stop agents whose app is
+// missing only because the database was replaced, which is what the operator
+// asked for. An empty app would mean every app, so it does nothing.
 func (s *RevSvc) HoldTask(app, task string) {
 	if app == "" {
 		return
@@ -303,10 +304,12 @@ func (s *RevSvc) mark(level, target string) bool {
 
 // markTask reads a task entry in its saved form. The caller holds mu. No slash
 // means it was saved before cancels named the app. A target mistyped back then
-// may hold one: it matches no app, only old tokens that name none (taskCanceled).
+// may hold one. "/x" stays a task of that whole name, which no agent has: split,
+// its empty app would mean every app. "y/x" names no real app, so it reaches only
+// old tokens on task x that name none (taskCanceled).
 func (s *RevSvc) markTask(target string) {
 	app, task, named := strings.Cut(target, "/")
-	if !named {
+	if !named || app == "" {
 		app, task = "", target
 	}
 	s.tasks[appTask{app, task}] = true

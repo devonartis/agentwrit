@@ -253,7 +253,7 @@ paths:
           with target app:<app_id>, the app's own tokens, its agents and what they handed on
         - level=task: revoke all tokens of one app's agents on a task, and every token whose
           access passed through one of them, as giver or receiver, at any depth. app_id names
-          the app and is required. An app the broker never had answers 404; a removed app is
+          the app and is required. An app the broker does not know answers 404; a removed app is
           accepted
         - level=chain: revoke the root agent's own token and every token handed down from it
       operationId: revokeTokens

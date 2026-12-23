@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -139,6 +140,43 @@ func TestTaskCancel_FromBeforeTheUpgrade(t *testing.T) {
 		if !b.valid(t, named) {
 			t.Errorf("%s: the same agent's token that names its app is stopped by another app's cancel", phase)
 		}
+	}
+}
+
+// The database was replaced and the signing key kept: the agents' tokens still
+// work, but the broker has no record of their app. A task cancel is then refused
+// and holds only until a restart, so docs/api.md sends the operator to the agent
+// level, which has to last.
+func TestTaskCancel_AppMissingFromAReplacedDatabase(t *testing.T) {
+	old := newBroker(t)
+	appID := old.app(t, "billing")
+	lead, helper := old.agentOn(t, appID, "task-001"), old.agentOn(t, appID, "task-002")
+	handed := old.handOn(t, lead, helper)
+	b := startBroker(t, filepath.Join(t.TempDir(), "new.db"), old.signing)
+	if !b.valid(t, lead) || !b.valid(t, handed) {
+		t.Fatal("the tokens must work on the new database before any cancel")
+	}
+
+	if code, _ := b.revoke(t, `{"level":"task","target":"task-001","app_id":"`+appID+`"}`); code != http.StatusNotFound {
+		t.Errorf("task cancel: status %d, want 404", code)
+	}
+	if b.valid(t, lead) {
+		t.Error("the agent is not stopped until the restart")
+	}
+	b = b.restart(t)
+	if !b.valid(t, lead) {
+		t.Error("the refused cancel outlived the restart; docs/api.md says it does not")
+	}
+
+	if code, _ := b.revoke(t, `{"level":"agent","target":"`+lead.id+`"}`); code != http.StatusOK {
+		t.Fatalf("agent cancel: status %d", code)
+	}
+	b = b.restart(t)
+	if b.valid(t, lead) || b.valid(t, handed) {
+		t.Error("the agent cancel did not outlive the restart, for its own token or what it handed on")
+	}
+	if !b.valid(t, helper) {
+		t.Error("the helper's own token is stopped too")
 	}
 }
 
