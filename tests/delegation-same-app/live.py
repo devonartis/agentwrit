@@ -27,7 +27,7 @@ RUN = secrets.token_hex(3)  # a container keeps its database, so each run needs 
 OLD, NEW, BY = f"victim-used-{RUN}", f"victim-unused-{RUN}", f"bystander-{RUN}"
 SECRET = secrets.token_urlsafe(32)
 ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "AACTL_BROKER_URL": BROKER,
-       "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": ""}
+       "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": BROKER}  # the container port differs inside
 OUT, RESULTS, PROC = [], [], None
 
 
