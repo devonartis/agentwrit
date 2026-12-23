@@ -17,6 +17,7 @@ func startAuditRetry(al *audit.AuditLog, every time.Duration) (stop func()) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer cancel()
 		ticker := time.NewTicker(every)
 		defer ticker.Stop()
 		for {
