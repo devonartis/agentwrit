@@ -5,7 +5,7 @@
 **Why:** an application is removed when it is no longer trusted. If being busy makes the removal fail, it can keep itself inside.  
 **How to run:** `uv run --no-project tests/busy-database-waits/live.py binary`  
 **Expected:** every removal and cancel works on the first try, nobody else waits long, and a cancel that cannot be saved says so quickly. Every row PASS.  
-Run 2026-12-23 11:25, at commit 172d4f0.
+Run 2026-12-23 13:59, at commit 0ebe904.
 
 ## B1 [PRECONDITION]: everyone works first
 
@@ -34,8 +34,8 @@ Run 2026-12-23 11:25, at commit 172d4f0.
 | round 4: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
 | round 5: tries until the removal worked (errors: none) | 1 | 1 | PASS |
 | round 5: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
-| requests by these agents that failed with a server error, of 10000 | 0 | 0 | PASS |
-| slowest removal that worked, sign-in included | under 3 s | 0.212 s | PASS |
+| requests by these agents that failed with a server error, of 9740 | 0 | 0 | PASS |
+| slowest removal that worked, sign-in included | under 3 s | 0.217 s | PASS |
 
 ## B3 [ACCEPTANCE]: cancel at every level, 5 rounds
 
@@ -49,8 +49,8 @@ Run 2026-12-23 11:25, at commit 172d4f0.
 | level task: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
 | level chain: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
 | outside service refuses every canceled agent | 20 | 20 | PASS |
-| requests by the other agents that failed with a server error, of 7076 | 0 | 0 | PASS |
-| slowest cancel that worked, sign-in included | under 3 s | 0.394 s | PASS |
+| requests by the other agents that failed with a server error, of 7130 | 0 | 0 | PASS |
+| slowest cancel that worked, sign-in included | under 3 s | 0.217 s | PASS |
 
 ## B4 [ACCEPTANCE]: nobody else notices
 
@@ -59,14 +59,14 @@ Run 2026-12-23 11:25, at commit 172d4f0.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| good agent wrongly refused, of 957 requests | 0 | 0 | PASS |
-| longest wait for the outside service (middle value 1 ms) | under 1 s | 0.112 s | PASS |
-| health checks not answered, of 226 | 0 | 0 | PASS |
-| longest wait for the health check | under 1 s | 0.081 s | PASS |
+| good agent wrongly refused, of 1018 requests | 0 | 0 | PASS |
+| longest wait for the outside service (middle value 1 ms) | under 1 s | 0.009 s | PASS |
+| health checks not answered, of 232 | 0 | 0 | PASS |
+| longest wait for the health check | under 1 s | 0.008 s | PASS |
 
 All 13 audit searches worked.
 
-Load: 8 agents, 1290 to 1421 requests a second.
+Load: 8 agents, 1251 to 1530 requests a second.
 
 ## B7 [ACCEPTANCE]: 20 copies of one renewal at the same moment
 
@@ -105,10 +105,10 @@ Load: 8 agents, 1290 to 1421 requests a second.
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | awrit fails and says 503, not saved | True | True | PASS |
-| time until the operator hears it, sign-in included | under 3 s | 0.195 s | PASS |
+| time until the operator hears it, sign-in included | under 3 s | 0.192 s | PASS |
 | the agent is blocked anyway | refused | refused | PASS |
-| good agent wrongly refused meanwhile, of 82 requests | 0 | 0 | PASS |
-| longest wait for the outside service meanwhile | under 1 s | 0.003 s | PASS |
+| good agent wrongly refused meanwhile, of 94 requests | 0 | 0 | PASS |
+| longest wait for the outside service meanwhile | under 1 s | 0.005 s | PASS |
 | the database is free: the operator repeats it, tries | 1 | 1 | PASS |
 | audit entries still waiting to be saved | 0 | 0 | PASS |
 | after another restart that agent is still | refused | refused | PASS |
