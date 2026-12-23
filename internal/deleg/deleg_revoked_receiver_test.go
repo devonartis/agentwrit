@@ -20,6 +20,8 @@ func TestDelegate_RevokedAccess(t *testing.T) {
 	// The task the giver's token names. No agent ID here holds it, so that a
 	// cancel of it is found by the token's own task only.
 	const tokenTask = "task-t"
+	// Gave the giver its token, so it is named in that token's chain only.
+	const first = "spiffe://test/agent/o/task-f/first"
 	tests := []struct {
 		name          string
 		level, target string
@@ -37,6 +39,8 @@ func TestDelegate_RevokedAccess(t *testing.T) {
 		{"meanwhile: the task in the giver's ID", "task", "task-a", "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		{"meanwhile: the giver as an agent", "agent", giver, "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		{"meanwhile: the giver's app", "agent", "app:app-a", "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
+		{"meanwhile: an earlier holder as an agent", "agent", first, "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
+		{"meanwhile: an earlier holder's task", "task", "task-f", "app-a", ErrDelegateRevoked, ErrDelegateRevoked.Error()},
 		// Answered as unknown, so a caller learns nothing about another app.
 		{"receiver's task, but another app's agent", "task", "task-b", "app-b", ErrDelegateNotFound, "not in the same app"},
 	}
@@ -55,7 +59,8 @@ func TestDelegate_RevokedAccess(t *testing.T) {
 				}
 				rec.AppID = appID
 			}
-			iss, err := tknSvc.Issue(token.IssueReq{Sub: giver, TaskId: tokenTask, OrchId: "o", Scope: []string{"read:data:*"}, TTL: 300})
+			iss, err := tknSvc.Issue(token.IssueReq{Sub: giver, TaskId: tokenTask, OrchId: "o", Scope: []string{"read:data:*"}, TTL: 300,
+				DelegChain: []token.DelegRecord{{Agent: first, Scope: []string{"read:data:*"}}}})
 			if err != nil {
 				t.Fatalf("issue: %v", err)
 			}
