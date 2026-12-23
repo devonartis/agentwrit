@@ -474,12 +474,13 @@ CREATE TABLE IF NOT EXISTS revocations (
 // A call that arrives when the one being served has already taken that long
 // waits only stuckTurnWait. Renewals save one at a time and so do audit
 // entries, so behind a hung write full waits would add up: 20 agents, 40
-// seconds. A database that is slow but keeps answering never causes this.
+// seconds. A slow database does not cause this, unless a single write takes
+// longer than maxTurnWait.
 //
 // This limits the wait for a turn only. A renewal or release that
 // queues in revoke.RevSvc behind one whose own save hangs waits as long as
 // that save does. Audit entries queue in the audit log before they get here, so
-// on a very slow disk a request can wait for many of them.
+// on a very slow disk their waits add up, even past the server's WriteTimeout.
 const (
 	maxTurnWait   = 2 * time.Second
 	stuckTurnWait = 10 * time.Millisecond

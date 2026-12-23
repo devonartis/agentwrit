@@ -87,15 +87,15 @@ func TestSlowDisk_ServedInOrder(t *testing.T) {
 	}
 }
 
-// A slow database that keeps answering is not a stuck one. When more work is
-// waiting than it can do in the full wait, some calls give up, but the next
-// ones must still get the full wait: cutting it short turned one unlucky call
-// into many failures.
+// A slow database is not a stuck one, as long as no single write takes the full
+// wait. When more work is waiting than it can do in that time, some calls give
+// up, but the next ones must still get the full wait: cutting it short turned
+// one unlucky call into many failures.
 func TestSlowDisk_NeverShortensTheWait(t *testing.T) {
 	s := slowCancelDB(t, `100`)
 	const (
 		crowd = 40 // 4 s of work, twice what fits in the wait
-		again = 10 // 1 s of work, which fits
+		again = 4  // fits in the wait even if the disk itself adds 200 ms to each
 	)
 	gaveUp := make(chan struct{}, crowd)
 	for i := range crowd {
