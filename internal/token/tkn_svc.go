@@ -58,6 +58,7 @@ type IssueReq struct {
 	Scope      []string
 	TaskId     string
 	OrchId     string
+	AppId      string // agent tokens only, see TknClaims.AppId
 	Sid        string
 	TTL        int // seconds; 0 means use DefaultTTL
 	DelegChain []DelegRecord
@@ -245,6 +246,7 @@ func (s *TknSvc) Issue(req IssueReq) (*IssueResp, error) {
 		Scope:      req.Scope,
 		TaskId:     req.TaskId,
 		OrchId:     req.OrchId,
+		AppId:      req.AppId,
 		DelegChain: req.DelegChain,
 		ChainHash:  req.ChainHash,
 		Cnf:        req.Cnf,
@@ -404,6 +406,7 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 		Scope:      claims.Scope,
 		TaskId:     claims.TaskId,
 		OrchId:     claims.OrchId,
+		AppId:      claims.AppId,
 		Sid:        claims.Sid,
 		SessionExp: claims.SessionExp,
 		TTL:        originalTTL,

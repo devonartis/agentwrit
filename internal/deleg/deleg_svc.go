@@ -329,6 +329,11 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		ChainHash:  chainHash,
 		NotAfter:   delegatorClaims.Exp,
 		Cnf:        receiverCnf,
+		// The record, not the giver's claim: the same-app check above compared
+		// the records, so the token names exactly the app that check allowed,
+		// and removing that app stops it (ADR 030). A giver with no record
+		// (registered before a broker restart) was already refused there.
+		AppId: giver.AppID,
 	})
 	if errors.Is(err, token.ErrNotAfterPassed) {
 		// The giver's last second ran out between the check above and Issue.

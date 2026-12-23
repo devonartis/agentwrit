@@ -173,7 +173,7 @@ awrit app register [--name NAME] [--scopes SCOPES]
 awrit app list
 awrit app get <app-id>
 awrit app update --id <app-id> [--scopes SCOPES] [--token-ttl N]
-awrit app remove --id <app-id>
+awrit app remove --id <app-id>       # also stops its agents and what they handed on
 
 # Revocation
 awrit revoke --level token  --target <jti>

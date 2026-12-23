@@ -246,7 +246,8 @@ paths:
         Revokes tokens at a specified level (token, agent, task, or chain).
         Requires Bearer token with admin:revoke:* scope.
         - level=token: revoke specific JTI
-        - level=agent: revoke all tokens for an agent, and every token handed on through it
+        - level=agent: revoke all tokens for an agent, and every token handed on through it;
+          with target app:<app_id>, the app's own tokens, its agents and what they handed on
         - level=task: revoke all tokens in a task
         - level=chain: revoke the root agent's own token and every token handed down from it
       operationId: revokeTokens
@@ -540,7 +541,10 @@ paths:
       tags: [App]
       summary: Deregister an app
       description: >
-        Deregisters an app. Future authentication attempts will fail.
+        Deregisters an app. Future authentication attempts will fail, its tokens
+        are revoked, and every agent it registered is stopped with everything
+        those agents handed on. Agent tokens issued before the app_id claim
+        existed are not stopped; revoke those agents by ID.
         Requires Bearer token with admin:launch-tokens:* scope.
       operationId: deregisterApp
       security:
@@ -865,6 +869,12 @@ components:
                   description: >
                     RFC 7638 thumbprint (base64url SHA-256, no padding) of the
                     agent's registered Ed25519 public key.
+            app_id:
+              type: string
+              description: >
+                App the agent belongs to (agent tokens only, including renewed
+                and delegated ones). Absent on agent tokens issued before this
+                claim existed.
 
     ValidateResponseInvalid:
       type: object
@@ -983,7 +993,7 @@ components:
         target:
           type: string
           description: >
-            Target identifier: JTI (for level=token), agent ID (for level=agent),
+            Target identifier: JTI (for level=token), agent ID or app:<app_id> (for level=agent),
             task ID (for level=task), or root delegator agent ID (for level=chain)
 
     RevokeResponse:

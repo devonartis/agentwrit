@@ -46,6 +46,13 @@ type TknClaims struct {
 	OrchId     string        `json:"orch_id,omitempty"`
 	DelegChain []DelegRecord `json:"delegation_chain,omitempty"`
 	ChainHash  string        `json:"chain_hash,omitempty"`
+	// AppId is the app the agent belongs to (ADR 031), so a cancel can reach an
+	// app's agents after a restart, when the broker has forgotten its agent
+	// records (ADR 030, revoke.RevSvc.IsRevoked). Set only on agent tokens:
+	// IdSvc.Register takes it from the launch token, DelegSvc from the giver's
+	// record, Renew copies it. Operator and app tokens have none, nor do agent
+	// tokens issued before the claim existed. Services see it in validate.
+	AppId string `json:"app_id,omitempty"`
 	// Cnf names the key the token is bound to (P0-2). Set only on agent
 	// tokens: IdSvc.Register puts the registered key here, DelegSvc the
 	// receiving agent's stored key, Renew copies it unchanged. Operator and

@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 )
@@ -59,6 +60,13 @@ var revokeCmd = &cobra.Command{
 				fmt.Sprintf("%d", resp.Count),
 			}},
 		)
+		// An operator in a hurry may pick token and think everything stopped
+		// (ADR 032). On stderr like awrit's other notes, so stdout holds only
+		// the result; a --json run has already returned.
+		if revokeLevel == "token" {
+			fmt.Fprintln(os.Stderr, "Only this one token was stopped. Tokens handed on from it keep working. "+
+				"To stop an agent and everything it handed on, use --level agent.")
+		}
 		return nil
 	},
 }
