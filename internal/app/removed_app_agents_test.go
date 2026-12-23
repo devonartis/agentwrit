@@ -97,7 +97,7 @@ func startBroker(t *testing.T, dbPath string, signing ed25519.PrivateKey) *broke
 	mux.Handle("POST /v1/token/validate", handler.NewValHdl(tkn, revs, proofs))
 	mux.Handle("POST /v1/token/renew", mw.Wrap(handler.NewRenewHdl(tkn, nil, proofs)))
 	mux.Handle("POST /v1/delegate", mw.Wrap(handler.NewDelegHdl(deleg.NewDelegSvc(tkn, st, nil, signing), proofs)))
-	mux.Handle("POST /v1/revoke", mw.Wrap(mw.RequireScope("admin:revoke:*", handler.NewRevokeHdl(revs, nil))))
+	mux.Handle("POST /v1/revoke", mw.Wrap(mw.RequireScope("admin:revoke:*", handler.NewRevokeHdl(revs, nil, st))))
 	return &broker{
 		h: mux, tkn: tkn, revs: revs, st: st, saves: saves, dbPath: dbPath, signing: signing,
 		apps: app.NewAppSvc(st, tkn, revs, nil, "", 1800),

@@ -171,7 +171,7 @@ func main() {
 	regHdl := handler.NewRegHdl(idSvc)
 	valHdl := handler.NewValHdl(tknSvc, revSvc, keyProof)
 	renewHdl := handler.NewRenewHdl(tknSvc, auditLog, keyProof)
-	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog)
+	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog, sqlStore)
 	releaseHdl := handler.NewReleaseHdl(revSvc, auditLog, keyProof)
 	delegHdl := handler.NewDelegHdl(delegSvc, keyProof)
 	auditHdl := handler.NewAuditHdl(auditLog)

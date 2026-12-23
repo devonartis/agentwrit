@@ -102,7 +102,7 @@ If something goes wrong, you can kill the token immediately — before it expire
 
 - **Token** — kill one specific credential by its JTI
 - **Agent** — kill everything one agent holds and everything it handed on, by its SPIFFE ID
-- **Task** — kill everything associated with a task, across all agents
+- **Task** — kill everything associated with one app's task, across all its agents
 - **Chain** — kill the root delegator's own token and every token handed down from it
 
 Removing an app stops all its agents in one step, with everything they handed on.

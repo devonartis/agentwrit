@@ -418,7 +418,7 @@ def stories():
     for (level, r), agent in victims.items():
         target = {"token": json.loads(base64.urlsafe_b64decode(agent.token.split(".")[1] + "=="))["jti"],
                   "agent": agent.id, "task": agent.task, "chain": agent.id}[level]
-        tries, errors, took = until_done("revoke", "--level", level, "--target", target)
+        tries, errors, took = until_done("revoke", "--level", level, "--target", target, *(("--app", staying["id"]) if level == "task" else ()))
         first[level] += tries == 1
         errors_seen[level] += errors
         slowest = max(slowest, took)

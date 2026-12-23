@@ -9,8 +9,9 @@ import (
 )
 
 // ADR 033: a task cancel stops every token whose access passed through an
-// agent of that task, giver or receiver, at any depth. The claims here are
-// what a token held before the fix as well: nothing was added to it.
+// agent of that task, giver or receiver, at any depth. That holds inside the app
+// the cancel names (ADR 031), for a token that names no app, and for a task
+// cancel saved before cancels named one.
 func TestRevoke_TaskReachesHandedOnTokens(t *testing.T) {
 	const canceled = "task-b"
 	id := func(task string) string { return "spiffe://test/agent/orch/" + task + "/i1" }
@@ -54,31 +55,41 @@ func TestRevoke_TaskReachesHandedOnTokens(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ms := &mockRevStore{}
 			svc := NewRevSvc(ms)
-			if _, err := svc.Revoke(tc.level, tc.target); err != nil {
+			if _, err := cancel(svc, tc.level, "app-a", tc.target); err != nil {
 				t.Fatal(err)
 			}
 			restarted := NewRevSvc(nopRevStore{})
 			restarted.LoadFromEntries(ms.saved)
+			older := NewRevSvc(nopRevStore{})
+			older.LoadFromEntries([]struct{ Level, Target string }{{tc.level, tc.target}})
 			tc.claims.Jti = "j"
-			if got := svc.IsRevoked(&tc.claims); got != tc.want {
-				t.Errorf("IsRevoked = %v, want %v", got, tc.want)
-			}
-			if got := restarted.IsRevoked(&tc.claims); got != tc.want {
-				t.Errorf("after reload IsRevoked = %v, want %v", got, tc.want)
+			for _, app := range []string{"", "app-a"} {
+				tc.claims.AppId = app
+				if got := svc.IsRevoked(&tc.claims); got != tc.want {
+					t.Errorf("app %q: IsRevoked = %v, want %v", app, got, tc.want)
+				}
+				if got := restarted.IsRevoked(&tc.claims); got != tc.want {
+					t.Errorf("app %q: after reload IsRevoked = %v, want %v", app, got, tc.want)
+				}
+				if got := older.IsRevoked(&tc.claims); got != tc.want {
+					t.Errorf("app %q: with an entry that names no app IsRevoked = %v, want %v", app, got, tc.want)
+				}
 			}
 		})
 	}
 }
 
-// Revoke refuses an empty target, but a damaged database could still hold one.
+// RevokeTask refuses an empty task, but a damaged database could still hold one.
 // It must not match every token whose IDs name no task.
 func TestIsRevoked_EmptySavedTaskStopsNobody(t *testing.T) {
 	svc := NewRevSvc(nopRevStore{})
-	svc.LoadFromEntries([]struct{ Level, Target string }{{"task", ""}})
+	svc.LoadFromEntries([]struct{ Level, Target string }{{"task", ""}, {"task", "/"}, {"task", "app-a/"}})
 	for _, sub := range []string{"admin", "app:a", "", "not an id", "spiffe://test/agent/orch/task-a/i1"} {
-		claims := &token.TknClaims{Jti: "j", Sub: sub, DelegChain: []token.DelegRecord{{Agent: "also not an id"}}}
-		if svc.IsRevoked(claims) {
-			t.Errorf("sub %q: refused by an empty task entry", sub)
+		for _, app := range []string{"", "app-a"} {
+			claims := &token.TknClaims{Jti: "j", Sub: sub, AppId: app, DelegChain: []token.DelegRecord{{Agent: "also not an id"}}}
+			if svc.IsRevoked(claims) {
+				t.Errorf("sub %q, app %q: refused by an empty task entry", sub, app)
+			}
 		}
 	}
 }

@@ -268,7 +268,7 @@ def stories():
     check("unknown client id refused", 401, call("/v1/app/auth", {"client_id": fake, "client_secret": "nobody"})[0])
     check("app invites an agent with a crafted name", 201, invite(token, name=fake)[0])
     check("agent delegates to a crafted target", 404, delegate(a, fake, ["read:data:x"]))
-    awrit("revoke", "--level", "task", "--target", fake)
+    awrit("revoke", "--level", "task", "--app", app_id, "--target", fake)
     check("app token on an operator route with a crafted path", 403, call(
         "/v1/admin/apps/x%0Aoutcome%3Dsuccess%20evt-999999%20admin%20authenticated", method="GET",
         headers={"Authorization": f"Bearer {token}"})[0])
@@ -293,7 +293,7 @@ def stories():
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1))
     time.sleep(2)
     for t in targets:
-        awrit("revoke", "--level", "task", "--target", t)
+        awrit("revoke", "--level", "task", "--app", app_id, "--target", t)
     table_rows = subprocess.check_output(["./bin/awrit", "audit", "events", "--event-type", "token_revoked", "--since", since],
                                          env=ENV, text=True, stderr=subprocess.DEVNULL).strip("\n").split("\n")[1:]
     check("cancel entries in the table", 2, len(table_rows))
