@@ -122,7 +122,13 @@ func bareCut(detail string) int {
 			if strings.HasPrefix(after, "=") || strings.HasPrefix(after, ": ") {
 				continue
 			}
-			copy(bare[loc[0]:loc[1]], blank(detail[loc[0]:loc[1]]))
+			hidden := blank(detail[loc[0]:loc[1]])
+			// A value right after "=" is a caller's: its separators must not
+			// count for a plain word before it, such as agent=secret.
+			if loc[0] > 0 && detail[loc[0]-1] == '=' {
+				hidden = strings.NewReplacer("=", "_", ": ", "__").Replace(hidden)
+			}
+			copy(bare[loc[0]:loc[1]], hidden)
 		}
 	}
 	for _, sep := range []string{"=", ": "} {

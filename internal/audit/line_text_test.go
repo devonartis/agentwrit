@@ -81,3 +81,17 @@ func TestRecord_SecretWordInCallerValueKeepsTheLine(t *testing.T) {
 		})
 	}
 }
+
+// A sensitive word written plain right after "=" is a caller's value too. It
+// must not let a later caller value cut off the fields the broker writes.
+func TestSanitize_PlainSensitiveNameKeepsBrokerFields(t *testing.T) {
+	for _, detail := range []string{
+		`launch token issued for agent=secret scope=["read:data:a: b"] max_ttl=30 app_id=app-x`,
+		`launch token issued for agent=secret-rotator scope=["read:data:a: b"] max_ttl=30 app_id=app-x`,
+		`app deregistered app_id=app-secrets-1 name="secrets: prod" app_id=app-x`,
+	} {
+		if got := sanitizePII(detail); !strings.HasSuffix(got, "app_id=app-x") {
+			t.Errorf("broker fields lost: %s", got)
+		}
+	}
+}
