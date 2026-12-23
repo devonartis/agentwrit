@@ -45,7 +45,8 @@ def say(line=""):
 def check(label, want, got):
     ok = want == got
     RESULTS.append(ok)
-    say(f"| {label} | {want} | {got} | {'PASS' if ok else 'FAIL'} |")
+    cell = lambda v: str(v).replace("|", "\\|")  # details hold "|", which would split the cell
+    say(f"| {label} | {cell(want)} | {cell(got)} | {'PASS' if ok else 'FAIL'} |")
 
 
 def table(title, who, why):
