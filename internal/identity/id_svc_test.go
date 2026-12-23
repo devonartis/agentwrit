@@ -31,7 +31,7 @@ func setupIdSvc(t *testing.T) (*IdSvc, *store.SqlStore, *audit.AuditLog) {
 	}
 	t.Cleanup(func() { sqlStore.Close() })
 	for _, id := range []string{"app-weather-bot-abc123", "app-old", "app-audit-test", "app-1"} {
-		if err := sqlStore.SaveApp(store.AppRecord{AppID: id, Name: id, ClientID: id, ClientSecretHash: "h", Status: "active"}); err != nil {
+		if err := sqlStore.SaveApp(store.AppRecord{AppID: id, Name: id, ClientID: id, ClientSecretHash: "h", Status: "active", ScopeCeiling: []string{"read:data:*", "write:data:*", "read:Customers:*", "read:Weather:*"}, TokenTTL: 1800}); err != nil {
 			t.Fatalf("SaveApp: %v", err)
 		}
 	}
@@ -572,7 +572,7 @@ func saveAppLaunchToken(t *testing.T, s *store.SqlStore, appID string, rec store
 	rec.AppID = appID
 	// Saved once per app; a second launch token of the same app finds it there.
 	if _, err := s.GetAppByID(appID); err != nil {
-		if err := s.SaveApp(store.AppRecord{AppID: appID, Name: appID, ClientID: appID, ClientSecretHash: "h", Status: "active"}); err != nil {
+		if err := s.SaveApp(store.AppRecord{AppID: appID, Name: appID, ClientID: appID, ClientSecretHash: "h", Status: "active", ScopeCeiling: []string{"read:data:*", "write:data:*", "read:Customers:*", "read:Weather:*"}, TokenTTL: 1800}); err != nil {
 			t.Fatalf("SaveApp: %v", err)
 		}
 	}

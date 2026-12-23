@@ -27,7 +27,7 @@ func TestRegister_StartsSession(t *testing.T) {
 		t.Fatalf("InitDB: %v", err)
 	}
 	t.Cleanup(func() { sqlStore.Close() })
-	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-1", Name: "a", ClientID: "c", ClientSecretHash: "h", Status: "active"}); err != nil {
+	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-1", Name: "a", ClientID: "c", ClientSecretHash: "h", Status: "active", ScopeCeiling: []string{"read:data:*", "write:data:*"}, TokenTTL: 1800}); err != nil {
 		t.Fatalf("SaveApp: %v", err)
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

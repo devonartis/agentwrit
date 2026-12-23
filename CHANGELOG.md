@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a narrowed app limit reaches launch tokens already made (2026-12-23)
+
+- `/v1/register` checks the request against the creating app's current scope limit, and refuses with 403 `scope_violation` without using up the launch token.
+- An app `token_ttl` lowered after a launch token was made also shortens that agent's token.
+- Agents already registered keep their scope until their session ends.
+
 ### Security — removing an app now cuts it off (2026-12-23)
 
 - Removing an app revokes every token it holds, so they answer 401 and validate as not valid, also after a restart.
