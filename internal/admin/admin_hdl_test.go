@@ -31,7 +31,7 @@ func newTestHandler(t *testing.T) (*AdminHdl, *AdminSvc, *token.TknSvc) {
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300})
 	st := store.NewSqlStore()
 	adminSvc := NewAdminSvc(testSecretHash, tknSvc, st, nil, "", testAdminTokenTTL)
-	valMw := authz.NewValMw(tknSvc, nil, nil, "")
+	valMw := authz.NewValMw(tknSvc, nil, "")
 	hdl := NewAdminHdl(adminSvc, valMw, nil, nil, st)
 	return hdl, adminSvc, tknSvc
 }
@@ -266,7 +266,7 @@ func newAppTestMux(t *testing.T) (*http.ServeMux, *AdminSvc, *token.TknSvc, *sto
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300})
 	al := audit.NewAuditLog(st)
 	adminSvc := NewAdminSvc(testSecretHash, tknSvc, st, al, "", testAdminTokenTTL)
-	valMw := authz.NewValMw(tknSvc, nil, al, "")
+	valMw := authz.NewValMw(tknSvc, al, "")
 	hdl := NewAdminHdl(adminSvc, valMw, al, nil, st)
 
 	mux := http.NewServeMux()
@@ -466,7 +466,7 @@ func TestHandleCreateLaunchToken_GuardWithoutMiddleware(t *testing.T) {
 	for _, sub := range []string{"admin", "spiffe://test.local/agent/orch/task/inst"} {
 		t.Run(sub, func(t *testing.T) {
 			_, adminSvc, tknSvc, st, al := newAppTestMux(t)
-			hdl := NewAdminHdl(adminSvc, authz.NewValMw(tknSvc, nil, al, ""), al, nil, st)
+			hdl := NewAdminHdl(adminSvc, authz.NewValMw(tknSvc, al, ""), al, nil, st)
 
 			body := `{"agent_name":"by-non-app","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
 			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))

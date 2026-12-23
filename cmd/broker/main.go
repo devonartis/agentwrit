@@ -150,7 +150,7 @@ func main() {
 	}
 
 	// Middleware
-	valMw := authz.NewValMw(tknSvc, revSvc, auditLog, c.Audience)
+	valMw := authz.NewValMw(tknSvc, auditLog, c.Audience)
 
 	// Proof of the agent's key on renew, release and delegate (P0-2). One
 	// checker for the three routes, so a proof id used on one is used on all.

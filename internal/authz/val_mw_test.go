@@ -21,21 +21,13 @@ func (m *mockVerifier) Verify(tokenStr string) (*token.TknClaims, error) {
 	return m.claims, m.err
 }
 
-type mockRevChecker struct {
-	revoked bool
-}
-
-func (m *mockRevChecker) IsRevoked(claims *token.TknClaims) bool {
-	return m.revoked
-}
-
 var okHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 })
 
 func TestWrap_MissingAuthHeader_AuditsEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	mw := NewValMw(&mockVerifier{}, nil, al, "")
+	mw := NewValMw(&mockVerifier{}, al, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
 	rec := httptest.NewRecorder()
@@ -58,7 +50,7 @@ func TestWrap_MissingAuthHeader_AuditsEvent(t *testing.T) {
 
 func TestWrap_InvalidScheme_AuditsEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	mw := NewValMw(&mockVerifier{}, nil, al, "")
+	mw := NewValMw(&mockVerifier{}, al, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
 	req.Header.Set("Authorization", "Basic dXNlcjpwYXNz")
@@ -79,7 +71,7 @@ func TestWrap_InvalidScheme_AuditsEvent(t *testing.T) {
 
 func TestWrap_VerificationFailed_AuditsEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	mw := NewValMw(&mockVerifier{err: token.ErrInvalidToken}, nil, al, "")
+	mw := NewValMw(&mockVerifier{err: token.ErrInvalidToken}, al, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
 	req.Header.Set("Authorization", "Bearer bad-token")
@@ -100,36 +92,34 @@ func TestWrap_VerificationFailed_AuditsEvent(t *testing.T) {
 
 func TestWrap_RevokedToken_AuditsEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	claims := &token.TknClaims{
-		Sub:    "spiffe://test/agent/o/t/a1",
-		TaskId: "task-1",
-		OrchId: "orch-1",
-		Scope:  []string{"read:data:*"},
-	}
-	mw := NewValMw(&mockVerifier{claims: claims}, &mockRevChecker{revoked: true}, al, "")
+	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/t/a1", TaskId: "task-1", OrchId: "orch-1"}
+	mw := NewValMw(&mockVerifier{err: revoked}, al, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
 	req.Header.Set("Authorization", "Bearer valid-but-revoked")
 	rec := httptest.NewRecorder()
 	mw.Wrap(okHandler).ServeHTTP(rec, req)
 
-	if rec.Code != 403 {
-		t.Fatalf("expected 403, got %d", rec.Code)
+	if rec.Code != 401 {
+		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+	if strings.Contains(strings.ToLower(rec.Body.String()), "revoked") {
+		t.Errorf("the answer tells the holder the token was revoked: %s", rec.Body.String())
 	}
 	events := al.Events()
 	if len(events) != 1 {
 		t.Fatalf("expected 1 audit event, got %d", len(events))
 	}
-	if events[0].EventType != audit.EventTokenRevokedAccess {
-		t.Errorf("expected event_type=%s, got %s", audit.EventTokenRevokedAccess, events[0].EventType)
-	}
-	if events[0].AgentID != "spiffe://test/agent/o/t/a1" {
-		t.Errorf("expected agent_id from claims, got %s", events[0].AgentID)
+	e := events[0]
+	if e.EventType != audit.EventTokenRevokedAccess || e.AgentID != revoked.Sub || e.TaskID != "task-1" ||
+		e.OrchID != "orch-1" || e.Outcome != "denied" || e.Resource != "/test/path" ||
+		e.Detail != "revoked token used | path=/test/path" {
+		t.Errorf("event = %+v", e)
 	}
 }
 
 func TestWrap_NilAuditLog_DoesNotPanic(t *testing.T) {
-	mw := NewValMw(&mockVerifier{err: token.ErrInvalidToken}, nil, nil, "")
+	mw := NewValMw(&mockVerifier{err: token.ErrInvalidToken}, nil, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
 	req.Header.Set("Authorization", "Bearer bad-token")
@@ -144,7 +134,7 @@ func TestWrap_NilAuditLog_DoesNotPanic(t *testing.T) {
 func TestWrap_ValidToken_NoAuditEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
 	claims := &token.TknClaims{Sub: "agent-1", Scope: []string{"read:data:*"}}
-	mw := NewValMw(&mockVerifier{claims: claims}, &mockRevChecker{revoked: false}, al, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
 	req.Header.Set("Authorization", "Bearer good-token")
@@ -167,7 +157,7 @@ func TestRequireScope_InsufficientScope_AuditsEvent(t *testing.T) {
 		OrchId: "orch-1",
 		Scope:  []string{"read:data:*"},
 	}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "")
 	handler := mw.Wrap(mw.RequireScope("write:data:*", okHandler))
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
@@ -193,7 +183,7 @@ func TestRequireScope_InsufficientScope_AuditsEvent(t *testing.T) {
 func TestRequireScope_SufficientScope_NoAuditEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
 	claims := &token.TknClaims{Sub: "agent-1", Scope: []string{"read:data:*", "write:data:*"}}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "")
 	handler := mw.Wrap(mw.RequireScope("read:data:*", okHandler))
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
@@ -211,7 +201,7 @@ func TestRequireScope_SufficientScope_NoAuditEvent(t *testing.T) {
 
 func TestRequireScope_NilAuditLog_DoesNotPanic(t *testing.T) {
 	claims := &token.TknClaims{Sub: "agent-1", Scope: []string{"read:data:*"}}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, nil, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, nil, "")
 	handler := mw.Wrap(mw.RequireScope("write:data:*", okHandler))
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
@@ -231,7 +221,7 @@ func TestWrap_AudienceRejectsWrongAud(t *testing.T) {
 		Scope: []string{"read:data:*"},
 		Aud:   []string{"other-service"},
 	}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, nil, "my-broker")
+	mw := NewValMw(&mockVerifier{claims: claims}, nil, "my-broker")
 	handler := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("handler should not be called")
 	}))
@@ -253,7 +243,7 @@ func TestWrap_AudienceAcceptsCorrectAud(t *testing.T) {
 		Scope: []string{"read:data:*"},
 		Aud:   []string{"my-broker"},
 	}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, nil, "my-broker")
+	mw := NewValMw(&mockVerifier{claims: claims}, nil, "my-broker")
 	called := false
 	handler := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
@@ -272,7 +262,7 @@ func TestWrap_AudienceAcceptsCorrectAud(t *testing.T) {
 func TestRequireAnyScope_PassesWhenTokenHasOneOfListedScopes(t *testing.T) {
 	al := audit.NewAuditLog(nil)
 	claims := &token.TknClaims{Sub: "app:app-1", Scope: []string{"app:launch-tokens:*"}}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
 	req := httptest.NewRequest("POST", "/v1/test/any-scope", nil)
@@ -296,7 +286,7 @@ func TestRequireAnyScope_RejectsWhenTokenHasNone(t *testing.T) {
 		OrchId: "orch-1",
 		Scope:  []string{"app:agents:*"},
 	}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
 	req := httptest.NewRequest("POST", "/v1/test/any-scope", nil)
@@ -322,7 +312,7 @@ func TestRequireAnyScope_RejectsWhenTokenHasNone(t *testing.T) {
 func TestRequireAnyScope_AdminTokenAlsoPasses(t *testing.T) {
 	al := audit.NewAuditLog(nil)
 	claims := &token.TknClaims{Sub: "admin", Scope: []string{"admin:launch-tokens:*"}}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
 	req := httptest.NewRequest("POST", "/v1/test/any-scope", nil)
@@ -345,7 +335,7 @@ func TestWrap_AudienceSkippedWhenEmpty(t *testing.T) {
 		Scope: []string{"read:data:*"},
 		Aud:   []string{},
 	}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, nil, "")
+	mw := NewValMw(&mockVerifier{claims: claims}, nil, "")
 	called := false
 	handler := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		called = true
@@ -388,7 +378,7 @@ func TestRequireScope_CallerKind(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			al := audit.NewAuditLog(nil)
 			claims := &token.TknClaims{Sub: tc.sub, Scope: tc.held}
-			mw := NewValMw(&mockVerifier{claims: claims}, nil, al, "")
+			mw := NewValMw(&mockVerifier{claims: claims}, al, "")
 			handler := mw.Wrap(mw.RequireScope(tc.required, okHandler))
 
 			req := httptest.NewRequest("POST", "/test/path", nil)
@@ -421,7 +411,7 @@ func TestRequireScope_CallerKind(t *testing.T) {
 // TestRequireAnyScope_CallerKind: the same rule for RequireAnyScope (P0-6 D2).
 func TestRequireAnyScope_CallerKind(t *testing.T) {
 	claims := &token.TknClaims{Sub: "spiffe://test.local/agent/o/t/a1", Scope: []string{"app:launch-tokens:*"}}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, audit.NewAuditLog(nil), "")
+	mw := NewValMw(&mockVerifier{claims: claims}, audit.NewAuditLog(nil), "")
 	handler := mw.Wrap(mw.RequireAnyScope([]string{"admin:launch-tokens:*", "app:launch-tokens:*"}, okHandler))
 
 	req := httptest.NewRequest("POST", "/v1/app/launch-tokens", nil)
