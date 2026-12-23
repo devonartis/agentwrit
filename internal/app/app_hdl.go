@@ -304,8 +304,7 @@ func (h *AppHdl) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDeregisterApp — DELETE /v1/admin/apps/{id}. Soft-deletes the app
-// and cancels its tokens (see [AppSvc.DeregisterApp]). Tokens of agents the
-// app already registered remain valid until their session ends.
+// and cancels its tokens and those of its agents (see [AppSvc.DeregisterApp]).
 func (h *AppHdl) handleDeregisterApp(w http.ResponseWriter, r *http.Request) {
 	appID := r.PathValue("id")
 	if appID == "" {

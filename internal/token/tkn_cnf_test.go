@@ -105,3 +105,34 @@ func TestRenewCarriesCnf(t *testing.T) {
 		t.Errorf("renewed sid/session_exp %q/%d, want %q/%d", c.Sid, c.SessionExp, issued.Claims.Sid, issued.Claims.SessionExp)
 	}
 }
+
+// ADR 031: the token names the app, renewal keeps it, and a token without it
+// gets none (the JSON key is then absent, not empty).
+func TestAppIdClaim(t *testing.T) {
+	for _, appID := range []string{"app-a", ""} {
+		t.Run("app="+appID, func(t *testing.T) {
+			svc := sessionCfgSvc(t, 120)
+			svc.SetRevoker(&mockRevoker{})
+			issued, err := svc.Issue(IssueReq{Sub: sessTestSub, Scope: []string{"read:data:*"}, TTL: 60, StartSession: true, AppId: appID})
+			if err != nil {
+				t.Fatalf("Issue: %v", err)
+			}
+			renewed, err := svc.Renew(issued.AccessToken)
+			if err != nil {
+				t.Fatalf("Renew: %v", err)
+			}
+			for name, tok := range map[string]string{"issued": issued.AccessToken, "renewed": renewed.AccessToken} {
+				payload, err := base64.RawURLEncoding.DecodeString(strings.Split(tok, ".")[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got, want := strings.Contains(string(payload), `"app_id":"app-a"`), appID != ""; got != want {
+					t.Errorf("%s payload names the app = %v, want %v: %s", name, got, want, payload)
+				}
+				if appID == "" && strings.Contains(string(payload), "app_id") {
+					t.Errorf("%s payload has an empty app_id: %s", name, payload)
+				}
+			}
+		})
+	}
+}

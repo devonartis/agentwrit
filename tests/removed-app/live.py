@@ -146,10 +146,11 @@ def stories():
     check("old app token creates a launch token", 401, launch(victim, OLD)[0])
     check("another app's token still works (control)", 201, launch(bystander, BY)[0])
 
-    table("R7: everyone else", "Bystander app; victim's running agent", "Removing one app must not break others.")
+    table("R7: everyone else", "Bystander app; victim's running agent", "Removing one app stops its own agents and must not break others.")
     status, lt = launch(bystander, BY)
     check("bystander registers an agent", "201 200", f"{status} {Agent().register(lt['launch_token'])}")
-    check("victim's already registered agent renews (unchanged by design)", 200, agent.renew())
+    # Reversed on 2026-12-23: this expected 200 until removal was decided to stop the app's agents too.
+    check("victim's already registered agent is stopped too: renew", 401, agent.renew())
 
     table("R8: the record", "Operator", "The operator must be able to see the leaked invitation being tried.")
     denied = [e for e in events(NEW) if e.get("outcome") == "denied"]

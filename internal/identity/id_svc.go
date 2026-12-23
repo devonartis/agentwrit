@@ -298,6 +298,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		Scope:        req.RequestedScope,
 		TaskId:       req.TaskID,
 		OrchId:       req.OrchID,
+		AppId:        ltRec.AppID, // removing the app stops this token (ADR 030)
 		TTL:          ttl,
 		StartSession: true,
 		Cnf:          &token.Cnf{Jkt: token.Thumbprint(pubKey)},

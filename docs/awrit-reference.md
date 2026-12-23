@@ -256,8 +256,8 @@ awrit revoke --level <level> --target <target>
 
 Revoke tokens at various granularity levels. Supports four revocation scopes:
 
-- **token** — Revoke a specific token by its JTI (JWT ID)
-- **agent** — Revoke all tokens issued to an agent (by SPIFFE ID), and every token handed on through that agent by delegation, at any depth
+- **token** — Revoke a specific token by its JTI (JWT ID). Tokens handed on from it keep working
+- **agent** — Revoke all tokens issued to an agent (by SPIFFE ID), and every token handed on through that agent by delegation, at any depth. A target of `app:<app-id>` stops an app's own tokens, its agents and what they handed on; to get rid of an app use `awrit app remove`, which does this too
 - **task** — Revoke all tokens for a specific task (by task ID)
 - **chain** — Revoke a root agent's own token and every token handed down from it. Use **agent** to also stop what an agent in the middle of a chain was handed and passed on
 
@@ -269,6 +269,12 @@ Revocation is idempotent: revoking already-revoked tokens or targets returns suc
 |------|------|---------|-------------|
 | `--level` | string | (required) | Revocation granularity: `token`, `agent`, `task`, or `chain`. |
 | `--target` | string | (required) | Identifier based on level: JTI (token), SPIFFE ID (agent/chain), or task ID (task). |
+
+After a successful `--level token`, a reminder is printed on stderr. It is not printed with `--json`, and stdout holds only the result:
+
+```
+Only this one token was stopped. Tokens handed on from it keep working. To stop an agent and everything it handed on, use --level agent.
+```
 
 **Output (Table):**
 
@@ -622,7 +628,9 @@ awrit app remove --id <app-id>
 
 **Description:**
 
-Deregister an app (soft delete). The app record is retained for audit purposes, but the app can no longer authenticate, its tokens are revoked and its unused launch tokens register no agent. Agents it already registered keep their sessions; revoke them separately if needed.
+Deregister an app (soft delete). The app record is retained for audit purposes, but the app can no longer authenticate, its tokens are revoked and its unused launch tokens register no agent. Every agent it registered is stopped at once, with everything those agents handed on, so work in progress stops. Other apps are not affected.
+
+Agent tokens issued before the broker version that added the `app_id` claim do not name their app and are not stopped by this. They end at their session end at the latest; use `awrit revoke --level agent` to stop such an agent sooner.
 
 **Flags:**
 

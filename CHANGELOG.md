@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — removing an app also stops its agents (2026-12-23)
+
+- Removing an app now stops every agent it registered and everything those agents handed on by delegation, at once and also after a restart. Their tokens answer 401 and validate as not valid. Before this, they kept working until their session ended.
+- **Work in progress stops** when its app is removed. Other apps' agents are not affected.
+- Agent tokens carry a new `app_id` claim naming the app, kept through renewal and delegation. `POST /v1/token/validate` returns it, so services can see it. Callers send nothing new.
+- An `agent` revocation with the target `app:<app_id>` now reaches that app's agents too, not only the app's own tokens.
+- **Limit:** agent tokens issued before upgrading do not name their app, so removing the app does not stop them. They end at their session end at the latest (`AA_MAX_SESSION_TTL`, 1 hour by default). To stop one sooner, revoke the agent by its ID.
+- `awrit revoke --level token` prints a reminder on stderr that only that one token was stopped, that tokens handed on from it keep working, and that `--level agent` stops an agent and everything it handed on. `--json` output is unchanged. What a `token` revocation does is unchanged.
+
 ### Security — every permission in an audit event can be read (2026-12-23)
 
 - A list of permissions in an audit event's `detail` is now stored as written when every entry is a well-formed `action:resource:identifier`, whatever a permission is named. A name holding a word such as `secret` or `password` no longer hides the permissions that follow it.
@@ -57,7 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Removing an app revokes every token it holds, so they answer 401 and validate as not valid, also after a restart.
 - Launch tokens the app created but no agent has used are refused at `/v1/register` (401), and the launch-token route refuses a removed app.
 - `DELETE /v1/admin/apps/{id}` answers 503 `revocation_not_saved` if the cancel could not be saved; send it again.
-- Agents the app already registered keep their sessions.
+- Agents the app already registered keep their sessions. (Changed the same day: see "removing an app also stops its agents" above.)
 - Apps removed before upgrading are not revoked by the upgrade: their old token can create nothing, but still validates until it expires. Remove the app again to revoke it.
 
 ### Security (breaking) — the app names an agent's orchestrator and task, not the agent (2026-12-23)

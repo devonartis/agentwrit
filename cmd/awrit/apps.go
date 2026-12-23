@@ -258,10 +258,10 @@ var appUpdateCmd = &cobra.Command{
 var appRemoveID string
 
 // appRemoveCmd implements "awrit app remove --id APP_ID", deregistering an app
-// (soft delete — credentials stop working but record is retained).
+// (soft delete — its credentials and agents stop working but the record is retained).
 var appRemoveCmd = &cobra.Command{
 	Use:   "remove",
-	Short: "Deregister an app (credentials stop working immediately)",
+	Short: "Deregister an app (its credentials and its agents stop working immediately)",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if appRemoveID == "" {
 			return fmt.Errorf("--id is required")
@@ -292,7 +292,7 @@ var appRemoveCmd = &cobra.Command{
 			[]string{"APP_ID", "STATUS", "DEREGISTERED_AT"},
 			[][]string{{resp.AppID, resp.Status, resp.DeregisteredAt}},
 		)
-		fmt.Fprintln(os.Stderr, "App deregistered. The record is retained; credentials are revoked.")
+		fmt.Fprintln(os.Stderr, "App deregistered. The record is retained; its credentials are revoked and its agents are stopped.")
 		return nil
 	},
 }

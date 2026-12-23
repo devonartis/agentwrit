@@ -270,9 +270,11 @@ func (s *AppSvc) UpdateAppTTL(appID string, newTTL int, updatedBy string) error 
 // DeregisterApp removes an app: it is marked inactive (no new sign-in, launch
 // token or registration from its launch tokens) and every token it holds is
 // revoked by owner, because the usual reason to remove an app is a leaked
-// secret. The record is retained (soft delete) for the audit trail. Agents the
-// app already registered keep their sessions; revoking those is a separate
-// operator action. A [revoke.ErrNotSaved] means the revocation will not survive
+// secret. The same saved entry stops every agent the app registered and what
+// those agents handed on (ADR 030): their tokens name the app, and
+// [revoke.RevSvc.IsRevoked] checks it. Agent tokens issued before they named
+// the app are not reached. The record is retained (soft delete) for the audit
+// trail. A [revoke.ErrNotSaved] means the revocation will not survive
 // a restart; calling again is safe.
 func (s *AppSvc) DeregisterApp(appID string, deregisteredBy string) error {
 	rec, err := s.store.GetAppByID(appID)
