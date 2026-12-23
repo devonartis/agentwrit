@@ -130,6 +130,41 @@ def stories():
     check("registers an agent that writes, for 300 seconds", "200 300", f"{status} {body.get('expires_in')}")
 
 
+def start():
+    global PROC
+    if MODE == "container":
+        subprocess.run(["docker", "compose", "-p", "row9narrowed", "up", "-d", "--build", "--force-recreate", "broker"],
+                       env=ENV, check=True, capture_output=True)
+    else:
+        env = {**ENV, "AA_PORT": str(PORT), "AA_DB_PATH": str(WORK / "data.db"),
+               "AA_SIGNING_KEY_PATH": str(WORK / "signing.key")}
+        PROC = subprocess.Popen(["./bin/broker"], env=env, stdout=open(WORK / "broker.log", "a"), stderr=subprocess.STDOUT)
+    for _ in range(60):
+        try:
+            if call("/v1/health", method="GET")[0] == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(0.5)
+    raise SystemExit("broker did not start")
+
+
+def stop():
+    if MODE == "container":
+        subprocess.run(["docker", "compose", "-p", "row9narrowed", "stop", "broker"], env=ENV, capture_output=True)
+    elif PROC:
+        PROC.terminate()
+        PROC.wait(timeout=20)
+
+
+def awrit(*args):
+    return subprocess.check_output(["./bin/awrit", *args, "--json"], env=ENV, text=True)
+
+
+def events(task):
+    return json.loads(awrit("audit", "events", "--task-id", task)).get("events") or []
+
+
 def main():
     commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
     say(f"# A narrowed app limit reaches existing launch tokens: live test, {MODE} mode\n")
