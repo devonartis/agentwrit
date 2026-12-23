@@ -204,6 +204,17 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "app not found", r.URL.Path)
 		return
 	}
+	// The lookup also returns removed apps. Removal revokes the app's token,
+	// but a token from before the upgrade that added that may still be live.
+	if appRec.Status != "active" {
+		if h.auditLog != nil {
+			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
+				fmt.Sprintf("launch token denied for caller=%s reason=app removed", claims.Sub),
+				audit.WithOutcome("denied"))
+		}
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "app has been removed", r.URL.Path)
+		return
+	}
 	if !authz.ScopeIsSubset(req.AllowedScope, appRec.ScopeCeiling) {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventScopeCeilingExceeded, claims.Sub, "", "",

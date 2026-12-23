@@ -883,6 +883,7 @@ Get details of a specific application (without `client_secret`).
 |---|---|---|
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
+| 503 | `revocation_not_saved` | The app was removed but cancelling its tokens was not saved; send the request again |
 | 404 | `not_found` | Application not found |
 
 ```bash
@@ -930,6 +931,8 @@ curl -X PUT http://localhost:8080/v1/admin/apps/{id} \
 #### DELETE /v1/admin/apps/{id}
 
 Deregister an application.
+
+The app can no longer sign in. Every token the app holds is revoked (it answers 401 and validates as not valid), and launch tokens it created but no agent has used are refused at `/v1/register` with 401. Agents the app already registered keep their sessions; revoke them separately if needed.
 
 **Auth:** Bearer token with `admin:launch-tokens:*` scope
 

@@ -200,7 +200,7 @@ graph TB
 
 This is enforced in `AdminHdl.handleCreateLaunchToken` — every caller is an app, so the handler always looks up the app record and checks `authz.ScopeIsSubset(requested, appRec.ScopeCeiling)`. If it fails, the request is denied and an audit event (`scope_ceiling_exceeded`) is recorded.
 
-**Lifetime:** Per-app TTL (default 1800s / 30 min, configurable between 60s and 24h at registration). Not renewable. If the app is deregistered, its credentials stop working immediately.
+**Lifetime:** Per-app TTL (default 1800s / 30 min, configurable between 60s and 24h at registration). Not renewable. If the app is deregistered, its credentials and tokens stop working immediately and its unused launch tokens register no agent. Agents it already registered keep their sessions.
 
 ---
 

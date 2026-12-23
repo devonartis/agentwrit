@@ -42,6 +42,7 @@ var (
 	ErrInvalidPublicKey = errors.New("invalid Ed25519 public key")
 	ErrMissingField     = errors.New("missing required field")
 	ErrNameMismatch     = errors.New("orch_id or task_id differs from the launch token")
+	ErrAppRemoved       = errors.New("launch token: the app that created it was removed")
 )
 
 // RegisterReq contains the fields submitted by an agent in the
@@ -150,6 +151,24 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("launch token: %w", err)
+	}
+
+	// Removing an app also voids the launch tokens it has not used yet.
+	// Checked before the nonce and launch token are used.
+	if ltRec.AppID != "" {
+		app, err := s.store.GetAppByID(ltRec.AppID)
+		if err != nil && !errors.Is(err, store.ErrAppNotFound) {
+			obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+			return nil, fmt.Errorf("look up app: %w", err)
+		}
+		if err != nil || app.Status != "active" {
+			if s.auditLog != nil {
+				s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID,
+					"launch token of a removed app app_id="+ltRec.AppID, audit.WithOutcome("denied"))
+			}
+			obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+			return nil, ErrAppRemoved
+		}
 	}
 
 	// The app named the task when it created the launch token; the agent may

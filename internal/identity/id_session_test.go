@@ -6,6 +6,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,13 @@ import (
 // token_issued audit entry states the real lifetime and the sid (D-E).
 func TestRegister_StartsSession(t *testing.T) {
 	sqlStore := store.NewSqlStore()
+	if err := sqlStore.InitDB(filepath.Join(t.TempDir(), "test.db")); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+	t.Cleanup(func() { sqlStore.Close() })
+	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-1", Name: "a", ClientID: "c", ClientSecretHash: "h", Status: "active"}); err != nil {
+		t.Fatalf("SaveApp: %v", err)
+	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatalf("generate key: %v", err)
