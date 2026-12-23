@@ -375,6 +375,7 @@ The complete chain is hashed (SHA-256) into the `chain_hash` claim. If anyone ta
 - Scope can never expand — `authz.ScopeIsSubset(delegated, delegator)` enforced (same or narrower, never wider)
 - Maximum chain depth: **5 levels** — prevents unbounded delegation
 - Delegate must be a registered agent in the store — no delegation to unknown identities
+- Both agents must belong to the same app — an app's access never crosses into another app
 - No delegation to itself or back to an agent already in its chain — that would be a spare copy of the agent's own access
 - Lifetime can never extend — a delegated token ends no later than the token that made it; a longer `ttl` is shortened and `expires_in` gives the real lifetime
 - A delegated token cannot be renewed — for longer work, the agent that gave it delegates again

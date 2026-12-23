@@ -249,6 +249,10 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 	if err := st.SaveAgent(store.AgentRecord{AgentID: b, PublicKey: bPub, Scope: []string{"read:data:*"}, RegisteredAt: time.Now(), LastSeen: time.Now()}); err != nil {
 		t.Fatalf("save agent: %v", err)
 	}
+	// The giver is registered too: delegation checks both agents' app.
+	if err := st.SaveAgent(store.AgentRecord{AgentID: a}); err != nil {
+		t.Fatalf("save agent: %v", err)
+	}
 	delegSvc := deleg.NewDelegSvc(tknSvc, st, audit.NewAuditLog(nil), priv)
 	again, err := delegSvc.Delegate(renewed, deleg.DelegReq{DelegateTo: b, Scope: []string{"read:data:*"}, TTL: 86400})
 	if err != nil {
