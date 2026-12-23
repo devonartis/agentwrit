@@ -268,7 +268,7 @@ Revocation is idempotent: revoking already-revoked tokens or targets returns suc
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--level` | string | (required) | Revocation granularity: `token`, `agent`, `task`, or `chain`. |
-| `--target` | string | (required) | Identifier based on level: JTI (token), SPIFFE ID (agent/chain), or task ID (task). |
+| `--target` | string | (required) | Identifier based on level: JTI (token), SPIFFE ID (agent/chain), `app:<app-id>` (agent), or task ID (task). |
 
 After a successful `--level token`, a reminder is printed on stderr. It is not printed with `--json`, and stdout holds only the result:
 

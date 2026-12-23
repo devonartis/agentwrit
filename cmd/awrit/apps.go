@@ -293,6 +293,9 @@ var appRemoveCmd = &cobra.Command{
 			[][]string{{resp.AppID, resp.Status, resp.DeregisteredAt}},
 		)
 		fmt.Fprintln(os.Stderr, "App deregistered. The record is retained; its credentials are revoked and its agents are stopped.")
+		// Tokens from before the app_id claim name no app, and the broker cannot
+		// tell awrit whether any are left, so the exception is always printed.
+		fmt.Fprintln(os.Stderr, "Exception: agents registered before the upgrade to this version may run until their session ends. Stop them with awrit revoke --level agent.")
 		return nil
 	},
 }

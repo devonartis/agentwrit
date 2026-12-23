@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/removed-app-stops-agents/live.py binary`  
 **Expected:** the removed app's agents are refused everywhere, also after a restart, and nobody else notices. Every row PASS.  
 In the tables, 200 is the broker's code for yes and 401 its code for refused.  
-Run 2026-12-23 08:46 at commit 49a9bf1.
+Run 2026-12-23 09:06 at commit bb9e1bc.
 
 ## A8 [ACCEPTANCE], first half: an agent signs up on the earlier version
 
@@ -38,10 +38,10 @@ Run 2026-12-23 08:46 at commit 49a9bf1.
 | first agent renews | 200 | 200 | PASS |
 | first agent hands access to the second | 200 | 200 | PASS |
 | second agent hands that access to the third | 200 | 200 | PASS |
-| outside service serves it and sees the app: first agent, renewed token | served, app app-leaving-158d5f-bbe385 | served, app app-leaving-158d5f-bbe385 | PASS |
-| outside service serves it and sees the app: second agent, handed-on token | served, app app-leaving-158d5f-bbe385 | served, app app-leaving-158d5f-bbe385 | PASS |
-| outside service serves it and sees the app: third agent, token handed on twice | served, app app-leaving-158d5f-bbe385 | served, app app-leaving-158d5f-bbe385 | PASS |
-| outside service serves the other app's agent | served, app app-staying-158d5f-f7d653 | served, app app-staying-158d5f-f7d653 | PASS |
+| outside service serves it and sees the app: first agent, renewed token | served, app app-leaving-57d5e4-2fed98 | served, app app-leaving-57d5e4-2fed98 | PASS |
+| outside service serves it and sees the app: second agent, handed-on token | served, app app-leaving-57d5e4-2fed98 | served, app app-leaving-57d5e4-2fed98 | PASS |
+| outside service serves it and sees the app: third agent, token handed on twice | served, app app-leaving-57d5e4-2fed98 | served, app app-leaving-57d5e4-2fed98 | PASS |
+| outside service serves the other app's agent | served, app app-staying-57d5e4-e25505 | served, app app-staying-57d5e4-e25505 | PASS |
 
 ## A3 [ACCEPTANCE]: the operator removes the app
 
@@ -69,10 +69,10 @@ Run 2026-12-23 08:46 at commit 49a9bf1.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| outside service serves the other app's agent | served, app app-staying-158d5f-f7d653 | served, app app-staying-158d5f-f7d653 | PASS |
+| outside service serves the other app's agent | served, app app-staying-57d5e4-e25505 | served, app app-staying-57d5e4-e25505 | PASS |
 | it renews | 200 | 200 | PASS |
 | it hands access on | 200 | 200 | PASS |
-| outside service serves the agent it handed to | served, app app-staying-158d5f-f7d653 | served, app app-staying-158d5f-f7d653 | PASS |
+| outside service serves the agent it handed to | served, app app-staying-57d5e4-e25505 | served, app app-staying-57d5e4-e25505 | PASS |
 
 ## A5 [ACCEPTANCE]: after a broker restart
 
@@ -91,7 +91,7 @@ Run 2026-12-23 08:46 at commit 49a9bf1.
 | cannot renew: third agent, token handed on twice | 401 | 401 | PASS |
 | cannot hand access on: third agent, token handed on twice | 401 | 401 | PASS |
 | outside service refuses: second agent, its own token | refused | refused | PASS |
-| outside service serves the other app's agent | served, app app-staying-158d5f-f7d653 | served, app app-staying-158d5f-f7d653 | PASS |
+| outside service serves the other app's agent | served, app app-staying-57d5e4-e25505 | served, app app-staying-57d5e4-e25505 | PASS |
 | it renews | 200 | 200 | PASS |
 
 ## A6 [ACCEPTANCE]: removed after the restart
@@ -101,7 +101,7 @@ Run 2026-12-23 08:46 at commit 49a9bf1.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| outside service still serves it after the restart | served, app app-later-158d5f-b6ab26 | served, app app-later-158d5f-b6ab26 | PASS |
+| outside service still serves it after the restart | served, app app-later-57d5e4-958b1d | served, app app-later-57d5e4-958b1d | PASS |
 | app removed; outside service refuses it | refused | refused | PASS |
 | it cannot renew | 401 | 401 | PASS |
 
@@ -113,7 +113,7 @@ Run 2026-12-23 08:46 at commit 49a9bf1.
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | that token is refused | refused | refused | PASS |
-| the token handed on from it still works | served, app app-staying-158d5f-f7d653 | served, app app-staying-158d5f-f7d653 | PASS |
+| the token handed on from it still works | served, app app-staying-57d5e4-e25505 | served, app app-staying-57d5e4-e25505 | PASS |
 | the reminder is printed | True | True | PASS |
 | it is kept out of the result that scripts read | True | True | PASS |
 | with --json: the output is only JSON, no reminder | True | True | PASS |
@@ -138,7 +138,7 @@ Only this one token was stopped. Tokens handed on from it keep working. To stop 
 | every one of them is recorded as denied | True | True | PASS |
 
 ```
-token_revoked [success] level=agent target=app:app-leaving-158d5f-bbe385 reason=app removed
+token_revoked [success] level=agent target=app:app-leaving-57d5e4-2fed98 reason=app removed
 token_revoked_access [denied] revoked token used | path=/v1/token/renew
 ```
 

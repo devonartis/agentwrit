@@ -11,4 +11,6 @@
 | Container | 49 of 49 passed | [container.md](container.md) |
 | Bare binary, started on the earlier version to check an agent from before the upgrade | 53 of 53 passed | [binary.md](binary.md) |
 
+Both runs name commit bb9e1bc. They ran on that commit plus the small follow-up saved together with these files (the message after `awrit app remove`, one docs row and one code comment).
+
 **Known limit, shown in the binary run (A8):** an agent that signed up on the earlier version is not stopped when its app is removed. The operator stops it by cancelling the agent.
