@@ -154,12 +154,15 @@ func main() {
 
 	// Proof of the agent's key on renew, release and delegate (P0-2). One
 	// checker for the three routes, so a proof id used on one is used on all.
-	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now)
+	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now, c.PublicURL)
+	if c.PublicURL == nil {
+		obs.Warn("BROKER", "main", "AA_PUBLIC_URL is not set: agents can renew, release and delegate only through localhost, 127.0.0.1 or ::1")
+	}
 
 	// Handlers
 	challengeHdl := handler.NewChallengeHdl(sqlStore)
 	regHdl := handler.NewRegHdl(idSvc)
-	valHdl := handler.NewValHdl(tknSvc, revSvc)
+	valHdl := handler.NewValHdl(tknSvc, revSvc, keyProof)
 	renewHdl := handler.NewRenewHdl(tknSvc, auditLog, keyProof)
 	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog)
 	releaseHdl := handler.NewReleaseHdl(revSvc, auditLog, keyProof)

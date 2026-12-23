@@ -21,6 +21,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/admin"
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
+	"github.com/devonartis/agentwrit/internal/authz/keyprooftest"
 	"github.com/devonartis/agentwrit/internal/cfg"
 	"github.com/devonartis/agentwrit/internal/deleg"
 	"github.com/devonartis/agentwrit/internal/handler"
@@ -89,8 +90,8 @@ func newTestBroker(t *testing.T) *testBroker {
 
 	challengeHdl := handler.NewChallengeHdl(sqlStore)
 	regHdl := handler.NewRegHdl(idSvc)
-	valHdl := handler.NewValHdl(tknSvc, revSvc)
-	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now) // P0-2, as main.go
+	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now, kpPublicURL()) // P0-2, as main.go
+	valHdl := handler.NewValHdl(tknSvc, revSvc, keyProof)
 	renewHdl := handler.NewRenewHdl(tknSvc, auditLog, keyProof)
 	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog)
 	delegHdl := handler.NewDelegHdl(delegSvc, keyProof)
@@ -424,7 +425,7 @@ func TestFullRegistrationFlow(t *testing.T) {
 	}
 
 	// Step 6: Validate the agent token.
-	valBody := jsonBody(t, map[string]string{"token": agentToken})
+	valBody := validateBody(t, agentToken, agentPriv)
 	valReq := httptest.NewRequest("POST", "/v1/token/validate", valBody)
 	valRR := b.do(valReq)
 	if valRR.Code != http.StatusOK {
@@ -439,7 +440,7 @@ func TestFullRegistrationFlow(t *testing.T) {
 	// Step 7: Renew the agent token (requires Bearer auth and a proof of
 	// the registered key, P0-2).
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
+	renewReq.Header.Set("Authorization", schemeFor(agentToken)+agentToken)
 	withProof(renewReq, agentPriv, agentToken)
 	renewRR := b.do(renewReq)
 	if renewRR.Code != http.StatusOK {
@@ -457,7 +458,7 @@ func TestFullRegistrationFlow(t *testing.T) {
 		"target": "some-jti",
 	})
 	revokeReq := httptest.NewRequest("POST", "/v1/revoke", revokeBody)
-	revokeReq.Header.Set("Authorization", "Bearer "+adminToken)
+	revokeReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	revokeRR := b.do(revokeReq)
 	if revokeRR.Code != http.StatusOK {
 		t.Fatalf("revoke failed: %d %s", revokeRR.Code, revokeRR.Body.String())
@@ -470,7 +471,7 @@ func TestFullRegistrationFlow(t *testing.T) {
 
 	// Step 9: Audit (requires admin scope).
 	auditReq := httptest.NewRequest("GET", "/v1/audit/events", nil)
-	auditReq.Header.Set("Authorization", "Bearer "+adminToken)
+	auditReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	auditRR := b.do(auditReq)
 	if auditRR.Code != http.StatusOK {
 		t.Fatalf("audit failed: %d %s", auditRR.Code, auditRR.Body.String())
@@ -497,7 +498,7 @@ func TestRegister_AgentTokenWithinAppTokenTTL(t *testing.T) {
 		"agent_name":    "test-agent",
 		"allowed_scope": []string{"read:data:*"},
 	}))
-	ltReq.Header.Set("Authorization", "Bearer "+appToken)
+	ltReq.Header.Set("Authorization", schemeFor(appToken)+appToken)
 	ltRR := b.do(ltReq)
 	if ltRR.Code != http.StatusCreated {
 		t.Fatalf("create launch token failed: %d %s", ltRR.Code, ltRR.Body.String())
@@ -605,7 +606,7 @@ func TestRevoke_InsufficientScope(t *testing.T) {
 
 	body := jsonBody(t, map[string]string{"level": "token", "target": "jti"})
 	req := httptest.NewRequest("POST", "/v1/revoke", body)
-	req.Header.Set("Authorization", "Bearer "+issResp.AccessToken)
+	req.Header.Set("Authorization", schemeFor(issResp.AccessToken)+issResp.AccessToken)
 	rr := b.do(req)
 
 	if rr.Code != http.StatusForbidden {
@@ -625,7 +626,7 @@ func TestAudit_InsufficientScope(t *testing.T) {
 	})
 
 	req := httptest.NewRequest("GET", "/v1/audit/events", nil)
-	req.Header.Set("Authorization", "Bearer "+issResp.AccessToken)
+	req.Header.Set("Authorization", schemeFor(issResp.AccessToken)+issResp.AccessToken)
 	rr := b.do(req)
 
 	if rr.Code != http.StatusForbidden {
@@ -695,7 +696,7 @@ func TestDelegateHTTP_Success(t *testing.T) {
 		"ttl":         60,
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
-	delegReq.Header.Set("Authorization", "Bearer "+agent1Token)
+	delegReq.Header.Set("Authorization", schemeFor(agent1Token)+agent1Token)
 	withProof(delegReq, priv1, agent1Token) // P0-2: agent 1 proves its key
 	delegRR := b.do(delegReq)
 	if delegRR.Code != http.StatusOK {
@@ -768,7 +769,7 @@ func TestAudit_QueryParams(t *testing.T) {
 
 	// Query by event_type.
 	req := httptest.NewRequest("GET", "/v1/audit/events?event_type=token_issued", nil)
-	req.Header.Set("Authorization", "Bearer "+adminToken)
+	req.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	rr := b.do(req)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rr.Code)
@@ -791,7 +792,7 @@ func TestAudit_QueryParams(t *testing.T) {
 
 	// Query by agent_id.
 	req2 := httptest.NewRequest("GET", "/v1/audit/events?agent_id=agent-x", nil)
-	req2.Header.Set("Authorization", "Bearer "+adminToken)
+	req2.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	rr2 := b.do(req2)
 	if rr2.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rr2.Code)
@@ -806,7 +807,7 @@ func TestAudit_QueryParams(t *testing.T) {
 	// Query with time range (since far future should return 0 matching events).
 	future := time.Now().Add(24 * time.Hour).Format(time.RFC3339)
 	req3 := httptest.NewRequest("GET", "/v1/audit/events?since="+future, nil)
-	req3.Header.Set("Authorization", "Bearer "+adminToken)
+	req3.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	rr3 := b.do(req3)
 	if rr3.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rr3.Code)
@@ -825,7 +826,7 @@ func TestAudit_QueryParams(t *testing.T) {
 		audit.WithOutcome("success"))
 
 	req4 := httptest.NewRequest("GET", "/v1/audit/events?outcome=denied", nil)
-	req4.Header.Set("Authorization", "Bearer "+adminToken)
+	req4.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	rr4 := b.do(req4)
 	if rr4.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rr4.Code)
@@ -1047,7 +1048,7 @@ func TestDelegateHTTP_OverScope(t *testing.T) {
 		"ttl":         60,
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
-	delegReq.Header.Set("Authorization", "Bearer "+agent1Token)
+	delegReq.Header.Set("Authorization", schemeFor(agent1Token)+agent1Token)
 	withProof(delegReq, fixtureAgentPriv, agent1Token) // P0-2
 	delegRR := b.do(delegReq)
 
@@ -1085,7 +1086,7 @@ func TestDelegateHTTP_OverDepth(t *testing.T) {
 			"ttl":         60,
 		})
 		delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
-		delegReq.Header.Set("Authorization", "Bearer "+currentToken)
+		delegReq.Header.Set("Authorization", schemeFor(currentToken)+currentToken)
 		withProof(delegReq, fixtureAgentPriv, currentToken) // P0-2
 		delegRR := b.do(delegReq)
 		if delegRR.Code != http.StatusOK {
@@ -1103,7 +1104,7 @@ func TestDelegateHTTP_OverDepth(t *testing.T) {
 		"ttl":         60,
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
-	delegReq.Header.Set("Authorization", "Bearer "+currentToken)
+	delegReq.Header.Set("Authorization", schemeFor(currentToken)+currentToken)
 	withProof(delegReq, fixtureAgentPriv, currentToken) // P0-2
 	delegRR := b.do(delegReq)
 
@@ -1122,7 +1123,7 @@ func TestRevocation_TokenLevel_DeniesAccess(t *testing.T) {
 	agentToken, _ := registerAgentHTTP(t, b, adminToken, []string{"read:data:*"})
 
 	// Get the agent's JTI by validating the token.
-	valBody := jsonBody(t, map[string]string{"token": agentToken})
+	valBody := validateBody(t, agentToken, fixtureAgentPriv)
 	valReq := httptest.NewRequest("POST", "/v1/token/validate", valBody)
 	valRR := b.do(valReq)
 	var valResp map[string]any
@@ -1133,7 +1134,7 @@ func TestRevocation_TokenLevel_DeniesAccess(t *testing.T) {
 	// Revoke the token by JTI.
 	revokeBody := jsonBody(t, map[string]string{"level": "token", "target": jti})
 	revokeReq := httptest.NewRequest("POST", "/v1/revoke", revokeBody)
-	revokeReq.Header.Set("Authorization", "Bearer "+adminToken)
+	revokeReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	revokeRR := b.do(revokeReq)
 	if revokeRR.Code != http.StatusOK {
 		t.Fatalf("revoke failed: %d %s", revokeRR.Code, revokeRR.Body.String())
@@ -1141,14 +1142,14 @@ func TestRevocation_TokenLevel_DeniesAccess(t *testing.T) {
 
 	// Revoked token should be denied on protected endpoint (renew).
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
+	renewReq.Header.Set("Authorization", schemeFor(agentToken)+agentToken)
 	renewRR := b.do(renewReq)
 	if renewRR.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after token revocation, got %d", renewRR.Code)
 	}
 
 	// Validate endpoint should also report revoked token as invalid.
-	valBody2 := jsonBody(t, map[string]string{"token": agentToken})
+	valBody2 := validateBody(t, agentToken, fixtureAgentPriv)
 	valReq2 := httptest.NewRequest("POST", "/v1/token/validate", valBody2)
 	valRR2 := b.do(valReq2)
 	var valResp2 map[string]any
@@ -1168,12 +1169,12 @@ func TestRevocation_AgentLevel_DeniesAccess(t *testing.T) {
 	// Revoke at agent level.
 	revokeBody := jsonBody(t, map[string]string{"level": "agent", "target": agentID})
 	revokeReq := httptest.NewRequest("POST", "/v1/revoke", revokeBody)
-	revokeReq.Header.Set("Authorization", "Bearer "+adminToken)
+	revokeReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	b.do(revokeReq)
 
 	// Agent's token should now be denied.
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
+	renewReq.Header.Set("Authorization", schemeFor(agentToken)+agentToken)
 	renewRR := b.do(renewReq)
 	if renewRR.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after agent-level revocation, got %d", renewRR.Code)
@@ -1188,7 +1189,7 @@ func TestRevocation_TaskLevel_DeniesAccess(t *testing.T) {
 	agentToken, _ := registerAgentHTTP(t, b, adminToken, []string{"read:data:*"})
 
 	// Get the task_id from the token claims.
-	valBody := jsonBody(t, map[string]string{"token": agentToken})
+	valBody := validateBody(t, agentToken, fixtureAgentPriv)
 	valReq := httptest.NewRequest("POST", "/v1/token/validate", valBody)
 	valRR := b.do(valReq)
 	var valResp map[string]any
@@ -1199,11 +1200,11 @@ func TestRevocation_TaskLevel_DeniesAccess(t *testing.T) {
 	// Revoke at task level.
 	revokeBody := jsonBody(t, map[string]string{"level": "task", "target": taskID})
 	revokeReq := httptest.NewRequest("POST", "/v1/revoke", revokeBody)
-	revokeReq.Header.Set("Authorization", "Bearer "+adminToken)
+	revokeReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	b.do(revokeReq)
 
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
+	renewReq.Header.Set("Authorization", schemeFor(agentToken)+agentToken)
 	renewRR := b.do(renewReq)
 	if renewRR.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after task-level revocation, got %d", renewRR.Code)
@@ -1225,7 +1226,7 @@ func TestRevocation_ChainLevel_DeniesAccess(t *testing.T) {
 		"ttl":         60,
 	})
 	delegReq := httptest.NewRequest("POST", "/v1/delegate", delegBody)
-	delegReq.Header.Set("Authorization", "Bearer "+agent1Token)
+	delegReq.Header.Set("Authorization", schemeFor(agent1Token)+agent1Token)
 	withProof(delegReq, fixtureAgentPriv, agent1Token) // P0-2
 	delegRR := b.do(delegReq)
 	if delegRR.Code != http.StatusOK {
@@ -1238,14 +1239,14 @@ func TestRevocation_ChainLevel_DeniesAccess(t *testing.T) {
 	// Revoke the chain by root delegator (agent1ID).
 	revokeBody := jsonBody(t, map[string]string{"level": "chain", "target": agent1ID})
 	revokeReq := httptest.NewRequest("POST", "/v1/revoke", revokeBody)
-	revokeReq.Header.Set("Authorization", "Bearer "+adminToken)
+	revokeReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	b.do(revokeReq)
 
 	// The delegated token should be denied by the revocation check itself.
 	// Renew answers 403 to every delegated token (P0-7 D3), so the audit
 	// event is what proves the middleware refused it as revoked.
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	renewReq.Header.Set("Authorization", "Bearer "+delegatedToken)
+	renewReq.Header.Set("Authorization", schemeFor(delegatedToken)+delegatedToken)
 	renewRR := b.do(renewReq)
 	if renewRR.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 after chain-level revocation, got %d", renewRR.Code)
@@ -1289,7 +1290,7 @@ func TestMetrics_AfterExercisedFlows(t *testing.T) {
 	// Exercise: revocation.
 	revokeBody := jsonBody(t, map[string]string{"level": "token", "target": "test-jti-metrics"})
 	revokeReq := httptest.NewRequest("POST", "/v1/revoke", revokeBody)
-	revokeReq.Header.Set("Authorization", "Bearer "+adminToken)
+	revokeReq.Header.Set("Authorization", schemeFor(adminToken)+adminToken)
 	b.do(revokeReq)
 
 	// Fetch metrics.
@@ -1477,7 +1478,7 @@ func TestRenew_ErrorMessageIsGeneric(t *testing.T) {
 	tamperedToken := "eyJhbGciOiJIUzI1NiJ9.tampered.signature"
 
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	req.Header.Set("Authorization", "Bearer "+tamperedToken)
+	req.Header.Set("Authorization", schemeFor(tamperedToken)+tamperedToken)
 	rr := b.do(req)
 
 	// ValMw rejects before RenewHdl — must be 401
@@ -1533,7 +1534,7 @@ func TestRenew_DirectErrorMessageIsGeneric(t *testing.T) {
 	}
 
 	req := httptest.NewRequest("POST", "/v1/token/renew", nil)
-	req.Header.Set("Authorization", "Bearer "+issueResp.AccessToken)
+	req.Header.Set("Authorization", schemeFor(issueResp.AccessToken)+issueResp.AccessToken)
 	withProof(req, fixtureAgentPriv, issueResp.AccessToken)
 	ctx := authz.ContextWithClaims(context.Background(), claims)
 	req = req.WithContext(ctx)
@@ -1597,4 +1598,15 @@ func TestGlobalBodyLimit_OversizedPayload(t *testing.T) {
 	if rr.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("expected 413, got %d", rr.Code)
 	}
+}
+
+// validateBody is what an outside service sends to validate for a key-bound
+// token (P2-1): the token, the agent's proof and the request it served.
+func validateBody(t *testing.T, tok string, priv ed25519.PrivateKey) *bytes.Buffer {
+	t.Helper()
+	const svc = "https://service.test/data"
+	return jsonBody(t, map[string]string{
+		"token": tok, "method": "GET", "url": svc,
+		"proof": keyprooftest.New(priv, "GET", svc, tok, time.Now()),
+	})
 }

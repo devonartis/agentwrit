@@ -81,7 +81,14 @@ echo "-- agent registration with that launch token"
 rl_register_agent "$LT" '["read:data:*"]' "$RUN" >/dev/null
 AGENT_ID="$(jq -r '.agent_id // empty' "$RL_WORK/agent.json")"
 [ -s "$RL_WORK/agent.token" ] && ok "agent registers and receives its own token" || bad "agent registration failed"
-VAL="$(code_of POST /v1/token/validate none "$(jq -nc --rawfile t "$RL_WORK/agent.token" '{token:($t|rtrimstr("\n"))}')")"
+# validate as an outside service would: the token plus the agent's proof (P2-1)
+svc_body() {
+  local proof
+  tr -d '\n' < "$RL_WORK/agent.token" > "$W/agent.token"
+  proof="$("$EDSIGN_BIN" -key "$RL_WORK/agent.key" -proof GET https://service.test/data "$W/agent.token")"
+  jq -nc --rawfile t "$W/agent.token" --arg p "$proof" '{token:$t, proof:$p, method:"GET", url:"https://service.test/data"}'
+}
+VAL="$(code_of POST /v1/token/validate none "$(svc_body)")"
 check "token validate answers 200" "200" "$VAL"
 check "agent token is valid" "true" "$(jq -r '.valid' "$W/body")"
 
@@ -112,13 +119,13 @@ echo "-- spec section 3: a caller that is not an app is refused on the app route
 # TestHandleCreateLaunchToken_GuardWithoutMiddleware.
 DEL_BODY="$(jq -nc --arg to "$AGENT_ID" '{delegate_to:$to, scope:["app:launch-tokens:*"]}')"
 check "app cannot delegate app:launch-tokens:* to its agent: 403" "403" "$(code_of POST /v1/delegate "$RL_WORK/app.token" "$DEL_BODY")"
-check "the agent's own token is refused on the app route: 403" "403" "$(code_of POST /v1/app/launch-tokens "$RL_WORK/agent.token" "$LT_REQ")"
+check "the agent's own token is refused on the app route: 403" "403" "$(curl -s -o "$W/body" -w "%{http_code}" -X POST "$BROKER_URL/v1/app/launch-tokens" -H "Authorization: DPoP $(cat "$RL_WORK/agent.token")" -H "Content-Type: application/json" -d "$LT_REQ")"
 check "no launch_token was handed to the agent" "" "$(jq -r '.launch_token // empty' "$W/body" 2>/dev/null)"
 
 echo "-- R4 operator cancels the agent and reads the audit trail (awrit)"
 "$AWRIT" --json revoke --level agent --target "$AGENT_ID" > "$W/revoke.json" 2>/dev/null
 check "awrit revoke --level agent reports revoked" "true" "$(jq -r '.revoked' "$W/revoke.json")"
-code_of POST /v1/token/validate none "$(jq -nc --rawfile t "$RL_WORK/agent.token" '{token:($t|rtrimstr("\n"))}')" >/dev/null
+code_of POST /v1/token/validate none "$(svc_body)" >/dev/null
 check "cancelled agent token is no longer valid" "false" "$(jq -r '.valid' "$W/body")"
 "$AWRIT" --json audit events --event-type launch_token_issued > "$W/audit-issued.json" 2>/dev/null
 check "audit holds launch_token_issued events" "true" "$(jq '(.events | length) >= 1' "$W/audit-issued.json")"

@@ -5,9 +5,11 @@ package handler_test
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +34,26 @@ import (
 
 const kpHost = "http://broker.test"
 
+func kpPublicURL() *url.URL {
+	u, err := url.Parse(kpHost)
+	if err != nil {
+		panic(err)
+	}
+	return u
+}
+
+// schemeFor is the Authorization scheme a client uses for tok (P2-1): DPoP
+// for a key-bound token, Bearer for any other.
+func schemeFor(tok string) string {
+	parts := strings.Split(tok, ".")
+	if len(parts) == 3 {
+		if raw, err := base64.RawURLEncoding.DecodeString(parts[1]); err == nil && strings.Contains(string(raw), `"cnf"`) {
+			return "DPoP "
+		}
+	}
+	return "Bearer "
+}
+
 // fixtureAgentPriv is the agent key that the older handler tests (written
 // before P0-2) bind their agent tokens to and sign proofs with, so each of
 // those fixtures changes by one field and one header.
@@ -50,7 +72,7 @@ func withProof(r *http.Request, priv ed25519.PrivateKey, tok string) {
 // fixtureKeyProof is a real checker on its own store, for fixtures that
 // build one handler.
 func fixtureKeyProof() handler.KeyProof {
-	return authz.NewKeyProofChecker(store.NewSqlStore(), nil, time.Now)
+	return authz.NewKeyProofChecker(store.NewSqlStore(), nil, time.Now, kpPublicURL())
 }
 
 type kpBroker struct {
@@ -58,6 +80,7 @@ type kpBroker struct {
 	tkn      *token.TknSvc
 	st       *store.SqlStore
 	auditLog *audit.AuditLog
+	kp       *authz.KeyProofChecker
 }
 
 // newKPBroker wires the three routes as cmd/broker/main.go does. checker
@@ -75,14 +98,16 @@ func newKPBroker(t *testing.T, checker bool) *kpBroker {
 	auditLog := audit.NewAuditLog(nil)
 	valMw := authz.NewValMw(tknSvc, auditLog, "")
 	var kp handler.KeyProof
+	var real *authz.KeyProofChecker
 	if checker {
-		kp = authz.NewKeyProofChecker(st, auditLog, time.Now)
+		real = authz.NewKeyProofChecker(st, auditLog, time.Now, kpPublicURL())
+		kp = real
 	}
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog, kp)))
 	mux.Handle("POST /v1/token/release", valMw.Wrap(handler.NewReleaseHdl(revSvc, auditLog, kp)))
 	mux.Handle("POST /v1/delegate", valMw.Wrap(handler.NewDelegHdl(deleg.NewDelegSvc(tknSvc, st, auditLog, priv), kp)))
-	return &kpBroker{h: mux, tkn: tknSvc, st: st, auditLog: auditLog}
+	return &kpBroker{h: mux, tkn: tknSvc, st: st, auditLog: auditLog, kp: real}
 }
 
 type kpAgent struct {
@@ -127,7 +152,7 @@ func bound(a kpAgent) *token.Cnf { return &token.Cnf{Jkt: token.Thumbprint(a.pub
 // proof made with signer's key for this route and token.
 func (b *kpBroker) call(path, tok string, signer ed25519.PrivateKey, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer "+tok)
+	r.Header.Set("Authorization", schemeFor(tok)+tok)
 	if signer != nil {
 		r.Header.Set(authz.ProofHeader, keyprooftest.New(signer, http.MethodPost, kpHost+path, tok, time.Now()))
 	}
@@ -400,7 +425,7 @@ func TestKeyProofRoute_Delegate(t *testing.T) {
 func TestKeyProofRoute_ProofWorksOnce(t *testing.T) {
 	send := func(b *kpBroker, path, tok, proof, body string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set("Authorization", schemeFor(tok)+tok)
 		r.Header.Set(authz.ProofHeader, proof)
 		rec := httptest.NewRecorder()
 		b.h.ServeHTTP(rec, r)

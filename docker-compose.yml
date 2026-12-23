@@ -33,6 +33,8 @@ services:
       - AA_TLS_KEY=${AA_TLS_KEY:-}
       - AA_TLS_CLIENT_CA=${AA_TLS_CLIENT_CA:-}
       - AA_AUDIENCE=${AA_AUDIENCE:-}
+      # Address agents use to reach the broker. Empty = localhost only.
+      - AA_PUBLIC_URL=${AA_PUBLIC_URL:-}
       - AA_APP_TOKEN_TTL=${AA_APP_TOKEN_TTL:-}
       # Hard end of an agent session, seconds after registration. Empty = 3600.
       - AA_MAX_SESSION_TTL=${AA_MAX_SESSION_TTL:-}

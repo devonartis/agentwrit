@@ -37,7 +37,7 @@ func TestRoutes_AgentTokenWithReservedPermissions(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
-			req.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+			req.Header.Set("Authorization", schemeFor(issued.AccessToken)+issued.AccessToken)
 			req.Header.Set("Content-Type", "application/json")
 			rr := b.do(req)
 			if rr.Code != http.StatusForbidden {
