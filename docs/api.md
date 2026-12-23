@@ -979,6 +979,7 @@ Every agent the app registered is stopped at once, together with everything thos
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `admin:launch-tokens:*` scope, or the caller is not the operator |
 | 404 | `not_found` | Application not found |
+| 500 | `internal_error` | The database could not be read or written before anything was stopped; the app is still active. Send the request again |
 | 503 | `revocation_not_saved` | The app was removed, and its tokens and agents are blocked until the broker restarts, but the cancel was not saved; send the request again until you get 200 |
 
 ```bash

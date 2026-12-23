@@ -311,6 +311,8 @@ flowchart LR
 
 6. **Apps as first-class entities.** Developer applications are registered with the broker via `awrit` and authenticate directly using client credentials (`POST /v1/app/auth`). Each app has its own scope ceiling and configurable JWT TTL (bounded by broker-wide min/max).
 
+7. **One database connection.** SQLite allows one writer at a time and refuses a second one at once. The broker therefore uses a single connection, and its requests take turns, normally for a few milliseconds. A call waits at most 2 seconds for its turn, then fails as any database error does. After that, further calls fail almost at once until the database answers again, so waits do not add up. Checking a token does not wait for the database, except when that same token is being renewed or released at that moment. If *another* program holds the database file, writes fail at once and are not waited for, so the broker keeps answering.
+
 ---
 
 ## Security Assumptions

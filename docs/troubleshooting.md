@@ -711,6 +711,14 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 4. **There is no fallback:** the broker does not start without its database. An empty `AA_DB_PATH` means the default `./data.db`.
 
+### A Removal or Revocation Answers 500 or 503
+
+**Symptom:** `awrit app remove` or `awrit revoke` fails with 500 or 503, and the log has `database is locked` or `wait for database`.
+
+**Cause:** The broker's own requests take turns and do not cause this. `database is locked` means another program holds the database file: a `sqlite3` session, a backup that copies the live file, or a second broker on the same file. `wait for database` means a write has been stuck for more than 2 seconds, so the disk is hanging or far too slow.
+
+**Fix:** Close the other program or repair the disk, then run the same command again until it succeeds. After a 503 the target is already blocked, but only until the broker restarts. After a 500 from `awrit app remove` nothing has been stopped yet.
+
 ### Health Says `degraded`
 
 **Symptom:** `GET /v1/health` returns `"status":"degraded"` with `audit_unsaved_events` above 0, and the log has `audit entries are not being saved`.

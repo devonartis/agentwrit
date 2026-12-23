@@ -219,9 +219,9 @@ JTI pruning (background):
 
 | File | What it does |
 |------|-------------|
-| `internal/revoke/rev_svc.go:148` | `Revoke()` — 4-level revocation with SQLite persistence |
-| `internal/revoke/rev_svc.go:81` | `IsRevoked()` — checks all 4 levels |
-| `internal/revoke/rev_svc.go:188` | `RevokeByJTI()` — implements `token.Revoker` interface |
+| `internal/revoke/rev_svc.go:170` | `Revoke()` — 4-level revocation with SQLite persistence |
+| `internal/revoke/rev_svc.go:98` | `IsRevoked()` — checks all 4 levels |
+| `internal/revoke/rev_svc.go:217` | `RevokeByJTI()` — implements `token.Revoker` interface |
 | `internal/token/revoker.go` | `Revoker` interface — `RevokeByJTI()` + `IsRevoked()` |
 | `internal/handler/release_hdl.go` | `POST /v1/token/release` — self-revocation (with key proof for a token with `cnf`) |
 | `internal/handler/revoke_hdl.go` | `POST /v1/revoke` — admin revocation |

@@ -15,6 +15,7 @@
 package store
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/devonartis/agentwrit/internal/audit"
@@ -147,6 +149,7 @@ type SqlStore struct {
 	// P0-2 design, 5g).
 	proofIDs map[string]time.Time
 	db       *sql.DB
+	stuck    atomic.Bool // the last call to wait for db gave up; see turn
 }
 
 // NewSqlStore returns an initialized, empty in-memory store ready for use.
@@ -459,9 +462,32 @@ CREATE TABLE IF NOT EXISTS revocations (
 );
 `
 
+// maxTurnWait is how long a call waits for the one database connection. In
+// normal use the wait is milliseconds; it runs out only when a write hangs or
+// the disk is far too slow. It is below the 3 s limit of the container health
+// check, which waits for an audit save in progress.
+//
+// Once one call has waited that long, the next ones wait only stuckTurnWait
+// until a call gets the connection again. Renewals save one at a time and so
+// do audit entries, so full waits would add up: 20 agents, 40 seconds.
+const (
+	maxTurnWait   = 2 * time.Second
+	stuckTurnWait = 10 * time.Millisecond
+)
+
 // InitDB opens the SQLite database at path and creates all required tables
 // (audit_events, revocations, apps) if they do not already exist. It must
 // be called before any persistence methods are used.
+//
+// The pool is limited to one connection. SQLite allows one writer and refuses
+// a second at once, so with more connections the broker's own requests refused
+// each other: an app whose agents were busy could not be removed. With one,
+// they take turns. There is no busy_timeout on purpose. It would matter only
+// when another program holds the file, and then every call would queue behind
+// the one that is waiting; failing at once keeps the broker answering.
+//
+// Never run a statement on s.db while rows from another are still open: it
+// would wait for itself.
 func (s *SqlStore) InitDB(path string) error {
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -469,6 +495,7 @@ func (s *SqlStore) InitDB(path string) error {
 		obs.DBErrorsTotal.WithLabelValues("open").Inc()
 		return fmt.Errorf("open sqlite %s: %w", path, err)
 	}
+	db.SetMaxOpenConns(1)
 	if _, err = db.Exec(createAuditTable); err != nil {
 		db.Close()
 		obs.Fail("store", "sqlite", "failed to create audit table", "error="+err.Error())
@@ -492,6 +519,40 @@ func (s *SqlStore) InitDB(path string) error {
 	s.db = db
 	obs.Ok("store", "sqlite", "database initialized", "path="+path)
 	return nil
+}
+
+// turn waits for the database connection, at most maxTurnWait. The caller must
+// Close it to let the next call in. Every call a request makes comes through
+// here. The two loads at startup do not, because nothing else runs yet, and
+// neither does QueryAuditEvents, which no route uses: audit searches read the
+// audit log in memory.
+//
+// Only the wait is limited. A statement that has started always runs to its
+// end: cutting off a write could report a failure for something that was saved.
+func (s *SqlStore) turn(db *sql.DB) (*sql.Conn, error) {
+	wait := maxTurnWait
+	if s.stuck.Load() {
+		wait = stuckTurnWait
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	conn, err := db.Conn(ctx)
+	s.stuck.Store(errors.Is(err, context.DeadlineExceeded))
+	if err != nil {
+		obs.DBErrorsTotal.WithLabelValues("wait_for_connection").Inc()
+		return nil, fmt.Errorf("wait for database: %w", err)
+	}
+	return conn, nil
+}
+
+// write runs one statement that changes the database, in its turn.
+func (s *SqlStore) write(query string, args ...any) (sql.Result, error) {
+	conn, err := s.turn(s.db)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	return conn.ExecContext(context.Background(), query, args...)
 }
 
 // migrateAddColumn adds a column to a table if it doesn't already exist.
@@ -550,7 +611,15 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 		 hash, prev_hash)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-	_, err := db.Exec(q,
+	conn, err := s.turn(db)
+	if err != nil {
+		obs.Fail("store", "sqlite", "failed to save audit event", "id="+evt.ID, "error="+err.Error())
+		obs.DBErrorsTotal.WithLabelValues("save_audit_event").Inc()
+		return fmt.Errorf("save audit event %s: %w", evt.ID, err)
+	}
+	defer conn.Close()
+
+	_, err = conn.ExecContext(context.Background(), q,
 		evt.ID,
 		evt.Timestamp.UTC().Format(time.RFC3339Nano),
 		evt.EventType,
@@ -568,7 +637,7 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 	)
 	if err != nil {
 		var stored string
-		if db.QueryRow(`SELECT hash FROM audit_events WHERE id = ?`, evt.ID).Scan(&stored) == nil && stored == evt.Hash {
+		if conn.QueryRowContext(context.Background(), `SELECT hash FROM audit_events WHERE id = ?`, evt.ID).Scan(&stored) == nil && stored == evt.Hash {
 			return nil
 		}
 		obs.Fail("store", "sqlite", "failed to save audit event", "id="+evt.ID, "error="+err.Error())
@@ -634,7 +703,11 @@ func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 	return events, nil
 }
 
-// QueryAuditEvents returns audit events matching the given [audit.QueryFilters]
+// QueryAuditEvents is used by tests only; GET /v1/audit/events reads the audit
+// log in memory. A route must not use it as it is: a long search would hold the
+// one database connection, and removing an app would fail while it runs.
+//
+// It returns audit events matching the given [audit.QueryFilters]
 // and the total count of matching rows before pagination. Supports filtering by
 // EventType, AgentID, TaskID, Since, and Until. Limit and Offset control
 // pagination; Limit defaults to 100 and is capped at 1000.
@@ -809,7 +882,7 @@ func (s *SqlStore) SaveApp(rec AppRecord) error {
 		(app_id, name, client_id, client_secret_hash, scope_ceiling, token_ttl, status, created_at, updated_at, created_by)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-	_, err = s.db.Exec(q,
+	_, err = s.write(q,
 		rec.AppID,
 		rec.Name,
 		rec.ClientID,
@@ -840,7 +913,7 @@ func (s *SqlStore) GetAppByClientID(clientID string) (*AppRecord, error) {
 	const q = `SELECT app_id, name, client_id, client_secret_hash, scope_ceiling, token_ttl, status, created_at, updated_at, created_by
 		FROM apps WHERE client_id = ?`
 
-	return s.scanAppRow(s.db.QueryRow(q, clientID))
+	return s.getApp(q, clientID)
 }
 
 // GetAppByID looks up an app by app_id. Returns [ErrAppNotFound] if no app
@@ -853,7 +926,18 @@ func (s *SqlStore) GetAppByID(appID string) (*AppRecord, error) {
 	const q = `SELECT app_id, name, client_id, client_secret_hash, scope_ceiling, token_ttl, status, created_at, updated_at, created_by
 		FROM apps WHERE app_id = ?`
 
-	return s.scanAppRow(s.db.QueryRow(q, appID))
+	return s.getApp(q, appID)
+}
+
+// getApp runs a query for one app, in its turn.
+func (s *SqlStore) getApp(query, key string) (*AppRecord, error) {
+	conn, err := s.turn(s.db)
+	if err != nil {
+		obs.Fail("store", "sqlite", "failed to look up app", "error="+err.Error())
+		return nil, fmt.Errorf("look up app: %w", err)
+	}
+	defer conn.Close()
+	return s.scanAppRow(conn.QueryRowContext(context.Background(), query, key))
 }
 
 // scanAppRow scans a single *sql.Row into an AppRecord.
@@ -900,7 +984,13 @@ func (s *SqlStore) ListApps() ([]AppRecord, error) {
 	const q = `SELECT app_id, name, client_id, client_secret_hash, scope_ceiling, token_ttl, status, created_at, updated_at, created_by
 		FROM apps ORDER BY created_at DESC`
 
-	rows, err := s.db.Query(q)
+	conn, err := s.turn(s.db)
+	if err != nil {
+		obs.Fail("store", "sqlite", "failed to list apps", "error="+err.Error())
+		return nil, fmt.Errorf("list apps: %w", err)
+	}
+	defer conn.Close()
+	rows, err := conn.QueryContext(context.Background(), q)
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to list apps", "error="+err.Error())
 		obs.DBErrorsTotal.WithLabelValues("list_apps").Inc()
@@ -965,7 +1055,7 @@ func (s *SqlStore) UpdateAppCeiling(appID string, newCeiling []string) error {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	const q = `UPDATE apps SET scope_ceiling = ?, updated_at = ? WHERE app_id = ?`
-	res, err := s.db.Exec(q, string(scopeJSON), now, appID)
+	res, err := s.write(q, string(scopeJSON), now, appID)
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to update app ceiling", "app_id="+appID, "error="+err.Error())
 		obs.DBErrorsTotal.WithLabelValues("update_app_ceiling").Inc()
@@ -993,7 +1083,7 @@ func (s *SqlStore) UpdateAppTTL(appID string, ttl int) error {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	const q = `UPDATE apps SET token_ttl = ?, updated_at = ? WHERE app_id = ?`
-	res, err := s.db.Exec(q, ttl, now, appID)
+	res, err := s.write(q, ttl, now, appID)
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to update app TTL", "app_id="+appID, "error="+err.Error())
 		obs.DBErrorsTotal.WithLabelValues("update_app_ttl").Inc()
@@ -1022,7 +1112,7 @@ func (s *SqlStore) UpdateAppStatus(appID string, status string) error {
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	const q = `UPDATE apps SET status = ?, updated_at = ? WHERE app_id = ?`
-	res, err := s.db.Exec(q, status, now, appID)
+	res, err := s.write(q, status, now, appID)
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to update app status", "app_id="+appID, "error="+err.Error())
 		obs.DBErrorsTotal.WithLabelValues("update_app_status").Inc()
@@ -1054,7 +1144,7 @@ func (s *SqlStore) SaveRevocation(level, target string) error {
 		return errors.New("database not initialized: call InitDB first")
 	}
 	const q = `INSERT OR IGNORE INTO revocations (level, target) VALUES (?, ?)`
-	_, err := s.db.Exec(q, level, target)
+	_, err := s.write(q, level, target)
 	if err != nil {
 		obs.DBErrorsTotal.WithLabelValues("save_revocation").Inc()
 		return fmt.Errorf("save revocation %s/%s: %w", level, target, err)
