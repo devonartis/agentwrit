@@ -9,9 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 64 of 64 passed | [container.md](container.md) |
-| Bare binary | Not run yet. Both modes run on the final code, just before merging | |
+| Bare binary | 64 of 64 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both modes) |
 |---|---|---|---|
 | T1 | The app and its agents work | Operator, app, agents | PASS |
 | T2 | Everyone is served before any cancel | Agents, outside service | PASS |
@@ -21,7 +21,5 @@
 | T6 | Cancelling the giver's task stops what it gave | Operator, agents, outside service | PASS |
 | T7 | All of it holds after a restart | Operator, agents, outside service | PASS |
 | T8 | The audit log has the cancel, the refusals and their reason | Operator | PASS |
-
-**Older wording in this run:** the sentence shown for a refused hand-on was made more exact after it. The run on the final code replaces this file.
 
 **Not shown live:** tokens issued by a broker from before this change. They have the same content as today's, and unit tests check the rule on that content.

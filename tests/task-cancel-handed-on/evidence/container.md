@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/task-cancel-handed-on/live.py container`  
 **Expected:** the cancelled task's agents are refused everywhere, also after a restart, nobody can lend them access again, and the other tasks carry on. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 401 its code for refused and 403 its code for not allowed.  
-Run 2026-12-23 14:37 at commit 626b81b.
+Run 2026-12-23 14:58 at commit e59c174.
 
 ## T1 [PRECONDITION]: an app and its agents
 
@@ -65,10 +65,10 @@ Run 2026-12-23 14:37 at commit 626b81b.
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | to the helper again: refused | 403 | 403 | PASS |
-| to the helper again: the reason is said plainly | the receiving agent or its task has been revoked | the receiving agent or its task has been revoked | PASS |
+| to the helper again: the reason is said plainly | the receiving agent, its task or the access being handed on has been revoked | the receiving agent, its task or the access being handed on has been revoked | PASS |
 | to the helper again: no token is given out | False | False | PASS |
 | to a second agent on that task: refused | 403 | 403 | PASS |
-| to a second agent on that task: the reason is said plainly | the receiving agent or its task has been revoked | the receiving agent or its task has been revoked | PASS |
+| to a second agent on that task: the reason is said plainly | the receiving agent, its task or the access being handed on has been revoked | the receiving agent, its task or the access being handed on has been revoked | PASS |
 | to a second agent on that task: no token is given out | False | False | PASS |
 
 ## T5 [ACCEPTANCE]: everyone else carries on
@@ -117,7 +117,7 @@ Run 2026-12-23 14:37 at commit 626b81b.
 | a new lead and a new agent on the cancelled task sign up | [200, 200] | [200, 200] | PASS |
 | outside service refuses: the new agent on the cancelled task | refused | refused | PASS |
 | new lead to that new agent: refused | 403 | 403 | PASS |
-| new lead to that new agent: the reason is said plainly | the receiving agent or its task has been revoked | the receiving agent or its task has been revoked | PASS |
+| new lead to that new agent: the reason is said plainly | the receiving agent, its task or the access being handed on has been revoked | the receiving agent, its task or the access being handed on has been revoked | PASS |
 | new lead to that new agent: no token is given out | False | False | PASS |
 | outside service still serves: backup, token from before the restart | served | served | PASS |
 | operator now cancels the lead's task | True | True | PASS |
@@ -137,8 +137,8 @@ Run 2026-12-23 14:37 at commit 626b81b.
 | the helper's refused tries, before and after the restart | 4 renew, 4 delegate | 4 renew, 4 delegate | PASS |
 
 ```
-token_revoked [success] revoked at level=task target=helper-ce31f2
-scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-ce31f2/fdae0ed2b92c4664 | target=spiffe://agentwrit.local/agent/ops/helper-ce31f2/5951d8537c4dc007 | the receiving agent or its task has been revoked
+token_revoked [success] revoked at level=task target=helper-211bd0
+scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-211bd0/ae93e3a6ad8e45c9 | target=spiffe://agentwrit.local/agent/ops/helper-211bd0/5a25a3aa7b2be032 | the receiving agent, its task or the access being handed on has been revoked
 token_revoked_access [denied] revoked token used | path=/v1/token/renew
 ```
 

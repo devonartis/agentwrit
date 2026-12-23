@@ -9,7 +9,7 @@ Each agent works on its own task. "Lead" hands access to "helper", and "helper" 
 | Prerequisite | Purpose | Smoke test story | Status |
 |---|---|---|---|
 | Docker with compose | Container mode | T1 | VERIFIED 2026-12-23 (container run) |
-| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | T1 | VERIFIED 2026-12-23 (container run), except ./bin/broker: built, not run yet |
+| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | T1 | VERIFIED 2026-12-23 (container and binary runs) |
 | `uv` with Python 3 | Runs the test and the outside service | T1 | VERIFIED 2026-12-23 (container run) |
 
 **Mode, every story:** container first, then compiled binary.
