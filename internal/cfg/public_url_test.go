@@ -2,7 +2,10 @@
 
 package cfg
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // P2-1: AA_PUBLIC_URL is the address agents use to reach the broker.
 func TestLoadPublicURL(t *testing.T) {
@@ -27,6 +30,9 @@ func TestLoadPublicURL(t *testing.T) {
 			c, err := Load()
 			if tc.ok != (err == nil) {
 				t.Fatalf("Load error = %v, want ok=%v", err, tc.ok)
+			}
+			if err != nil && strings.Contains(err.Error(), tc.value) {
+				t.Fatalf("error echoes the value: %v", err)
 			}
 			if err == nil && (c.PublicURL != nil) != (tc.value != "") {
 				t.Fatalf("PublicURL = %v for %q", c.PublicURL, tc.value)

@@ -34,8 +34,12 @@ import (
 //   - The whole address in htu is compared (scheme, host, port, path; not the
 //     query or fragment). An agent now sends proofs to outside services, and a
 //     dishonest one must not be able to use such a proof on the broker.
-//   - With no AA_PUBLIC_URL the broker's own routes accept only loopback
-//     hosts, so a remote deployment refuses until it is configured.
+//   - With no AA_PUBLIC_URL the broker's own routes accept a proof that names
+//     any loopback host, whatever its scheme or port, because a container
+//     cannot know the port it is published on. This is not proof that the
+//     broker is only reachable locally: agents naming a remote address are
+//     refused, and remote deployments must set AA_PUBLIC_URL. A service the
+//     agent reaches on a loopback address could reuse its proof here.
 //   - Tokens without cnf (operator, app, and agent tokens issued before
 //     P0-2) get ErrNoKeyBinding; the route decides what that means (D4).
 const (

@@ -174,7 +174,8 @@ func Load() (Cfg, error) {
 
 // parsePublicURL reads AA_PUBLIC_URL (P2-1). Empty means unset. Anything that
 // is not a plain http or https address stops the broker, because a mistyped
-// value would otherwise refuse every agent with no hint why.
+// value would otherwise refuse every agent with no hint why. The value is not
+// echoed: a mistyped one may carry a password.
 func parsePublicURL(v string) (*url.URL, error) {
 	if v == "" {
 		return nil, nil
@@ -182,7 +183,7 @@ func parsePublicURL(v string) (*url.URL, error) {
 	u, err := url.Parse(v)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, fmt.Errorf("AA_PUBLIC_URL must be an http or https address with no user, query or fragment (got %q)", v)
+		return nil, fmt.Errorf("AA_PUBLIC_URL must be an http or https address with no user, query or fragment")
 	}
 	return u, nil
 }
