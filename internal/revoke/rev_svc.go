@@ -302,8 +302,8 @@ func (s *RevSvc) mark(level, target string) bool {
 }
 
 // markTask reads a task entry in its saved form. The caller holds mu. No slash
-// means it was saved before cancels named the app. A target an operator mistyped
-// back then may hold one; it stopped nobody then and matches no app now.
+// means it was saved before cancels named the app. A target mistyped back then
+// may hold one: it matches no app, only old tokens that name none (taskCanceled).
 func (s *RevSvc) markTask(target string) {
 	app, task, named := strings.Cut(target, "/")
 	if !named {

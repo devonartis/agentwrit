@@ -132,6 +132,25 @@ func TestRevokeTask_SavedForm(t *testing.T) {
 	}
 }
 
+// A task typed with a slash names a task nobody has. Read from the wrong slash
+// it would become "task-b" and stop every token that names no app.
+func TestRevokeTask_TaskWithASlashStopsNobody(t *testing.T) {
+	store := &mockRevStore{}
+	svc := NewRevSvc(store)
+	if _, err := svc.RevokeTask("app-a", "x/task-b"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewRevSvc(&mockRevStore{})
+	reloaded.LoadFromEntries([]struct{ Level, Target string }{store.saved[0]})
+	for when, s := range map[string]*RevSvc{"at once": svc, "after a reload": reloaded} {
+		for _, app := range []string{"app-a", "app-b", ""} {
+			if s.IsRevoked(&token.TknClaims{Jti: "j", AppId: app, Sub: taskAgent("task-b"), TaskId: "task-b"}) {
+				t.Errorf("%s: app %q is stopped", when, app)
+			}
+		}
+	}
+}
+
 // The hold is what runs before the app is known to exist: that app's tokens
 // only, nothing saved, and never every app because the app was left out.
 func TestHoldTask(t *testing.T) {
