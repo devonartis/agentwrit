@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — delegation stays inside one app (2026-12-23)
+
+- `POST /v1/delegate` refuses a receiver from another app with the same 404 as an unknown agent; the audit log records the reason.
+- After a broker restart, an agent registered before it can no longer delegate. It registers again.
+
 ### Security — a narrowed app limit reaches launch tokens already made (2026-12-23)
 
 - `/v1/register` checks the request against the creating app's current scope limit, and refuses with 403 `scope_violation` without using up the launch token.

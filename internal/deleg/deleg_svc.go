@@ -150,7 +150,9 @@ func NewDelegSvc(tknSvc *token.TknSvc, st *store.SqlStore, auditLog *audit.Audit
 //  6. Requested scope holds no reserved (admin: or app:) permission (P0-6).
 //  7. Delegate agent exists in the store and its stored key is a 32-byte
 //     Ed25519 key (P0-2, O5; else [ErrDelegateNoKey]).
-//  8. The delegator's token has time left (P0-7, D1).
+//  8. The delegator and the delegate belong to the same app (P3-11; else
+//     [ErrDelegateNotFound]).
+//  9. The delegator's token has time left (P0-7, D1).
 //
 // On success it appends a new [token.DelegRecord] to the chain, issues
 // a JWT for the delegate that ends no later than the delegator's token
@@ -238,6 +240,33 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	// hand it on.
 	receiver, err := s.store.GetAgent(req.DelegateTo)
 	if err != nil {
+		// Recorded like the other-app refusal below: /v1/metrics is public
+		// and counts audit entries, so the two must not be told apart.
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventScopeViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation refused | caller=%q | target=%q | no such agent", delegatorClaims.Sub, req.DelegateTo),
+				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
+		}
+		return nil, ErrDelegateNotFound
+	}
+	// Access stays inside one app (P3-11): an app is one customer's boundary.
+	// Answered like an unknown agent, so a caller learns nothing about other
+	// apps' agents; the audit entry holds the real reason. A giver with no
+	// record (registered before a broker restart) has no known app: refused.
+	giver, err := s.store.GetAgent(delegatorClaims.Sub)
+	if err != nil || giver.AppID != receiver.AppID {
+		giverApp := "unknown"
+		if err == nil {
+			giverApp = giver.AppID
+		}
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventScopeViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation refused | caller=%q | target=%q | not in the same app | caller_app=%q target_app=%q",
+					delegatorClaims.Sub, req.DelegateTo, giverApp, receiver.AppID),
+				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
+		}
 		return nil, ErrDelegateNotFound
 	}
 	// Size and small-order check in one place (token.UsableAgentKey, security
