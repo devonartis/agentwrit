@@ -75,7 +75,7 @@ sequenceDiagram
     participant REV as Reviewer Agent
     participant DB as Data Sources
 
-    Orch->>Broker: 1. Create launch token (as an app)<br/>for Research Agent
+    Orch->>Broker: 1. Create launch token (as an app)<br/>for Research Agent, with orch_id and task_id
     Broker-->>Orch: launch_token
 
     RA->>Broker: 2. POST /v1/register<br/>with launch_token
@@ -114,8 +114,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://broker.internal:8080")
+# The app creates this launch token with orch_id "orch-research-001" and the
+# task_id for this run; the agent does not send either when it registers.
 LAUNCH_TOKEN = os.environ.get("RESEARCH_AGENT_LAUNCH_TOKEN", "lt_...")
-TASK_ID = "analysis-2026-0215-001"
 WRITER_AGENT_ID = "spiffe://agentwrit.local/agent/orch-research-001/task-writer-001/writer-001"
 REVIEWER_AGENT_ID = "spiffe://agentwrit.local/agent/orch-research-001/task-review-001/reviewer-001"
 
@@ -151,8 +152,6 @@ class ResearchAgent:
                 "nonce": nonce,
                 "public_key": public_key,
                 "signature": signature,
-                "orch_id": "orch-research-001",
-                "task_id": TASK_ID,
                 "requested_scope": ["read:data:*"],
             }, timeout=10)
             resp.raise_for_status()
@@ -665,12 +664,12 @@ sequenceDiagram
     participant AuditLog
     participant BillingSystem
 
-    App->>Broker: 1. Create launch token
+    App->>Broker: 1. Create launch token<br/>(orch_id, task_id)
     Broker-->>App: launch_token
 
     App->>Agent: Pass launch_token
 
-    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, orch_id, task_id, requested_scope }
+    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, requested_scope }
     Broker->>AuditLog: event: agent_registered<br/>timestamp: 2026-02-15T10:30:00Z<br/>agent_id: abc
 
     Broker-->>Agent: { access_token, agent_id }
@@ -702,8 +701,9 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://broker.internal:8080")
+# The app creates this launch token with orch_id "orch-etl-001" and the task_id
+# used in run_token_lifecycle(); the agent does not send either at registration.
 LAUNCH_TOKEN = os.environ.get("ETL_AGENT_LAUNCH_TOKEN", "")
-ORCH_ID = "orch-etl-001"
 
 
 class TokenLifecycleAgent:
@@ -742,8 +742,6 @@ class TokenLifecycleAgent:
                 "nonce": nonce,
                 "public_key": public_key,
                 "signature": signature,
-                "orch_id": ORCH_ID,
-                "task_id": self.task_id,
                 "requested_scope": requested_scope,
             }, timeout=10)
             resp.raise_for_status()
@@ -882,6 +880,7 @@ def run_token_lifecycle():
     """Demonstrate token issue and release lifecycle."""
     print("=== Token Lifecycle Pattern (Issue → Work → Release) ===\n")
 
+    # Same task_id the app put in the launch token; used to query the audit trail
     task_id = "etl-task-2026-0215-payload-001"
 
     # Agent: Request token, do work, release token
@@ -1029,7 +1028,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://broker.internal:8080")
-TASK_ID = "analysis-cascade-2026-0215"
+# The app creates this launch token with orch_id "orch-analysis-001" and the
+# task_id for this run; the agent does not send either when it registers.
 ORCH_LAUNCH_TOKEN = os.environ.get("ORCH_AGENT_LAUNCH_TOKEN", "")
 ANALYZER_AGENT_ID = "spiffe://agentwrit.local/agent/orch-analysis-001/task-analyzer-001/analyzer-001"
 SPECIALIST_AGENT_ID = "spiffe://agentwrit.local/agent/orch-analysis-001/task-specialist-001/specialist-001"
@@ -1094,8 +1094,6 @@ class OrchestratorAgent:
                 "nonce": nonce,
                 "public_key": public_key,
                 "signature": signature,
-                "orch_id": "orch-analysis-001",
-                "task_id": TASK_ID,
                 "requested_scope": self.scope,
             }, timeout=10)
             resp.raise_for_status()
@@ -1745,7 +1743,7 @@ sequenceDiagram
 
     Note over App: 2. Create launch token for agent
 
-    App->>Broker: POST /v1/app/launch-tokens<br/>Bearer app_token<br/>{ agent_name, allowed_scope, max_ttl, ttl }
+    App->>Broker: POST /v1/app/launch-tokens<br/>Bearer app_token<br/>{ agent_name, orch_id, task_id,<br/>allowed_scope, max_ttl, ttl }
 
     Broker-->>App: { launch_token, expires_at }
 
@@ -1758,7 +1756,7 @@ sequenceDiagram
     Agent->>Broker: GET /v1/challenge
     Broker-->>Agent: nonce
 
-    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, orch_id, task_id, requested_scope }
+    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, requested_scope }
     Broker-->>Agent: { agent_id, access_token, expires_in }
 
     Agent->>Resource: GET /api/data<br/>Authorization: DPoP <token><br/>DPoP: <key proof>
@@ -1861,6 +1859,8 @@ class AppLaunchTokenIssuer:
             headers = {"Authorization": f"Bearer {self.app_token}"}
             resp = requests.post(f"{self.broker}/v1/app/launch-tokens", json={
                 "agent_name": agent_name,
+                "orch_id": "orch-standalone-byok",
+                "task_id": TASK_ID,
                 "allowed_scope": allowed_scope.split(","),
                 "max_ttl": 300,
                 "single_use": True,
@@ -1928,8 +1928,6 @@ class BYOKAgent:
                 "nonce": nonce,
                 "public_key": self.keys._public_key_b64(),
                 "signature": signature,
-                "orch_id": "orch-standalone-byok",
-                "task_id": TASK_ID,
                 "requested_scope": [scope]
             }, timeout=10)
             resp.raise_for_status()

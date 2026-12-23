@@ -113,6 +113,8 @@ class LoanPipeline:
             headers={"Authorization": f"Bearer {app_token}"},
             json={
                 "agent_name": agent_name,
+                "orch_id": "loan-pipeline",   # the app names the orchestrator
+                "task_id": task_id,           # and the task
                 "allowed_scope": scope,
                 "max_ttl": 300,  # 5 minutes max
                 "ttl": 30,       # launch token expires in 30s
@@ -138,8 +140,6 @@ class LoanPipeline:
             "nonce": nonce,
             "public_key": pub_b64,
             "signature": sig_b64,
-            "orch_id": "loan-pipeline",
-            "task_id": task_id,
             "requested_scope": scope,
         })
         # Keep the key: the token names it (cnf.jkt)
@@ -260,6 +260,7 @@ A hospital runs AI agents that assist clinicians. Each agent accesses a specific
 # Each consultation gets its own agent with a unique SPIFFE ID
 # spiffe://hospital.health/agent/ehr-system/consultation-789/agent-abc123
 
+# spawn_agent puts task_id and orch_id in the launch token it creates
 agent_token, agent_key = spawn_agent(  # token + the key it is bound to
     app_token,
     agent_name="clinical-assistant",
@@ -450,6 +451,8 @@ class FraudDetectionPipeline:
             headers={"Authorization": f"Bearer {app_token}"},
             json={
                 "agent_name": name,
+                "orch_id": "fraud-pipeline",
+                "task_id": task_id,
                 "allowed_scope": scope,
                 "max_ttl": ttl,  # at most the app's token_ttl
                 "ttl": 30,
@@ -472,8 +475,6 @@ class FraudDetectionPipeline:
             "nonce": nonce,
             "public_key": pub_b64,
             "signature": sig_b64,
-            "orch_id": "fraud-pipeline",
-            "task_id": task_id,
             "requested_scope": scope,
         })
         # Keep the key: the token names it (cnf.jkt)
@@ -690,6 +691,7 @@ import (
 const broker = "http://localhost:8080"
 
 func main() {
+	// The app named the orchestrator and task when it created this launch token.
 	launchToken := os.Getenv("LAUNCH_TOKEN")
 	if launchToken == "" {
 		fmt.Fprintln(os.Stderr, "LAUNCH_TOKEN not set")
@@ -717,8 +719,6 @@ func main() {
 		"nonce":          nonce,
 		"public_key":     pubB64,
 		"signature":      sigB64,
-		"orch_id":        "go-pipeline",
-		"task_id":        "task-001",
 		"requested_scope": []string{"read:data:*"},
 	})
 
