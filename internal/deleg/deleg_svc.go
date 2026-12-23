@@ -93,7 +93,8 @@ func (s *DelegSvc) recordExpiredDelegator(c *token.TknClaims, target string) {
 		return
 	}
 	s.auditLog.Record(audit.EventScopeViolation, c.Sub, c.TaskId, c.OrchId,
-		fmt.Sprintf("delegation refused | caller=%q | target=%q | the delegating token has expired", c.Sub, target),
+		fmt.Sprintf("delegation refused | caller=%s | target=%s | the delegating token has expired",
+			audit.Value(c.Sub), audit.Value(target)),
 		audit.WithOutcome("denied"), audit.WithDelegDepth(len(c.DelegChain)))
 }
 
@@ -175,7 +176,7 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 			s.auditLog.Record(audit.EventScopeViolation,
 				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
 				fmt.Sprintf("delegation refused | caller=%s | target=%s | only agents can delegate",
-					delegatorClaims.Sub, req.DelegateTo),
+					audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo)),
 				audit.WithOutcome("denied"))
 		}
 		return nil, ErrDelegatorNotAgent
@@ -202,8 +203,8 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		if s.auditLog != nil {
 			s.auditLog.Record(audit.EventScopeViolation,
 				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
-				fmt.Sprintf("delegation refused | caller=%q | target=%q | an agent cannot delegate to itself or back along its chain",
-					delegatorClaims.Sub, req.DelegateTo),
+				fmt.Sprintf("delegation refused | caller=%s | target=%s | an agent cannot delegate to itself or back along its chain",
+					audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo)),
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}
 		return nil, ErrDelegateInChain
@@ -214,8 +215,9 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		if s.auditLog != nil {
 			s.auditLog.Record(audit.EventDelegationAttenuationViolation,
 				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
-				fmt.Sprintf("delegation_attenuation_violation | delegator=%s | target=%s | requested=%v | allowed=%v",
-					delegatorClaims.Sub, req.DelegateTo, req.Scope, delegatorClaims.Scope),
+				fmt.Sprintf("delegation_attenuation_violation | delegator=%s | target=%s | requested=%s | allowed=%s",
+					audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo),
+					audit.Values(req.Scope, " "), audit.Values(delegatorClaims.Scope, " ")),
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}
 		return nil, ErrScopeViolation
@@ -229,7 +231,7 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 			s.auditLog.Record(audit.EventDelegationAttenuationViolation,
 				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
 				fmt.Sprintf("delegation_attenuation_violation | delegator=%s | target=%s | reserved=%q",
-					delegatorClaims.Sub, req.DelegateTo, reserved),
+					audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo), reserved),
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}
 		return nil, ErrReservedScope
@@ -245,7 +247,8 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		if s.auditLog != nil {
 			s.auditLog.Record(audit.EventScopeViolation,
 				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
-				fmt.Sprintf("delegation refused | caller=%q | target=%q | no such agent", delegatorClaims.Sub, req.DelegateTo),
+				fmt.Sprintf("delegation refused | caller=%s | target=%s | no such agent",
+					audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo)),
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}
 		return nil, ErrDelegateNotFound
@@ -263,8 +266,8 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		if s.auditLog != nil {
 			s.auditLog.Record(audit.EventScopeViolation,
 				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
-				fmt.Sprintf("delegation refused | caller=%q | target=%q | not in the same app | caller_app=%q target_app=%q",
-					delegatorClaims.Sub, req.DelegateTo, giverApp, receiver.AppID),
+				fmt.Sprintf("delegation refused | caller=%s | target=%s | not in the same app | caller_app=%s target_app=%s",
+					audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo), audit.Value(giverApp), audit.Value(receiver.AppID)),
 				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
 		}
 		return nil, ErrDelegateNotFound
@@ -339,7 +342,8 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	// Audit
 	if s.auditLog != nil {
 		s.auditLog.Record(audit.EventDelegationCreated, req.DelegateTo, delegatorClaims.TaskId, delegatorClaims.OrchId,
-			fmt.Sprintf("delegation from %s to %s scope=%v depth=%d", delegatorClaims.Sub, req.DelegateTo, req.Scope, currentDepth+1),
+			fmt.Sprintf("delegation from %s to %s scope=%s depth=%d",
+				audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo), audit.Values(req.Scope, " "), currentDepth+1),
 			audit.WithOutcome("success"), audit.WithDelegDepth(currentDepth+1), audit.WithDelegChainHash(chainHash))
 	}
 

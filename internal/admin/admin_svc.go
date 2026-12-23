@@ -285,8 +285,8 @@ func (s *AdminSvc) CreateLaunchToken(req CreateLaunchTokenReq, createdBy, appID 
 		"scope="+fmt.Sprintf("%v", req.AllowedScope),
 	)
 	if s.auditLog != nil {
-		detail := fmt.Sprintf("launch token issued for agent=%s scope=%v max_ttl=%d created_by=%s",
-			req.AgentName, req.AllowedScope, maxTTL, createdBy)
+		detail := fmt.Sprintf("launch token issued for agent=%s scope=%s max_ttl=%d created_by=%s",
+			audit.Value(req.AgentName), audit.Values(req.AllowedScope, " "), maxTTL, audit.Value(createdBy))
 		if appID != "" {
 			detail += fmt.Sprintf(" app_id=%s", appID)
 		}

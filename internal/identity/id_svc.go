@@ -176,7 +176,8 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	if !authz.ScopeIsSubset(req.RequestedScope, ltRec.AllowedScope) {
 		if s.auditLog != nil {
 			s.auditLog.Record("registration_policy_violation", "", req.TaskID, req.OrchID,
-				fmt.Sprintf("scope violation: requested %v exceeds allowed %v", req.RequestedScope, ltRec.AllowedScope),
+				fmt.Sprintf("scope violation: requested %s exceeds allowed %s",
+					audit.Values(req.RequestedScope, " "), audit.Values(ltRec.AllowedScope, " ")),
 				audit.WithOutcome("denied"))
 		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
@@ -324,7 +325,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 
 	// Audit events
 	if s.auditLog != nil {
-		regDetail := fmt.Sprintf("Agent registered with scope %v", req.RequestedScope)
+		regDetail := "Agent registered with scope " + audit.Values(req.RequestedScope, " ")
 		// ttl is the token's real lifetime, which the session end may have
 		// shortened below the launch token's max_ttl; sid lets the operator
 		// follow one session through its renewals (P0-3).
@@ -383,8 +384,8 @@ func (s *IdSvc) checkApp(ltRec *store.LaunchTokenRecord, requested []string) (*s
 		refusal, detail = ErrAppRemoved, "launch token of a removed app app_id="+ltRec.AppID
 	case !authz.ScopeIsSubset(requested, app.ScopeCeiling):
 		refusal = ErrScopeViolation
-		detail = fmt.Sprintf("scope violation: requested %v exceeds the app's current limit %v app_id=%s",
-			requested, app.ScopeCeiling, ltRec.AppID)
+		detail = fmt.Sprintf("scope violation: requested %s exceeds the app's current limit %s app_id=%s",
+			audit.Values(requested, " "), audit.Values(app.ScopeCeiling, " "), ltRec.AppID)
 	default:
 		return app, nil
 	}

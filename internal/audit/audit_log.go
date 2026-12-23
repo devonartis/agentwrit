@@ -189,7 +189,9 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 }
 
 // Record appends a new event to the audit log. The detail string is
-// automatically sanitized to redact known sensitive keywords. The event's
+// automatically sanitized to redact known sensitive keywords. Caller-chosen
+// values in detail must already be formatted with [Value] or [Values];
+// unprintable characters in any text field are escaped here. The event's
 // Hash is computed as SHA-256(prevHash | id | timestamp | fields) to
 // maintain chain integrity.
 func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opts ...RecordOption) {
@@ -213,6 +215,12 @@ func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opt
 	// Apply functional options for structured fields
 	for _, opt := range opts {
 		opt(&evt)
+	}
+
+	// Before hashing, so what is saved is what the hash covers. Saved entries
+	// from earlier versions are loaded as they are and never rewritten.
+	for _, f := range []*string{&evt.AgentID, &evt.TaskID, &evt.OrchID, &evt.Detail, &evt.Resource} {
+		*f = printable(*f)
 	}
 
 	// Hash chain: H(prev_hash + event_data)
@@ -367,33 +375,4 @@ func computeHash(evt AuditEvent) string {
 		evt.Resource, evt.Outcome, evt.DelegDepth, evt.DelegChainHash, evt.BytesTransferred)
 	h := sha256.Sum256([]byte(data))
 	return hex.EncodeToString(h[:])
-}
-
-// sanitizePII masks sensitive data in audit detail strings.
-func sanitizePII(detail string) string {
-	// Mask anything that looks like a secret, token, or key
-	for _, keyword := range []string{"secret", "password", "token_value", "private_key"} {
-		if strings.Contains(strings.ToLower(detail), keyword) {
-			// Mask the value after the keyword
-			detail = maskSensitiveValues(detail)
-			break
-		}
-	}
-	return detail
-}
-
-func maskSensitiveValues(s string) string {
-	// Simple approach: mask anything after "=" or ":" that looks like a secret
-	for _, sep := range []string{"=", ": "} {
-		parts := strings.SplitN(s, sep, 2)
-		if len(parts) == 2 {
-			key := strings.ToLower(parts[0])
-			for _, kw := range []string{"secret", "password", "private_key", "token_value"} {
-				if strings.Contains(key, kw) {
-					return parts[0] + sep + "***REDACTED***"
-				}
-			}
-		}
-	}
-	return s
 }
