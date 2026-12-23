@@ -197,7 +197,7 @@ flowchart LR
     C -->|"Valid"| D{"Check token<br/>expiration"}
     D -->|"Expired"| Z3["401 Token Expired"]
     D -->|"Valid"| E{"Check<br/>revocation"}
-    E -->|"Revoked"| Z4["403 Token Revoked"]
+    E -->|"Revoked"| Z4["401 Token Verification Failed"]
     E -->|"Not revoked"| F{"Check scope<br/>matches endpoint"}
     F -->|"Insufficient"| Z5["403 Insufficient Scope"]
     F -->|"Sufficient"| G["Request Allowed<br/>+ Audit Logged"]

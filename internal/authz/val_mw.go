@@ -4,6 +4,7 @@ package authz
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -26,12 +27,6 @@ type TokenVerifier interface {
 	Verify(tokenStr string) (*token.TknClaims, error)
 }
 
-// RevocationChecker tests whether token claims match any active revocation
-// entry. It is satisfied by [revoke.RevSvc].
-type RevocationChecker interface {
-	IsRevoked(claims *token.TknClaims) bool
-}
-
 // AuditRecorder records structured audit events. It is satisfied by
 // [audit.AuditLog].
 type AuditRecorder interface {
@@ -39,26 +34,24 @@ type AuditRecorder interface {
 }
 
 // ValMw is the validation middleware. It extracts the Bearer token from the
-// Authorization header, verifies it via [TokenVerifier], optionally checks
-// revocation via [RevocationChecker], and stores the resulting
-// [token.TknClaims] in the request context for downstream handlers.
+// Authorization header, verifies it via [TokenVerifier], and stores the
+// resulting [token.TknClaims] in the request context for downstream handlers.
 //
-// A nil RevocationChecker disables revocation checking.
+// Revocation is checked in one place, inside Verify (main.go wires the
+// revoker), so it also covers POST /v1/token/validate. ValMw only records who
+// a refused, revoked token belonged to (ADR 023).
 type ValMw struct {
 	tknSvc   TokenVerifier
-	revSvc   RevocationChecker
 	auditLog AuditRecorder
 	audience string
 }
 
-// NewValMw creates a new validation middleware. The revSvc and auditLog
-// parameters may be nil to disable revocation checking or audit recording
-// respectively. When audience is non-empty, every token's aud claim is
+// NewValMw creates a new validation middleware. auditLog may be nil to disable
+// audit recording. When audience is non-empty, every token's aud claim is
 // checked for a matching value; empty skips the check.
-func NewValMw(tknSvc TokenVerifier, revSvc RevocationChecker, auditLog AuditRecorder, audience string) *ValMw {
+func NewValMw(tknSvc TokenVerifier, auditLog AuditRecorder, audience string) *ValMw {
 	return &ValMw{
 		tknSvc:   tknSvc,
-		revSvc:   revSvc,
 		auditLog: auditLog,
 		audience: audience,
 	}
@@ -66,7 +59,8 @@ func NewValMw(tknSvc TokenVerifier, revSvc RevocationChecker, auditLog AuditReco
 
 // Wrap returns an [http.Handler] that validates the Bearer token before
 // passing the request to next. On authentication failure it responds with
-// a 401 or 403 RFC 7807 problem response and does not call next.
+// a 401 RFC 7807 problem response and does not call next. A revoked token gets
+// the same answer as any other bad token, so its holder learns nothing.
 func (m *ValMw) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		authHeader := r.Header.Get("Authorization")
@@ -92,19 +86,16 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 		claims, err := m.tknSvc.Verify(tokenStr)
 		if err != nil {
 			if m.auditLog != nil {
-				m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "token verification failed: "+err.Error()+" | path="+r.URL.Path,
-					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
+				var revoked *token.RevokedError
+				if errors.As(err, &revoked) {
+					m.auditLog.Record(audit.EventTokenRevokedAccess, revoked.Sub, revoked.TaskId, revoked.OrchId, "revoked token used | path="+r.URL.Path,
+						audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
+				} else {
+					m.auditLog.Record(audit.EventTokenAuthFailed, "", "", "", "token verification failed: "+err.Error()+" | path="+r.URL.Path,
+						audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
+				}
 			}
 			problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "token verification failed", r.URL.Path)
-			return
-		}
-
-		if m.revSvc != nil && m.revSvc.IsRevoked(claims) {
-			if m.auditLog != nil {
-				m.auditLog.Record(audit.EventTokenRevokedAccess, claims.Sub, claims.TaskId, claims.OrchId, "revoked token used | path="+r.URL.Path,
-					audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
-			}
-			problemdetails.WriteProblem(r.Context(), w, 403, "insufficient_scope", "token has been revoked", r.URL.Path)
 			return
 		}
 

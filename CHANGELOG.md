@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — a revoked token is refused the same way everywhere, and the audit log names whose it was (#97, ADR 023)
+
+- A revoked token on any authenticated route now gets `401` `"token verification failed"`, the same answer as any bad token (some clients may expect the `403` the docs described).
+- The audit log records `token_revoked_access` with the token's subject, task and orchestrator, instead of an unnamed `token_auth_failed`.
+- `awrit token release` on a token that is no longer active prints "nothing to release" and exits 0. Every other error still exits non-zero.
+- A retried release or renew also raises `token_revoked_access`, so check the path and timing before treating it as theft. `awrit` cannot tell an inactive token from one another broker issued.
+
 ### Docs — Python SDK and demos marked on hold; no links to the private SDK repo (2026-12-17)
 
 - `docs/python-sdk.md` and `docs/demos.md` carry an "on hold" note: the SDK and its demos are being reworked for key proofs, and the published 0.3.0 cannot renew, release or delegate. The install command and demo run steps are removed from those pages.

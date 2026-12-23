@@ -54,7 +54,7 @@ func TestRenew_SessionEnd(t *testing.T) {
 			revSvc := revoke.NewRevSvc(nopRevStore{})
 			tknSvc.SetRevoker(revSvc)
 			auditLog := audit.NewAuditLog(nil)
-			valMw := authz.NewValMw(tknSvc, revSvc, auditLog, "")
+			valMw := authz.NewValMw(tknSvc, auditLog, "")
 			mux := http.NewServeMux()
 			mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())))
 

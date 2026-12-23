@@ -53,7 +53,7 @@ func newTestAppMux(t *testing.T) (*http.ServeMux, *AppSvc) {
 	al := audit.NewAuditLog(nil)
 
 	adminSvc := admin.NewAdminSvc(testAdminSecretHash, tknSvc, st, al, "", 300)
-	valMw := authz.NewValMw(tknSvc, nil, nil, "")
+	valMw := authz.NewValMw(tknSvc, nil, "")
 
 	appSvc := NewAppSvc(st, tknSvc, al, "", 1800)
 	appHdl := NewAppHdl(appSvc, valMw)

@@ -16,9 +16,9 @@
 // # Middleware
 //
 // [ValMw] is an HTTP middleware that extracts a Bearer token from the
-// Authorization header, verifies it with [TokenVerifier], checks revocation
-// via [RevocationChecker], and stores the decoded [token.TknClaims] in the
-// request context. Downstream handlers retrieve claims with
+// Authorization header, verifies it with [TokenVerifier] (which also checks
+// revocation), and stores the decoded [token.TknClaims] in the request
+// context. Downstream handlers retrieve claims with
 // [ClaimsFromContext].
 //
 // For endpoints that require a specific scope, wrap the handler with

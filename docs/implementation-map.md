@@ -78,7 +78,7 @@ Token Verification (called on every authenticated request):
     3. Key ID check: if header.kid present, must match broker's kid (prevents cross-broker replay)
     4. Signature check: ed25519.Verify(pubKey, signingInput, sigBytes)
     5. Claims decode and validate: iss="agentwrit", sub non-empty, jti non-empty, exp>0, exp>now, nbf<=now
-    6. Revocation check: revoker.IsRevoked(claims) — defense-in-depth
+    6. Revocation check: revoker.IsRevoked(claims)
     ← Returns TknClaims or error
 
 Token Renewal:
@@ -127,9 +127,9 @@ Every authenticated HTTP request:
   → internal/authz/val_mw.go:Wrap()
     1. Extract "Authorization: Bearer <token>" header
     2. Call TknSvc.Verify(token) — full 6-step pipeline (Component 2)
-    3. If revoker wired: revSvc.IsRevoked(claims) — second revocation check
-    4. If audience configured: check claims.Aud contains broker audience
-    5. Inject claims into request context
+       (a revoked token fails here: 401, audited as token_revoked_access)
+    3. If audience configured: check claims.Aud contains broker audience
+    4. Inject claims into request context
     → next handler
 
 Scope enforcement (on endpoints requiring specific scopes):
@@ -190,9 +190,9 @@ Four-level revocation:
   → internal/revoke/rev_svc.go:IsRevoked(claims)
     Check order: JTI → agent (sub) → task (task_id) → chain (delegation_chain[0].agent)
 
-Revocation inside Verify() (defense-in-depth):
+Revocation inside Verify() (the only check):
   → internal/token/tkn_svc.go:Verify() step 6
-    revoker.IsRevoked(claims) — catches revoked tokens even if middleware is bypassed
+    revoker.IsRevoked(claims) — covers authenticated routes and /v1/token/validate
 
 Predecessor revocation on renewal:
   → internal/token/tkn_svc.go:Renew()

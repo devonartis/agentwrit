@@ -406,7 +406,7 @@ graph LR
 | `task` | task_id | A task has gone wrong. Kill all agents working on it, across all orchestrators |
 | `chain` | Root delegator agent ID | A delegation chain is poisoned. Kill every credential that traces back to the compromised root |
 
-Revocation is checked on every authenticated request (`ValMw.Wrap` → `revSvc.IsRevoked`). A revoked token gets a 403 immediately. Revocation entries are persisted to SQLite and rebuilt from disk on broker restart.
+Revocation is checked on every authenticated request and on validate, inside `TknSvc.Verify`. A revoked token gets a 401 immediately, the same answer as any bad token, and `ValMw` records `token_revoked_access` naming its owner. Revocation entries are persisted to SQLite and rebuilt from disk on broker restart.
 
 ---
 
