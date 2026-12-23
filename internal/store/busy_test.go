@@ -108,17 +108,17 @@ func TestInitDB_UpgradesOldAppsTable(t *testing.T) {
 	}
 }
 
-// A write that hangs holds the only connection. Everything behind it must get
+// A write that hangs keeps its turn at the database. Everything behind it must get
 // an error in bounded time, not wait forever: the caller of a cancel has to
 // hear that it was not saved, and the audit log and the health check wait on
-// an audit save. Holding the connection stands in for the hung write.
+// an audit save. Holding a turn stands in for the hung write.
 func TestStuckDatabase_CallsGiveUp(t *testing.T) {
 	s := auditDB(t)
 	saveTestApp(t, s, "app-a")
 	if err := s.UpdateAppCeiling("app-a", []string{"write:data:*"}); err != nil {
 		t.Fatal(err)
 	}
-	held, err := s.db.Conn(context.Background())
+	release, err := s.turn()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,9 +163,7 @@ func TestStuckDatabase_CallsGiveUp(t *testing.T) {
 		}
 	}
 
-	if err := held.Close(); err != nil {
-		t.Fatal(err)
-	}
+	release()
 
 	// A call that gave up never started its statement, so nothing it was asked
 	// to save may turn up later: the caller was told that it was not saved.
@@ -235,7 +233,7 @@ func TestStuckDatabase_WaitsDoNotAddUp(t *testing.T) {
 	s := auditDB(t)
 	revs := revoke.NewRevSvc(s)
 	al := audit.NewAuditLog(s)
-	held, err := s.db.Conn(context.Background())
+	release, err := s.turn()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,9 +266,7 @@ func TestStuckDatabase_WaitsDoNotAddUp(t *testing.T) {
 	t.Logf("longest wait behind a hung write: %v", longest)
 
 	// The write ends: the next call works, and nothing recorded meanwhile is lost.
-	if err := held.Close(); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	if err := revs.RevokeByJTI("after"); err != nil {
 		t.Errorf("cancel once the database is free: %v", err)
 	}
@@ -297,27 +293,25 @@ func TestStuckDatabase_WaitsDoNotAddUp(t *testing.T) {
 // load would make removals fail again after one hang.
 func TestStuckDatabase_FullWaitComesBack(t *testing.T) {
 	s := auditDB(t)
-	hold := func() *sql.Conn {
+	hold := func() func() {
 		t.Helper()
-		c, err := s.db.Conn(context.Background())
+		release, err := s.turn()
 		if err != nil {
 			t.Fatal(err)
 		}
-		return c
+		return release
 	}
-	held := hold()
+	release := hold()
 	if err := s.SaveRevocation("agent", "a"); err == nil {
 		t.Fatal("no error while the database is stuck")
 	}
-	if err := held.Close(); err != nil {
-		t.Fatal(err)
-	}
+	release()
 	if err := s.SaveRevocation("agent", "a"); err != nil {
 		t.Fatalf("first call after the hang: %v", err)
 	}
 
-	held = hold()
-	time.AfterFunc(20*stuckTurnWait, func() { _ = held.Close() })
+	release = hold()
+	time.AfterFunc(20*stuckTurnWait, release)
 	if err := s.SaveRevocation("agent", "b"); err != nil {
 		t.Errorf("gave up on a database that was only busy for %v: %v", 20*stuckTurnWait, err)
 	}

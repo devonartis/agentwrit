@@ -715,7 +715,7 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 **Symptom:** `awrit app remove` or `awrit revoke` fails with 500 or 503, and the log has `database is locked` or `wait for database`.
 
-**Cause:** The broker's own requests take turns and do not cause this. `database is locked` means another program holds the database file: a `sqlite3` session, a backup that copies the live file, or a second broker on the same file. `wait for database` means a write has been stuck for more than 2 seconds, so the disk is hanging or far too slow. Renewals and releases may then hang instead of failing, until that write ends.
+**Cause:** The broker's own requests wait for each other, in the order they came, and do not refuse each other. `database is locked` means another program holds the database file: a `sqlite3` session, a backup that copies the live file, or a second broker on the same file. `wait for database` means a request waited 2 seconds and did not get its turn: a write is stuck, or the disk is too slow for the amount of work. If a write is stuck, renewals and releases may hang instead of failing, until that write ends.
 
 **Fix:** Close the other program or repair the disk, then run the same command again until it succeeds. After a 503 the target is already blocked, but only until the broker restarts. After a 500 from `awrit app remove` nothing has been stopped yet.
 
