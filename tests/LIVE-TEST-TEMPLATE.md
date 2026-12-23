@@ -112,13 +112,17 @@ A live test runs against one of two deployment modes:
 
 **Neither `go run` nor unit tests count as live tests.** The broker must be a compiled binary, either running directly or inside a container.
 
-### VPS First, Container Second
+### Container First, VPS Second
 
-> **Rule:** Every acceptance story that involves the broker runs in VPS mode
-> first, then Container mode second. This is not optional.
+> **Rule:** Every acceptance story that involves the broker runs in Container
+> mode first, then VPS mode second. This is not optional.
+>
+> **Container is the default for everything that needs a running broker**, not
+> only stories: quick checks, bug reproductions, demos and smoke tests too. Use
+> the bare binary alone only when that is what is being tested.
 
-- **VPS mode proves the application works.** No Docker layers, no volume mounts, no container networking. If it fails here, the bug is in the Go code.
-- **Container mode proves the deployment works.** If VPS passes but Container fails, the bug is in Docker config, not in the application.
+- **Container mode proves what users run.** Users deploy the image (Docker, Kubernetes, other container platforms) — the README and getting-started docs lead with Docker. If it fails here, users are broken.
+- **VPS mode isolates the bug.** No Docker layers, no volume mounts, no container networking. If Container fails but VPS passes, the bug is in Docker config, not in the Go code.
 - **Testing both catches different bugs.** Hardcoded container paths, Docker UID mapping issues, missing env var passthrough — these only surface when you run both ways.
 
 Each story's header must include a `**Mode:**` field indicating which modes it runs in (VPS, Container, or both). CLI-only stories (like `awrit init`) don't involve the broker and skip both modes.
@@ -408,7 +412,7 @@ None.
 
 ## Rules
 
-1. **VPS first, Container second.** Every broker story runs as a compiled binary first (VPS mode), then in Docker (Container mode). See "VPS First, Container Second" above.
+1. **Container first, VPS second.** Every broker story runs in Docker first (Container mode), then as a compiled binary on the host (VPS mode). See "Container First, VPS Second" above.
 2. **Compiled binaries only.** Build to `./bin/broker` and `./bin/awrit`. Never use `go run` for live tests.
 3. **Stories first.** Write user stories before writing any test code or running any command.
 4. **Personas matter.** Operator uses `awrit`. Developer uses `curl`. Never mix.
