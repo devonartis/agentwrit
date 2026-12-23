@@ -20,8 +20,10 @@ GET /v1/challenge
 POST /v1/register
   → internal/handler/reg_hdl.go:ServeHTTP()
     → internal/identity/id_svc.go:Register()
-      Step 1:  Validate required fields (launch_token, nonce, public_key, signature, orch_id, task_id, requested_scope)
+      Step 1:  Validate required fields (launch_token, nonce, public_key, signature)
       Step 2:  store.GetLaunchToken(token) — look up and validate
+               orch_id and task_id are taken from the record; a different value in the
+               request is refused (403 name_mismatch) before nonce or token are used
       Step 3:  authz.ScopeIsSubset(requested, allowed) — enforce ceiling BEFORE consuming token
       Step 4:  store.ConsumeNonce(nonce) — single-use enforcement
       Step 5:  base64.StdEncoding.DecodeString(req.PublicKey) — decode Ed25519 public key

@@ -41,18 +41,19 @@ var (
 	ErrInvalidSignature = errors.New("nonce signature verification failed")
 	ErrInvalidPublicKey = errors.New("invalid Ed25519 public key")
 	ErrMissingField     = errors.New("missing required field")
+	ErrNameMismatch     = errors.New("orch_id or task_id differs from the launch token")
 )
 
 // RegisterReq contains the fields submitted by an agent in the
-// POST /v1/register request body. All fields are required.
+// POST /v1/register request body. All fields are required except orch_id and
+// task_id, which come from the launch token.
 type RegisterReq struct {
 	LaunchToken string `json:"launch_token"`
 	Nonce       string `json:"nonce"`
 	PublicKey   string `json:"public_key"` // base64-encoded Ed25519 public key
 	Signature   string `json:"signature"`  // base64-encoded Ed25519 signature of nonce
-	// OrchID identifies the orchestrator that launched this agent.
+	// OrchID and TaskID are optional; if sent they must equal the launch token's.
 	OrchID string `json:"orch_id"`
-	// TaskID identifies the specific task this agent was created for.
 	TaskID string `json:"task_id"`
 	// RequestedScope is the permissions the agent requests, which must be
 	// a subset of the launch token's AllowedScope.
@@ -128,7 +129,7 @@ func (s *IdSvc) audienceSlice() []string {
 func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// Validate required fields
 	if req.LaunchToken == "" || req.Nonce == "" || req.PublicKey == "" ||
-		req.Signature == "" || req.OrchID == "" || req.TaskID == "" {
+		req.Signature == "" {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, ErrMissingField
 	}
@@ -150,6 +151,25 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("launch token: %w", err)
 	}
+
+	// The app named the task when it created the launch token; the agent may
+	// repeat those names but not choose others. Checked before the nonce and
+	// launch token are used, so a refusal does not burn the app's invitation.
+	// The agent's claimed names are not logged: they are caller text.
+	if (req.OrchID != "" && req.OrchID != ltRec.OrchID) || (req.TaskID != "" && req.TaskID != ltRec.TaskID) {
+		if s.auditLog != nil {
+			detail := "agent sent an orch_id or task_id that differs from the launch token"
+			if ltRec.AppID != "" {
+				detail += " app_id=" + ltRec.AppID
+			}
+			s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID, detail,
+				audit.WithOutcome("denied"))
+		}
+		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+		return nil, ErrNameMismatch
+	}
+	// Everything below (audit lines, agent ID, token, agent record) uses these.
+	req.OrchID, req.TaskID = ltRec.OrchID, ltRec.TaskID
 
 	// CRITICAL: Check scope BEFORE consuming the launch token
 	if !authz.ScopeIsSubset(req.RequestedScope, ltRec.AllowedScope) {

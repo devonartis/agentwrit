@@ -32,7 +32,7 @@ func TestRoutes_AgentTokenWithReservedPermissions(t *testing.T) {
 	}{
 		{"cancel route", "POST", "/v1/revoke", `{"level":"token","target":"not-a-real-jti"}`},
 		{"audit route", "GET", "/v1/audit/events?limit=1", ""},
-		{"app launch-token route", "POST", "/v1/app/launch-tokens", `{"agent_name":"x","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}`},
+		{"app launch-token route", "POST", "/v1/app/launch-tokens", `{"agent_name":"x","orch_id":"o","task_id":"t","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

@@ -202,6 +202,8 @@ curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
   -H "Authorization: Bearer $APP_TOKEN" \
   -d '{
     "agent_name": "my-agent",
+    "orch_id": "my-orchestrator",
+    "task_id": "task-001",
     "allowed_scope": ["read:data:*"],
     "max_ttl": 300,
     "single_use": true,
@@ -220,6 +222,8 @@ Response:
   }
 }
 ```
+
+`orch_id` and `task_id` are required. The app names the orchestrator and the task here, and the agent that registers with this launch token gets those names. Each is one path segment: letters, digits, dot, dash or underscore.
 
 Save the launch token:
 ```bash
@@ -325,11 +329,11 @@ curl -s -X POST http://localhost:8080/v1/register \
     "nonce": "'"$NONCE"'",
     "public_key": "'"$PUBLIC_KEY"'",
     "signature": "'"$SIGNATURE"'",
-    "orch_id": "my-orchestrator",
-    "task_id": "task-001",
     "requested_scope": ["read:data:*"]
   }'
 ```
+
+The agent does not send `orch_id` or `task_id`: they come from the launch token.
 
 Response:
 ```json

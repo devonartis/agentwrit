@@ -61,7 +61,7 @@ rt_agent() {
   local lt nonce sig resp
   lt="$(curl -s -X POST "$BROKER_URL/v1/app/launch-tokens" -H "Authorization: Bearer $APP_TOKEN" \
     -H 'Content-Type: application/json' \
-    -d "$(jq -nc --arg n "$1" --argjson m "${4:-300}" '{agent_name:$n,allowed_scope:["read:data:*"],max_ttl:$m}')" | jq -r .launch_token)"
+    -d "$(jq -nc --arg n "$1" --arg o "$2" --arg t "$3" --argjson m "${4:-300}" '{agent_name:$n,orch_id:$o,task_id:$t,allowed_scope:["read:data:*"],max_ttl:$m}')" | jq -r .launch_token)"
   nonce="$(curl -s "$BROKER_URL/v1/challenge" | jq -r .nonce)"
   sig="$(./bin/edsign "$nonce")"
   resp="$(curl -s -X POST "$BROKER_URL/v1/register" -H 'Content-Type: application/json' \

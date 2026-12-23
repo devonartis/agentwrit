@@ -172,7 +172,7 @@ func TestOperatorLaunchTokenRoute_Removed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("issue agent token: %v", err)
 	}
-	body := `{"agent_name":"data-reader","allowed_scope":["read:Customers:*"],"max_ttl":300,"ttl":30}`
+	body := `{"agent_name":"data-reader","orch_id":"orch-t","task_id":"task-t","allowed_scope":["read:Customers:*"],"max_ttl":300,"ttl":30}`
 
 	cases := []struct {
 		name   string
@@ -218,7 +218,7 @@ func TestAppLaunchTokenRoute_CallerChecks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("issue agent token: %v", err)
 	}
-	body := `{"agent_name":"data-reader","allowed_scope":["read:Customers:*"]}`
+	body := `{"agent_name":"data-reader","orch_id":"orch-t","task_id":"task-t","allowed_scope":["read:Customers:*"]}`
 
 	cases := []struct {
 		name     string
@@ -313,6 +313,8 @@ func TestCreateLaunchToken_AppCallerWithinCeiling(t *testing.T) {
 
 	body, _ := json.Marshal(CreateLaunchTokenReq{
 		AgentName:    "weather-agent",
+		OrchID:       "orch-t",
+		TaskID:       "task-t",
 		AllowedScope: []string{"read:weather:current"},
 		TTL:          ttlOf(30),
 	})
@@ -374,6 +376,8 @@ func TestCreateLaunchToken_AppCallerTokenCarriesAppID(t *testing.T) {
 
 	body, _ := json.Marshal(CreateLaunchTokenReq{
 		AgentName:    "weather-agent",
+		OrchID:       "orch-t",
+		TaskID:       "task-t",
 		AllowedScope: []string{"read:weather:current"},
 		TTL:          ttlOf(30),
 	})
@@ -422,7 +426,7 @@ func TestCreateLaunchToken_NonAppCallerRefused(t *testing.T) {
 		t.Fatalf("issue token: %v", err)
 	}
 
-	body := `{"agent_name":"by-agent","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
+	body := `{"agent_name":"by-agent","orch_id":"orch-t","task_id":"task-t","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
 	req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+forged.AccessToken)
@@ -468,7 +472,7 @@ func TestHandleCreateLaunchToken_GuardWithoutMiddleware(t *testing.T) {
 			_, adminSvc, tknSvc, st, al := newAppTestMux(t)
 			hdl := NewAdminHdl(adminSvc, authz.NewValMw(tknSvc, al, ""), al, nil, st)
 
-			body := `{"agent_name":"by-non-app","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
+			body := `{"agent_name":"by-non-app","orch_id":"orch-t","task_id":"task-t","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":60}`
 			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
 			req = req.WithContext(authz.ContextWithClaims(req.Context(), &token.TknClaims{
 				Sub:   sub,
@@ -510,8 +514,8 @@ func TestCreateLaunchToken_AppRequestValidation(t *testing.T) {
 		name string
 		body string
 	}{
-		{"missing agent name", `{"allowed_scope":["read:weather:current"]}`},
-		{"empty scope", `{"agent_name":"agent-x","allowed_scope":[]}`},
+		{"missing agent name", `{"orch_id":"orch-t","task_id":"task-t","allowed_scope":["read:weather:current"]}`},
+		{"empty scope", `{"agent_name":"agent-x","orch_id":"orch-t","task_id":"task-t","allowed_scope":[]}`},
 		{"malformed JSON", `not-json`},
 	}
 	for i, tc := range cases {
@@ -566,7 +570,7 @@ func TestCreateLaunchToken_LifetimeAndReuseLimits(t *testing.T) {
 			appID := fmt.Sprintf("app-p32-%d", i)
 			appToken := seedApp(t, tknSvc, st, appID, []string{"read:data:*"})
 
-			body := `{"agent_name":"p32-agent","allowed_scope":["read:data:*"]` + tc.extra + `}`
+			body := `{"agent_name":"p32-agent","orch_id":"orch-t","task_id":"task-t","allowed_scope":["read:data:*"]` + tc.extra + `}`
 			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+appToken)
@@ -689,7 +693,7 @@ func TestCreateLaunchToken_AppTokenTTLCeiling(t *testing.T) {
 				t.Fatalf("set app token_ttl: %v", err)
 			}
 
-			body := `{"agent_name":"n1-agent","allowed_scope":["read:data:*"]` + tc.extra + `}`
+			body := `{"agent_name":"n1-agent","orch_id":"orch-t","task_id":"task-t","allowed_scope":["read:data:*"]` + tc.extra + `}`
 			req := httptest.NewRequest(http.MethodPost, "/v1/app/launch-tokens", strings.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+appToken)
@@ -781,7 +785,7 @@ func TestCreateLaunchToken_ReservedScope(t *testing.T) {
 				sub = "admin"
 			}
 
-			body, _ := json.Marshal(CreateLaunchTokenReq{AgentName: "agent-x", AllowedScope: tc.allowed, MaxTTL: ttlOf(300), TTL: ttlOf(30)})
+			body, _ := json.Marshal(CreateLaunchTokenReq{AgentName: "agent-x", OrchID: "orch-t", TaskID: "task-t", AllowedScope: tc.allowed, MaxTTL: ttlOf(300), TTL: ttlOf(30)})
 			req := httptest.NewRequest(http.MethodPost, tc.path, bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("Authorization", "Bearer "+tok)

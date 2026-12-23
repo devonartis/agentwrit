@@ -79,7 +79,7 @@ APP_TOKEN=$(echo "$APP_AUTH_RESP" | jq -r '.access_token // empty')
 LT_RESP=$(curl -sf -X POST "$BROKER_URL/v1/app/launch-tokens" \
   -H "Authorization: Bearer $APP_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"agent_name":"smoke-l25-agent","allowed_scope":["read:data:*"],"max_ttl":300}' || echo "{}")
+  -d '{"agent_name":"smoke-l25-agent","orch_id":"smoke-orch","task_id":"smoke-task","allowed_scope":["read:data:*"],"max_ttl":300}' || echo "{}")
 LAUNCH_TOKEN=$(echo "$LT_RESP" | jq -r '.launch_token // empty')
 [[ -n "$LAUNCH_TOKEN" ]] || fail "launch token" "no launch_token in response: $LT_RESP"
 pass "app registered and signed in; launch token issued"
@@ -184,7 +184,7 @@ pass "revoked token rejected (valid=false)"
 LT2_RESP=$(curl -sf -X POST "$BROKER_URL/v1/app/launch-tokens" \
   -H "Authorization: Bearer $APP_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"agent_name":"smoke-oos-agent","allowed_scope":["read:data:*"],"max_ttl":300}')
+  -d '{"agent_name":"smoke-oos-agent","orch_id":"smoke-orch","task_id":"smoke-oos","allowed_scope":["read:data:*"],"max_ttl":300}')
 LT2=$(echo "$LT2_RESP" | jq -r '.launch_token // empty')
 [[ -n "$LT2" ]] || fail "oos setup" "could not mint second launch token"
 NONCE2=$(curl -sf "$BROKER_URL/v1/challenge" | jq -r '.nonce // empty')

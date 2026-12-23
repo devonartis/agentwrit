@@ -51,6 +51,11 @@ type LaunchTokenRecord struct {
 	Token string
 	// AgentName is the human-readable label for the agent this token authorizes.
 	AgentName string
+	// OrchID and TaskID are chosen by the app that created the token. The agent
+	// that registers with it gets these names and cannot pick others, so it
+	// cannot file its work under, or be canceled with, another task.
+	OrchID string
+	TaskID string
 	// AllowedScope is the scope ceiling: agents registering with this token
 	// cannot request scopes beyond this set.
 	AllowedScope []string

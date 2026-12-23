@@ -229,6 +229,8 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 		switch {
 		case errors.Is(err, ErrAgentNameEmpty):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "agent_name is required", r.URL.Path)
+		case errors.Is(err, ErrLaunchTokenNames):
+			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", err.Error(), r.URL.Path)
 		case errors.Is(err, ErrScopeEmpty):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "allowed_scope must not be empty", r.URL.Path)
 		// P3-2: a launch token that would live longer than 30 seconds, or be

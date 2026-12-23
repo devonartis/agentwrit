@@ -565,7 +565,8 @@ class Broker:
         return token
 
     def launch_token(self, agent_name: str, scope: list[str], max_ttl: int) -> Answer:
-        body = {"agent_name": agent_name, "allowed_scope": scope, "max_ttl": max_ttl}
+        body = {"agent_name": agent_name, "orch_id": ORCH_ID, "task_id": safe_segment(agent_name),
+                "allowed_scope": scope, "max_ttl": max_ttl}
         ans = self.request("POST", "/v1/app/launch-tokens", bearer=self.app_token(), body=body)
         if ans.status == 401:  # cached app token no longer accepted (broker swapped): sign in again
             ans = self.request("POST", "/v1/app/launch-tokens", bearer=self.app_token(force=True), body=body)

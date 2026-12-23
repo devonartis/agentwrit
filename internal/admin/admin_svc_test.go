@@ -133,7 +133,8 @@ func TestCreateLaunchToken_Success(t *testing.T) {
 
 	singleUse := true
 	req := CreateLaunchTokenReq{
-		AgentName:    "data-reader",
+		AgentName: "data-reader",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 		MaxTTL:       ttlOf(300),
 		SingleUse:    &singleUse,
@@ -167,7 +168,8 @@ func TestCreateLaunchToken_Defaults(t *testing.T) {
 
 	// No MaxTTL, no TTL, no SingleUse — should get defaults.
 	req := CreateLaunchTokenReq{
-		AgentName:    "agent-x",
+		AgentName: "agent-x",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Orders:*"},
 	}
 
@@ -224,7 +226,8 @@ func TestCreateLaunchToken_Limits(t *testing.T) {
 			svc := newTestAdminSvc(t)
 			before := time.Now().UTC()
 			resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
-				AgentName:    "agent-p32",
+				AgentName: "agent-p32",
+				OrchID:    "orch-t", TaskID: "task-t",
 				AllowedScope: []string{"read:Customers:*"},
 				TTL:          tc.ttl,
 				SingleUse:    tc.singleUse,
@@ -292,7 +295,8 @@ func TestCreateLaunchToken_AppTokenTTL(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, al := newTestAdminSvcWithAudit(t)
 			resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
-				AgentName:    "agent-n1",
+				AgentName: "agent-n1",
+				OrchID:    "orch-t", TaskID: "task-t",
 				AllowedScope: []string{"read:Customers:*"},
 				MaxTTL:       tc.maxTTL,
 				TTL:          tc.ttl,
@@ -344,7 +348,8 @@ func TestCreateLaunchToken_EmptyScope(t *testing.T) {
 	svc := newTestAdminSvc(t)
 
 	req := CreateLaunchTokenReq{
-		AgentName:    "agent-x",
+		AgentName: "agent-x",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{},
 	}
 
@@ -360,7 +365,8 @@ func TestValidateLaunchToken_Success(t *testing.T) {
 	svc := newTestAdminSvc(t)
 
 	resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
-		AgentName:    "agent-a",
+		AgentName: "agent-a",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 		TTL:          ttlOf(30),
 	}, adminSub, "", 1800)
@@ -391,7 +397,8 @@ func TestValidateLaunchToken_Expired(t *testing.T) {
 
 	// Create a token, then overwrite it in the store with a backdated expiry.
 	resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
-		AgentName:    "agent-exp",
+		AgentName: "agent-exp",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 		TTL:          ttlOf(1),
 	}, adminSub, "", 1800)
@@ -402,8 +409,9 @@ func TestValidateLaunchToken_Expired(t *testing.T) {
 	// Overwrite in the store with an already-expired record.
 	past := time.Now().UTC().Add(-1 * time.Second)
 	err = svc.store.SaveLaunchToken(store.LaunchTokenRecord{
-		Token:        resp.LaunchToken,
-		AgentName:    "agent-exp",
+		Token:     resp.LaunchToken,
+		AgentName: "agent-exp",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 		MaxTTL:       defaultMaxTTL,
 		SingleUse:    true,
@@ -426,7 +434,8 @@ func TestConsumeLaunchToken_SingleUse(t *testing.T) {
 
 	singleUse := true
 	resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
-		AgentName:    "agent-single",
+		AgentName: "agent-single",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 		SingleUse:    &singleUse,
 		TTL:          ttlOf(30),
@@ -463,8 +472,9 @@ func TestConsumeLaunchToken_StoredMultiUseIsConsumed(t *testing.T) {
 
 	now := time.Now().UTC()
 	if err := svc.store.SaveLaunchToken(store.LaunchTokenRecord{
-		Token:        "stored-multi-use",
-		AgentName:    "agent-multi",
+		Token:     "stored-multi-use",
+		AgentName: "agent-multi",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 		MaxTTL:       defaultMaxTTL,
 		SingleUse:    false,
@@ -500,7 +510,8 @@ func TestCreateLaunchToken_UniqueTokens(t *testing.T) {
 	seen := make(map[string]bool)
 	for i := 0; i < 100; i++ {
 		resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
-			AgentName:    "agent",
+			AgentName: "agent",
+			OrchID:    "orch-t", TaskID: "task-t",
 			AllowedScope: []string{"read:Customers:*"},
 		}, adminSub, "", 1800)
 		if err != nil {
@@ -519,7 +530,8 @@ func TestCreateLaunchToken_HexFormat(t *testing.T) {
 	svc := newTestAdminSvc(t)
 
 	resp, err := svc.CreateLaunchToken(CreateLaunchTokenReq{
-		AgentName:    "agent",
+		AgentName: "agent",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 	}, adminSub, "", 1800)
 	if err != nil {
@@ -544,8 +556,9 @@ func TestCreateLaunchToken_HexFormat(t *testing.T) {
 // which is the point. Do not "simplify" by removing fields.
 func TestLaunchTokenRecord_SpecCompliance(t *testing.T) {
 	rec := store.LaunchTokenRecord{
-		Token:        "abc",
-		AgentName:    "agent",
+		Token:     "abc",
+		AgentName: "agent",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 		MaxTTL:       300,
 		SingleUse:    true,
@@ -568,7 +581,8 @@ func TestCreateLaunchToken_AuditIncludesAppID(t *testing.T) {
 	svc, al := newTestAdminSvcWithAudit(t)
 
 	req := CreateLaunchTokenReq{
-		AgentName:    "data-reader",
+		AgentName: "data-reader",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 	}
 
@@ -596,7 +610,8 @@ func TestCreateLaunchToken_AuditNoAppIDForAdmin(t *testing.T) {
 	svc, al := newTestAdminSvcWithAudit(t)
 
 	req := CreateLaunchTokenReq{
-		AgentName:    "data-reader",
+		AgentName: "data-reader",
+		OrchID:    "orch-t", TaskID: "task-t",
 		AllowedScope: []string{"read:Customers:*"},
 	}
 
