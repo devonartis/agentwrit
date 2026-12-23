@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -50,5 +51,36 @@ func TestDelegate_StaysInsideOneApp(t *testing.T) {
 				t.Fatalf("err = %v, want ErrDelegateNotFound", err)
 			}
 		})
+	}
+}
+
+// Metrics are public and count audit entries, so another app's agent and an
+// agent that does not exist must leave the same trace.
+func TestDelegate_RefusalsLeaveTheSameTrace(t *testing.T) {
+	const giver = "spiffe://test/agent/o/t/giver"
+	const other = "spiffe://test/agent/o/t/other"
+	for _, target := range []string{other, "spiffe://test/agent/o/t/nobody"} {
+		delegSvc, tknSvc, st := newTestDelegSvc(t)
+		al := audit.NewAuditLog(nil)
+		delegSvc.auditLog = al
+		for id, appID := range map[string]string{giver: "app-a", other: "app-b"} {
+			registerAgent(t, st, id)
+			rec, err := st.GetAgent(id)
+			if err != nil {
+				t.Fatalf("get agent: %v", err)
+			}
+			rec.AppID = appID
+		}
+		iss, err := tknSvc.Issue(token.IssueReq{Sub: giver, Scope: []string{"read:data:*"}, TTL: 300})
+		if err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		if _, err = delegSvc.Delegate(iss.Claims, DelegReq{DelegateTo: target, Scope: []string{"read:data:*"}}); !errors.Is(err, ErrDelegateNotFound) {
+			t.Fatalf("%s: err = %v", target, err)
+		}
+		ev := al.Events()
+		if len(ev) != 1 || ev[0].EventType != audit.EventScopeViolation || ev[0].Outcome != "denied" {
+			t.Fatalf("%s: audit = %+v, want one denied scope_violation", target, ev)
+		}
 	}
 }

@@ -240,6 +240,14 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	// hand it on.
 	receiver, err := s.store.GetAgent(req.DelegateTo)
 	if err != nil {
+		// Recorded like the other-app refusal below: /v1/metrics is public
+		// and counts audit entries, so the two must not be told apart.
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventScopeViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation refused | caller=%q | target=%q | no such agent", delegatorClaims.Sub, req.DelegateTo),
+				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
+		}
 		return nil, ErrDelegateNotFound
 	}
 	// Access stays inside one app (P3-11): an app is one customer's boundary.
