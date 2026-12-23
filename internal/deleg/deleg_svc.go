@@ -63,6 +63,13 @@ var (
 	// answers 403 with this text.
 	ErrDelegateInChain = errors.New("an agent cannot delegate to itself or back along its chain")
 
+	// ErrDelegateRevoked is returned when the token about to be issued would
+	// be refused as revoked at once (ADR 033): the receiver or its task was
+	// canceled, or the giver's own access was, after its token was checked for
+	// this request. The text has to be true for both. DelegHdl answers 403
+	// with it.
+	ErrDelegateRevoked = errors.New("the receiving agent, its task or the access being handed on has been revoked")
+
 	// ErrDelegateNoKey is returned when the receiving agent's stored key is
 	// not a 32-byte Ed25519 key, so the handed-on token could not be bound
 	// to it (P0-2, O5: fail closed rather than issue an unbound token).
@@ -153,7 +160,10 @@ func NewDelegSvc(tknSvc *token.TknSvc, st *store.SqlStore, auditLog *audit.Audit
 //     Ed25519 key (P0-2, O5; else [ErrDelegateNoKey]).
 //  8. The delegator and the delegate belong to the same app (P3-11; else
 //     [ErrDelegateNotFound]).
-//  9. The delegator's token has time left (P0-7, D1).
+//  9. The new token would not be refused as revoked: neither the delegate, its
+//     task nor the access handed on is canceled (ADR 033; else
+//     [ErrDelegateRevoked]).
+//  10. The delegator's token has time left (P0-7, D1).
 //
 // On success it appends a new [token.DelegRecord] to the chain, issues
 // a JWT for the delegate that ends no later than the delegator's token
@@ -293,6 +303,28 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	newRecord.Signature = s.signRecord(newRecord)
 
 	chain = append(chain, newRecord)
+
+	// Nobody hands access to an agent whose task, or which itself, is canceled
+	// (ADR 033). The question is about the token to be issued, not the receiver
+	// alone, so the levels keep their meaning: a chain cancel of the receiver
+	// does not reach what others hand it, and is no reason to refuse. After the
+	// lookup and the same-app check, so a caller learns nothing about another
+	// app's agents. A cancel of the giver, its task or its app that lands while
+	// this request runs is caught here too, so the sentence does not blame the
+	// receiver alone. One that lands later still stops the token, because every
+	// use of it is checked again.
+	if s.tknSvc.WouldBeRevoked(&token.TknClaims{
+		Sub: req.DelegateTo, TaskId: delegatorClaims.TaskId, AppId: giver.AppID, DelegChain: chain,
+	}) {
+		if s.auditLog != nil {
+			s.auditLog.Record(audit.EventScopeViolation,
+				delegatorClaims.Sub, delegatorClaims.TaskId, delegatorClaims.OrchId,
+				fmt.Sprintf("delegation refused | caller=%s | target=%s | %s",
+					audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo), ErrDelegateRevoked),
+				audit.WithOutcome("denied"), audit.WithDelegDepth(currentDepth))
+		}
+		return nil, ErrDelegateRevoked
+	}
 
 	// Compute chain_hash: SHA-256 of JSON-serialized chain
 	chainHash, err := computeChainHash(chain)

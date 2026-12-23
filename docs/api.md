@@ -520,6 +520,7 @@ sequenceDiagram
     BR->>BR: Check depth < 5
     BR->>BR: ScopeIsSubset(requested, delegator)
     BR->>BR: Verify delegate agent exists
+    BR->>BR: Check the new token would not be revoked at once
     BR->>BR: Sign DelegRecord, compute chain_hash
     BR->>BR: Issue JWT (sub=agentB, attenuated scope, cnf=B's key)
     BR-->>A: {"access_token", "delegation_chain"}
@@ -560,6 +561,7 @@ Each `DelegRecord`:
 | 401 | `unauthorized`, `error_code` `invalid_key_proof` | The token names a key and the key proof is missing or invalid (checked before the body). Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. No token is issued. |
 | 403 | `forbidden` | The caller is not an agent (operator or app token). Detail: `"only agents can delegate"`. No token is issued; the attempt is audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | `delegate_to` is the caller itself or an agent already in the caller's delegation chain. Detail: `"an agent cannot delegate to itself or back along its chain"`. Audited as `scope_violation`, outcome `denied`. |
+| 403 | `forbidden` | The receiving agent, or its task, has been revoked, so the new token would never work. The caller's side can be the cause only if the caller, its task, its app, or an agent earlier in its delegation chain or that agent's task was revoked while this request was running; before that it gets 401. Detail: `"the receiving agent, its task or the access being handed on has been revoked"`. Only for an agent of the caller's app. No token is issued. Audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. |
 | 403 | `scope_violation` | Requested scope exceeds delegator's scope, includes an `admin:` or `app:` scope, or depth limit (5) exceeded |
 | 404 | `not_found` | Delegate agent not registered, or not an agent of the caller's app (also a caller registered before a broker restart). Audited as `scope_violation`, outcome `denied`, with the real reason. |
@@ -669,6 +671,8 @@ Revoke tokens at one of four levels.
 An `agent` cancel reaches further than the agent's own tokens: every token handed on through that agent with `/v1/delegate` is cancelled too, at any depth. In a chain A → B → C, cancelling B stops B's and C's handed-on tokens; A's keeps working, and so does any token C got another way. It holds after a broker restart. A `token` cancel stops only that one token, not tokens handed on from it.
 
 The `agent` level also takes an app, written `app:<app_id>`: it stops the app's own tokens, every agent of that app and everything those agents handed on. This is the entry the broker saves when an app is removed. Used directly, it cannot be undone and the app stays registered but every token it gets is refused, so remove the app instead.
+
+A `task` cancel stops every token of the task's agents, and every token whose access passed through one of them, as giver or receiver, at any depth. If A (task-a) hands access to B (task-b), a cancel of either task stops the handed-on token. A cancel of task-b leaves A's own token and what A handed to other agents working. It holds after a broker restart. Nobody can hand access to an agent whose task is revoked (403, see [POST /v1/delegate](#post-v1delegate)).
 
 A `chain` cancel stops the tree that starts at the target agent's own access: that agent's own token and every token whose delegation chain starts with it. Other agents' own registration tokens keep working, and so does a token the target was handed by another agent. If the target is in the middle of a chain A → B → C (cancel B), only B's own registration token and what B handed on from it are stopped; what A handed to B, and what B passed to C from that, keep working. To stop those, use `agent`, which covers everything `chain` covers and more.
 

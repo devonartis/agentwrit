@@ -258,7 +258,7 @@ Revoke tokens at various granularity levels. Supports four revocation scopes:
 
 - **token** — Revoke a specific token by its JTI (JWT ID). Tokens handed on from it keep working
 - **agent** — Revoke all tokens issued to an agent (by SPIFFE ID), and every token handed on through that agent by delegation, at any depth. A target of `app:<app-id>` stops an app's own tokens, its agents and what they handed on; to get rid of an app use `awrit app remove`, which does this too
-- **task** — Revoke all tokens for a specific task (by task ID)
+- **task** — Revoke all tokens of a task's agents (by task ID), and every token handed to one of them or on through one of them by delegation, at any depth. Nobody can hand access to an agent of that task afterwards
 - **chain** — Revoke a root agent's own token and every token handed down from it. Use **agent** to also stop what an agent in the middle of a chain was handed and passed on
 
 Revocation is idempotent: revoking already-revoked tokens or targets returns success.
@@ -308,7 +308,7 @@ Revoke all tokens issued to an agent (e.g., after compromise):
 awrit revoke --level agent --target "spiffe://example.com/agent/crawler"
 ```
 
-Revoke all tokens for a specific delegated task:
+Revoke all tokens for a task, and all access handed to or by its agents:
 ```bash
 awrit revoke --level task --target "task-456"
 ```

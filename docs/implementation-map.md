@@ -102,7 +102,7 @@ Token Renewal:
 |------|-------------|
 | `internal/token/tkn_svc.go:199` | `Issue()` — token creation with TTL clamping |
 | `internal/token/tkn_svc.go:281` | `Verify()` — 6-step verification pipeline |
-| `internal/token/tkn_svc.go:369` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
+| `internal/token/tkn_svc.go:377` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
 | `internal/token/tkn_svc.go:136` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
 | `internal/token/tkn_claims.go:61` | `Validate()` — claim-level checks (exp, nbf, iss, sub, jti) |
 | `internal/token/revoker.go` | `Revoker` interface — breaks circular dependency |
@@ -189,11 +189,11 @@ Four-level revocation:
     level="agent" → revoke all tokens for a SPIFFE ID, and tokens handed on through it
                     (target app:<app id>: the app's own tokens, its agents and what they handed on;
                     internal/app/app_svc.go:DeregisterApp saves this entry when an app is removed)
-    level="task"  → revoke all tokens for a task_id
+    level="task"  → revoke all tokens of a task's agents, and tokens handed to them or on through them
     level="chain" → revoke the root agent's own token and every token handed down from it
 
   → internal/revoke/rev_svc.go:IsRevoked(claims)
-    Check order: JTI → agent (sub, earlier holders in delegation_chain, app:<app_id>) → task (task_id) → chain (delegation_chain[0].agent, or sub when there is no chain)
+    Check order: JTI → agent (sub, earlier holders in delegation_chain, app:<app_id>) → task (task_id, or the task in the ID of sub or an earlier holder) → chain (delegation_chain[0].agent, or sub when there is no chain)
 
 Revocation inside Verify() (the only check):
   → internal/token/tkn_svc.go:Verify() step 6
@@ -219,9 +219,9 @@ JTI pruning (background):
 
 | File | What it does |
 |------|-------------|
-| `internal/revoke/rev_svc.go:170` | `Revoke()` — 4-level revocation with SQLite persistence |
-| `internal/revoke/rev_svc.go:98` | `IsRevoked()` — checks all 4 levels |
-| `internal/revoke/rev_svc.go:224` | `RevokeByJTI()` — implements `token.Revoker` interface |
+| `internal/revoke/rev_svc.go:195` | `Revoke()` — 4-level revocation with SQLite persistence |
+| `internal/revoke/rev_svc.go:101` | `IsRevoked()` — checks all 4 levels |
+| `internal/revoke/rev_svc.go:249` | `RevokeByJTI()` — implements `token.Revoker` interface |
 | `internal/token/revoker.go` | `Revoker` interface — `RevokeByJTI()` + `IsRevoked()` |
 | `internal/handler/release_hdl.go` | `POST /v1/token/release` — self-revocation (with key proof for a token with `cnf`) |
 | `internal/handler/revoke_hdl.go` | `POST /v1/revoke` — admin revocation |
@@ -344,8 +344,10 @@ POST /v1/delegate
       4. Build DelegRecord: {agent, scope, delegated_at, signature}
          Signed with broker's Ed25519 key
       5. Append to delegation_chain
-      6. Compute chain_hash: SHA-256 of JSON-serialized chain
-      7. Issue new token with narrowed scope + updated chain + chain_hash,
+      6. Refuse if the new token would be revoked at once: the receiver, its task or the
+         access being handed on is revoked (internal/token/tkn_svc.go:WouldBeRevoked)
+      7. Compute chain_hash: SHA-256 of JSON-serialized chain
+      8. Issue new token with narrowed scope + updated chain + chain_hash,
          and cnf.jkt = thumbprint of the receiving agent's registered key
       ← Returns {access_token, expires_in, delegation_chain}
 ```
@@ -354,7 +356,7 @@ POST /v1/delegate
 
 | File | What it does |
 |------|-------------|
-| `internal/deleg/deleg_svc.go:82` | `Delegate()` — scope attenuation + chain building |
+| `internal/deleg/deleg_svc.go:175` | `Delegate()` — scope attenuation + chain building |
 | `internal/token/tkn_claims.go:47` | `DelegRecord` struct — chain entry |
 | `internal/handler/deleg_hdl.go` | `POST /v1/delegate` — HTTP handler; checks the key proof before the body |
 | `internal/authz/key_proof.go` | `KeyProofChecker` — checks the `DPoP` key proof on renew, release, delegate and validate |

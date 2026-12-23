@@ -62,6 +62,10 @@ func (h *DelegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, deleg.ErrDelegateInChain):
 			// Not to itself, not back along the chain (P0-7, D2).
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", deleg.ErrDelegateInChain.Error(), r.URL.Path)
+		case errors.Is(err, deleg.ErrDelegateRevoked):
+			// The receiver, its task or the giver's own access is canceled
+			// (ADR 033). Only reached for an agent of the caller's own app.
+			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", deleg.ErrDelegateRevoked.Error(), r.URL.Path)
 		case errors.Is(err, deleg.ErrDelegatorExpired):
 			// The giver has no time left to hand on (P0-7).
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", deleg.ErrDelegatorExpired.Error(), r.URL.Path)

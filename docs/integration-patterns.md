@@ -1362,7 +1362,7 @@ flowchart TB
         direction LR
         TokenRev["Token Level<br/>Single token by JTI"]
         AgentRev["Agent Level<br/>All tokens for SPIFFE ID"]
-        TaskRev["Task Level<br/>All tokens for task_id"]
+        TaskRev["Task Level<br/>All tokens for task_id, and access handed to or by its agents"]
         ChainRev["Chain Level<br/>Root's own token and all handed down"]
     end
 
@@ -1425,7 +1425,7 @@ class RevocationLevel(Enum):
     """Four levels of revocation with increasing blast radius."""
     TOKEN = "token"      # Single token
     AGENT = "agent"      # All tokens for an agent
-    TASK = "task"        # All tokens for a task
+    TASK = "task"        # All tokens for a task, and access handed to or by its agents
     CHAIN = "chain"      # Root's own token and all tokens handed down from it
 
 
@@ -1487,7 +1487,7 @@ class EmergencyRevocationManager:
         )
 
     def revoke_task(self, task_id: str, reason: str) -> bool:
-        """Revoke all tokens for a task (task-level blast radius)."""
+        """Revoke a task's tokens and access handed to or by its agents (task level)."""
         return self._revoke(
             level=RevocationLevel.TASK,
             target=task_id,
@@ -1595,7 +1595,7 @@ def run_incident_response():
 
     print("\n--- Incident Scenario 3: Data Poisoning ---")
     print("An entire task was tainted with poisoned data")
-    print("Blast radius: Task-level (all agents in task)")
+    print("Blast radius: Task-level (all agents in task, and access handed to or by them)")
     mgr.revoke_task(
         task_id="analysis-2026-0215",
         reason="Data poisoning detected: invalid input values"
@@ -1701,7 +1701,7 @@ class IncidentResponseWithoutRevocation:
 
 # With AgentWrit emergency revocation:
 # 1. Agent revocation: Invalidates only compromised agent's tokens
-# 2. Task revocation: If needed, invalidate all agents in a task
+# 2. Task revocation: If needed, invalidate all agents in a task, and access handed to or by them
 # 3. Chain revocation: If needed, invalidate a root agent's token and all it handed down
 # 4. Immediate effect: Active in milliseconds, not hours or months
 # 5. No collateral damage: Other agents continue working
