@@ -5,7 +5,7 @@
 **Why:** an audit log with a silent hole cannot be told apart from one somebody altered.  
 **How to run:** `uv run --no-project tests/audit-save-failure/live.py binary`  
 **Expected:** work goes on, the operator is told, held entries arrive in order, the saved log never has a break. Entries still held when the broker stops or dies are lost. Every row PASS.  
-Run 2026-12-23 06:28 at commit 63e1bb9.
+Run 2026-12-23 06:34 at commit 96e0025.
 
 ## S1 [PRECONDITION]: saving works
 
@@ -103,11 +103,11 @@ Run 2026-12-23 06:28 at commit 63e1bb9.
 ## Broker log lines about saving
 
 ```
-[AA:audit:FAIL] 2026-12-23T11:28:49Z | persist | audit entries are not being saved; held in memory and retried | first_unsaved=evt-000007, error=save audit event evt-000007: database is locked (5) (SQLITE_BUSY)
-[AA:audit:OK] 2026-12-23T11:28:50Z | persist | audit entries are saved again
-[AA:audit:FAIL] 2026-12-23T11:28:51Z | persist | audit entries are not being saved; held in memory and retried | first_unsaved=evt-000019, error=save audit event evt-000019: database is locked (5) (SQLITE_BUSY)
-[AA:BROKER:FAIL] 2026-12-23T11:28:51Z | shutdown | audit entries lost: they could not be saved | count=4
-[AA:audit:FAIL] 2026-12-23T11:28:52Z | persist | audit entries are not being saved; held in memory and retried | first_unsaved=evt-000023, error=save audit event evt-000023: database is locked (5) (SQLITE_BUSY)
+[AA:audit:FAIL] 2026-12-23T11:34:46Z | persist | audit entries are not being saved; held in memory and retried | first_unsaved=evt-000007, error=save audit event evt-000007: database is locked (5) (SQLITE_BUSY)
+[AA:audit:FAIL] 2026-12-23T11:34:46Z | persist | audit entries are saved again
+[AA:audit:FAIL] 2026-12-23T11:34:47Z | persist | audit entries are not being saved; held in memory and retried | first_unsaved=evt-000019, error=save audit event evt-000019: database is locked (5) (SQLITE_BUSY)
+[AA:BROKER:FAIL] 2026-12-23T11:34:47Z | shutdown | audit entries lost: they could not be saved | count=4
+[AA:audit:FAIL] 2026-12-23T11:34:48Z | persist | audit entries are not being saved; held in memory and retried | first_unsaved=evt-000023, error=save audit event evt-000023: database is locked (5) (SQLITE_BUSY)
 ```
 
 **Result: 45 of 45 passed.**
