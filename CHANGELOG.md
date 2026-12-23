@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (breaking) — the app names an agent's orchestrator and task, not the agent (2026-12-23)
+
+- `POST /v1/app/launch-tokens` now requires `orch_id` and `task_id` (1 to 128 letters, digits, dot, dash or underscore), otherwise 400.
+- `POST /v1/register` no longer needs them. The agent's ID, token and audit entries carry the launch token's names. A different value is refused with 403 `name_mismatch`, and the launch token stays usable.
+- The `launch_token_issued` audit entry now records both names.
+- **What to change:** send both names when creating a launch token; stop sending them at registration (or send the same ones).
+
 ### Security (breaking) — services must pass the agent's key proof to `validate`; agent tokens use `Authorization: DPoP`
 
 - `POST /v1/token/validate` now reports an agent token (one with `cnf.jkt`) as valid only together with the agent's own proof. A service sends `token`, plus `proof` (the `DPoP` header it received), `method` and `url` (the request it served, `url` built from the service's own configured address). Without a passing proof the answer is `"valid": false` with `"error_code": "invalid_key_proof"`, and the audit trail records `key_proof_failed`. App and operator tokens validate as before.

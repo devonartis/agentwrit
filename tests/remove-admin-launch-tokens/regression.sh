@@ -72,7 +72,7 @@ echo "-- R2 app route, inside the limit"
 rl_app_login >/dev/null
 [ -s "$RL_WORK/app.token" ] && ok "app signs in" || { bad "app sign-in gave no token"; exit 1; }
 check "app token carries app:launch-tokens:*" "true" "$(jq -r '.scopes | index("app:launch-tokens:*") != null' "$RL_WORK/last.body" 2>/dev/null || echo false)"
-LT_REQ='{"agent_name":"rl-reg-agent","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}'
+LT_REQ='{"agent_name":"rl-reg-agent","orch_id":"rl-orch","task_id":"'"$RUN"'","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}'
 check "app creates a launch token inside its limit: 201" "201" "$(code_of POST /v1/app/launch-tokens "$RL_WORK/app.token" "$LT_REQ")"
 LT="$(jq -r '.launch_token // empty' "$W/body")"
 [ -n "$LT" ] && ok "response carries a launch_token" || bad "no launch_token in the 201 response"
@@ -93,7 +93,7 @@ check "token validate answers 200" "200" "$VAL"
 check "agent token is valid" "true" "$(jq -r '.valid' "$W/body")"
 
 echo "-- R2 app route, outside the limit"
-OUT_REQ='{"agent_name":"rl-reg-greedy","allowed_scope":["delete:data:*"],"max_ttl":300,"ttl":30}'
+OUT_REQ='{"agent_name":"rl-reg-greedy","orch_id":"rl-orch","task_id":"rl-task","allowed_scope":["delete:data:*"],"max_ttl":300,"ttl":30}'
 check "launch token outside the app's limit is refused: 403" "403" "$(code_of POST /v1/app/launch-tokens "$RL_WORK/app.token" "$OUT_REQ")"
 check "refusal says forbidden" "forbidden" "$(jq -r '.error_code // empty' "$W/body")"
 "$AWRIT" --json audit events --event-type scope_ceiling_exceeded > "$W/audit-ceiling.json" 2>/dev/null

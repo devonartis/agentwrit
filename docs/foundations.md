@@ -158,8 +158,8 @@ header.payload.signature
 | `iat` | Issued At — Unix timestamp. Used to derive TTL: `exp - iat` = token lifetime |
 | `jti` | JWT ID — unique identifier. Used for revocation targeting and replay prevention |
 | `scope` | Permission list — what this token holder is allowed to do |
-| `task_id` | Which task this agent was created for (agents only) |
-| `orch_id` | Which orchestrator launched this agent (agents only) |
+| `task_id` | Which task this agent was created for (agents only); set by the app on the launch token |
+| `orch_id` | Which orchestrator launched this agent (agents only); set by the app on the launch token |
 | `sid` | Session ID (agents only). Set at registration, carried unchanged through renewals |
 | `session_exp` | Session end — Unix timestamp (agents only): registration time + `AA_MAX_SESSION_TTL` (default 3600 s). No token of the session ends after it, and renewal cannot move it |
 | `delegation_chain` | Who delegated to whom, with what scope, signed by the broker |

@@ -58,9 +58,11 @@ flowchart TD
     S403 --> F1{"Error code?"}
     F1 --> F1SV["scope_violation"]
     F1 --> F1IS["insufficient_scope"]
+    F1 --> F1NM["name_mismatch"]
 
     F1SV --> F1SVF["Fix: Request narrower<br/>scope within ceiling"]
     F1IS --> F1ISF["Fix: Token does not have<br/>required scope"]
+    F1NM --> F1NMF["Fix: Leave orch_id and<br/>task_id out of register"]
 
     S429 --> R1["Rate limited"]
     R1 --> R1F["Fix: Wait Retry-After<br/>seconds, use backoff"]
@@ -77,8 +79,8 @@ flowchart TD
     class Start,A1,A2,A3,A4,F1 question
     class S400,S401,S403,S500 status
     class S429,R1 rate
-    class B1,A1R,A1N,A1A,A2LT,A2NC,A2SIG,A2KEY,A3EXP,A3REV,A3CLAMP,A3KP,A4CREDS,A4WEAK,F1SV,F1IS,F1REV,G1 error
-    class B1F,A2LTF,A2NCF,A2SIGF,A2KEYF,A3EXPF,A3REVF,A3CLAMPF,A3KPF,A4CREDSF,A4WEAKF,F1SVF,F1ISF,F1REVF,R1F,G1F fix
+    class B1,A1R,A1N,A1A,A2LT,A2NC,A2SIG,A2KEY,A3EXP,A3REV,A3CLAMP,A3KP,A4CREDS,A4WEAK,F1SV,F1IS,F1NM,F1REV,G1 error
+    class B1F,A2LTF,A2NCF,A2SIGF,A2KEYF,A3EXPF,A3REVF,A3CLAMPF,A3KPF,A4CREDSF,A4WEAKF,F1SVF,F1ISF,F1NMF,F1REVF,R1F,G1F fix
 ```
 
 ---
@@ -160,7 +162,7 @@ APP_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/auth \
 LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
   -H "Authorization: Bearer $APP_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"agent_name":"my-agent","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}' | jq -r '.launch_token')
+  -d '{"agent_name":"my-agent","orch_id":"orch-001","task_id":"task-001","allowed_scope":["read:data:*"],"max_ttl":300,"ttl":30}' | jq -r '.launch_token')
 
 # Agent receives the launch token and uses it to register
 ```
@@ -184,8 +186,6 @@ sig_b64 = base64.b64encode(signature).decode()
 
 reg = requests.post(f"{BROKER}/v1/register", json={
     "launch_token": launch_token,
-    "orch_id": "orch-001",
-    "task_id": "task-001",
     "public_key": pub_b64,
     "signature": sig_b64,
     "nonce": nonce_hex,
@@ -218,6 +218,22 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 ---
 
+### 400 at /v1/app/launch-tokens: "orch_id and task_id are required"
+
+**Cause:** The launch-token request is missing `orch_id` or `task_id`, or one of them is not a single path segment.
+
+**Fix:** Send both, using only letters, digits, dot, dash and underscore. The app names the orchestrator and task here; the agent gets those names when it registers.
+
+---
+
+### 403 at /v1/register: "orch_id or task_id differs from the launch token"
+
+**Cause:** The error code is `name_mismatch`. The agent sent an `orch_id` or `task_id` that is not the one in its launch token. The audit trail records `registration_policy_violation`.
+
+**Fix:** Leave `orch_id` and `task_id` out of the register request. The launch token is not used up, so you can retry with it while it is still valid (get a fresh nonce first). If the names themselves are wrong, have the app create a new launch token with the right ones.
+
+---
+
 ### 401 at /v1/token/renew after a revocation: "token verification failed"
 
 **Cause:** The answer does not say why a token was refused. If the operator's audit log shows `token_revoked_access` for your agent, your token was revoked at one of four levels:
@@ -239,8 +255,6 @@ sig_b64 = base64.b64encode(signature).decode()
 
 reg = requests.post(f"{BROKER}/v1/register", json={
     "launch_token": new_launch_token,
-    "orch_id": "orch-001",
-    "task_id": "task-001",
     "public_key": pub_b64,
     "signature": sig_b64,
     "nonce": nonce_hex,
@@ -249,7 +263,7 @@ reg = requests.post(f"{BROKER}/v1/register", json={
 new_token = reg.json()["access_token"]
 ```
 
-If the task or agent lineage was revoked, get a fresh launch token and choose the appropriate `orch_id` / `task_id` values for the new run.
+If the task or agent lineage was revoked, have the app create a fresh launch token with the appropriate `orch_id` / `task_id` values for the new run.
 
 ---
 
@@ -369,6 +383,7 @@ All broker error responses use the [RFC 7807](https://www.rfc-editor.org/rfc/rfc
 | `unauthorized` | 401 | Missing/invalid Bearer token, bad credentials, invalid launch token |
 | `invalid_key_proof` | 401 | Key proof (`DPoP` header) missing or invalid on renew, release or delegate. `/v1/token/validate` reports it in a 200 body with `valid: false` |
 | `scope_violation` | 403 | Requested scope exceeds allowed scope |
+| `name_mismatch` | 403 | `orch_id` or `task_id` sent at registration differs from the launch token's |
 | `insufficient_scope` | 403 | Token lacks required scope for this endpoint |
 | `not_found` | 404 | Agent or resource not found |
 | `rate_limited` | 429 | Rate limit exceeded |
@@ -572,7 +587,7 @@ go build -o bin/broker ./cmd/broker && ./bin/broker
 
 3. **If you want shorter-lived tokens (recommended for security), set a smaller `max_ttl` on the launch token.**
 
-   The agent token's lifetime comes from the launch token's `max_ttl` (set by the app when creating the launch token), clamped by `AA_MAX_TTL`. The `/v1/register` request has no TTL field — it only takes `launch_token`, `nonce`, `public_key`, `signature`, `orch_id`, `task_id`, and `requested_scope`. To cap a token at 5 minutes, create the launch token with `"max_ttl": 300`.
+   The agent token's lifetime comes from the launch token's `max_ttl` (set by the app when creating the launch token), clamped by `AA_MAX_TTL`. The `/v1/register` request has no TTL field — it only takes `launch_token`, `nonce`, `public_key`, `signature`, `requested_scope`, and optionally `orch_id` and `task_id`. To cap a token at 5 minutes, create the launch token with `"max_ttl": 300`.
 
    `max_ttl` cannot be above the app's `token_ttl`. If the launch token request answers 400 `"max_ttl must be between 1 and T seconds (the app's token_ttl)"`, send a `max_ttl` of `T` or less, or ask the operator to raise the app's limit with `awrit app update --id <app-id> --token-ttl N`.
 

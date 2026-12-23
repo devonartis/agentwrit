@@ -347,6 +347,8 @@ func createLaunchToken(t *testing.T, b *testBroker) string {
 	t.Helper()
 	body := jsonBody(t, map[string]any{
 		"agent_name":    "test-agent",
+		"orch_id":       "orch-1",
+		"task_id":       "task-1",
 		"allowed_scope": []string{"read:data:*", "write:data:*"},
 		"max_ttl":       300,
 		"ttl":           30,
@@ -403,8 +405,6 @@ func TestFullRegistrationFlow(t *testing.T) {
 		"nonce":           nonce,
 		"public_key":      base64.StdEncoding.EncodeToString(agentPub),
 		"signature":       base64.StdEncoding.EncodeToString(sig),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": []string{"read:data:*"},
 	})
 	regReq := httptest.NewRequest("POST", "/v1/register", regBody)
@@ -496,6 +496,8 @@ func TestRegister_AgentTokenWithinAppTokenTTL(t *testing.T) {
 
 	ltReq := httptest.NewRequest("POST", "/v1/app/launch-tokens", jsonBody(t, map[string]any{
 		"agent_name":    "test-agent",
+		"orch_id":       "orch-1",
+		"task_id":       "task-1",
 		"allowed_scope": []string{"read:data:*"},
 	}))
 	ltReq.Header.Set("Authorization", schemeFor(appToken)+appToken)
@@ -520,8 +522,6 @@ func TestRegister_AgentTokenWithinAppTokenTTL(t *testing.T) {
 		"nonce":           nonce,
 		"public_key":      base64.StdEncoding.EncodeToString(agentPub),
 		"signature":       base64.StdEncoding.EncodeToString(ed25519.Sign(agentPriv, nonceBytes)),
-		"orch_id":         "orch-n1",
-		"task_id":         "task-n1",
 		"requested_scope": []string{"read:data:*"},
 	})))
 	if regRR.Code != http.StatusOK {
@@ -652,8 +652,6 @@ func TestDelegateHTTP_Success(t *testing.T) {
 		"nonce":           nonce1,
 		"public_key":      base64.StdEncoding.EncodeToString(pub1),
 		"signature":       base64.StdEncoding.EncodeToString(sig1),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": []string{"read:data:*", "write:data:*"},
 	})
 	regReq1 := httptest.NewRequest("POST", "/v1/register", regBody1)
@@ -676,8 +674,6 @@ func TestDelegateHTTP_Success(t *testing.T) {
 		"nonce":           nonce2,
 		"public_key":      base64.StdEncoding.EncodeToString(pub2),
 		"signature":       base64.StdEncoding.EncodeToString(sig2),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": []string{"read:data:*"},
 	})
 	regReq2 := httptest.NewRequest("POST", "/v1/register", regBody2)
@@ -744,8 +740,6 @@ func TestRegister_BadNonce(t *testing.T) {
 		"nonce":           "bad-nonce-not-in-store",
 		"public_key":      base64.StdEncoding.EncodeToString(pub),
 		"signature":       base64.StdEncoding.EncodeToString([]byte("fake-sig")),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": []string{"read:data:*"},
 	})
 	req := httptest.NewRequest("POST", "/v1/register", regBody)
@@ -863,8 +857,6 @@ func TestRegister_NonceReplay(t *testing.T) {
 		"nonce":           nonce,
 		"public_key":      base64.StdEncoding.EncodeToString(pub),
 		"signature":       base64.StdEncoding.EncodeToString(sig),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": []string{"read:data:*"},
 	})
 	regReq := httptest.NewRequest("POST", "/v1/register", regBody)
@@ -882,8 +874,6 @@ func TestRegister_NonceReplay(t *testing.T) {
 		"nonce":           nonce,
 		"public_key":      base64.StdEncoding.EncodeToString(pub2),
 		"signature":       base64.StdEncoding.EncodeToString(sig2),
-		"orch_id":         "orch-1",
-		"task_id":         "task-2",
 		"requested_scope": []string{"read:data:*"},
 	})
 	replayReq := httptest.NewRequest("POST", "/v1/register", regBody2)
@@ -910,8 +900,6 @@ func TestRegister_LaunchTokenReplay(t *testing.T) {
 		"nonce":           nonce1,
 		"public_key":      base64.StdEncoding.EncodeToString(pub1),
 		"signature":       base64.StdEncoding.EncodeToString(sig1),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": []string{"read:data:*"},
 	})
 	regReq1 := httptest.NewRequest("POST", "/v1/register", regBody1)
@@ -930,8 +918,6 @@ func TestRegister_LaunchTokenReplay(t *testing.T) {
 		"nonce":           nonce2,
 		"public_key":      base64.StdEncoding.EncodeToString(pub2),
 		"signature":       base64.StdEncoding.EncodeToString(sig2),
-		"orch_id":         "orch-1",
-		"task_id":         "task-2",
 		"requested_scope": []string{"read:data:*"},
 	})
 	replayReq := httptest.NewRequest("POST", "/v1/register", regBody2)
@@ -959,8 +945,6 @@ func TestRegister_LaunchTokenReplayAnswerUnchangedAndAudited(t *testing.T) {
 			"nonce":           nonce,
 			"public_key":      base64.StdEncoding.EncodeToString(pub),
 			"signature":       base64.StdEncoding.EncodeToString(ed25519.Sign(priv, nb)),
-			"orch_id":         "orch-1",
-			"task_id":         task,
 			"requested_scope": []string{"read:data:*"},
 		})
 		return b.do(httptest.NewRequest("POST", "/v1/register", body))
@@ -1324,6 +1308,8 @@ func TestRegister_ScopeEscalation(t *testing.T) {
 	// Create a launch token that only allows read:data:*
 	body := jsonBody(t, map[string]any{
 		"agent_name":    "limited-agent",
+		"orch_id":       "orch-1",
+		"task_id":       "task-1",
 		"allowed_scope": []string{"read:data:*"},
 		"max_ttl":       300,
 		"ttl":           30,
@@ -1349,8 +1335,6 @@ func TestRegister_ScopeEscalation(t *testing.T) {
 		"nonce":           nonce,
 		"public_key":      base64.StdEncoding.EncodeToString(pub),
 		"signature":       base64.StdEncoding.EncodeToString(sig),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": []string{"write:data:*"},
 	})
 	regReq := httptest.NewRequest("POST", "/v1/register", regBody)
@@ -1381,8 +1365,6 @@ func registerAgentHTTP(t *testing.T, b *testBroker, _ string, scope []string) (a
 		"nonce":           nonce,
 		"public_key":      base64.StdEncoding.EncodeToString(pub),
 		"signature":       base64.StdEncoding.EncodeToString(sig),
-		"orch_id":         "orch-1",
-		"task_id":         "task-1",
 		"requested_scope": scope,
 	})
 	regReq := httptest.NewRequest("POST", "/v1/register", regBody)

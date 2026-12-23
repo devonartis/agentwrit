@@ -215,6 +215,8 @@ This is enforced in `AdminHdl.handleCreateLaunchToken` — every caller is an ap
 | Field | Purpose |
 |-------|---------|
 | `agent_name` | Human-readable label for the agent this token authorizes |
+| `orch_id` | Orchestrator name, set by the app (required); the agent gets it at registration |
+| `task_id` | Task name, set by the app (required); the agent gets it at registration |
 | `allowed_scope` | Scope ceiling — agent's requested scope must be a subset |
 | `max_ttl` | Maximum JWT lifetime the agent can get (seconds); never above the app's `token_ttl` |
 | `single_use` | Always true: consumed after one successful registration (`single_use:false` is refused with 400) |
@@ -233,7 +235,7 @@ sequenceDiagram
     participant Agent
     participant Broker
 
-    App->>Broker: Create launch token<br/>(allowed_scope, max_ttl, single_use)
+    App->>Broker: Create launch token<br/>(orch_id, task_id, allowed_scope,<br/>max_ttl, single_use)
     Broker-->>App: launch_token (64-hex)
 
     App->>Agent: Deliver launch token<br/>(env var, orchestrator, etc.)
@@ -267,8 +269,8 @@ sequenceDiagram
 |-------|----------------|---------------|
 | `sub` | `spiffe://{domain}/agent/{orchID}/{taskID}/{instanceID}` | Globally unique identity — encodes orchestrator, task, and instance |
 | `scope` | `["read:data:customers"]` | Exactly what this agent is allowed to do — subset of launch token's ceiling |
-| `task_id` | `"task-789"` | Which task this agent was created for — revocation target |
-| `orch_id` | `"orch-456"` | Which orchestrator launched this agent — traceability |
+| `task_id` | `"task-789"` | Which task this agent was created for, as named by the app in the launch token — revocation target |
+| `orch_id` | `"orch-456"` | Which orchestrator launched this agent, as named by the app in the launch token — traceability |
 | `jti` | `"a1b2c3d4..."` | Unique token ID — revocation target, prevents replay |
 | `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, which is at most the app's `token_ttl`; clamped by global MaxTTL and never later than `session_exp`) |
 | `sid` | `"9f2c4e7a..."` | The agent's session, started at registration. The same on every renewal, so one agent's renewals can be followed as one session |

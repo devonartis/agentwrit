@@ -93,6 +93,8 @@ LAUNCH_TOKEN=$(curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
   -H "Content-Type: application/json" \
   -d '{
     "agent_name": "demo-agent",
+    "orch_id": "my-orchestrator",
+    "task_id": "task-001",
     "allowed_scope": ["read:data:*"],
     "ttl": 30
   }' | jq -r '.launch_token')

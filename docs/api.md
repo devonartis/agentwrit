@@ -74,7 +74,7 @@ sequenceDiagram
     BR-->>App: {"access_token": "app-jwt"}
 
     Note over App,BR: 3. App creates launch token (app route)
-    App->>BR: POST /v1/app/launch-tokens<br/>Bearer: app-jwt<br/>{"agent_name", "allowed_scope", ...}
+    App->>BR: POST /v1/app/launch-tokens<br/>Bearer: app-jwt<br/>{"agent_name", "orch_id", "task_id",<br/>"allowed_scope", ...}
     BR-->>App: {"launch_token": "64-hex-chars"}
 
     Note over App,Agent: 4. App delivers launch token to agent
@@ -82,7 +82,7 @@ sequenceDiagram
     Note over Agent,BR: 5. Agent registers
     Agent->>BR: GET /v1/challenge
     BR-->>Agent: {"nonce": "64-hex-chars"}
-    Agent->>BR: POST /v1/register<br/>{"launch_token", "nonce", "public_key",<br/>"signature", "orch_id", "task_id", "requested_scope"}
+    Agent->>BR: POST /v1/register<br/>{"launch_token", "nonce", "public_key",<br/>"signature", "requested_scope"}
     BR-->>Agent: {"access_token": "agent-jwt", "agent_id"}
 ```
 
@@ -325,9 +325,11 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 | `nonce` | string | Yes | Nonce from GET /v1/challenge |
 | `public_key` | string | Yes | Base64-encoded Ed25519 public key (32 bytes) |
 | `signature` | string | Yes | Base64-encoded Ed25519 signature of nonce bytes |
-| `orch_id` | string | Yes | Orchestration identifier |
-| `task_id` | string | Yes | Task identifier |
+| `orch_id` | string | No | Comes from the launch token. If sent, it must equal the launch token's `orch_id` |
+| `task_id` | string | No | Comes from the launch token. If sent, it must equal the launch token's `task_id` |
 | `requested_scope` | string[] | Yes | Scopes to request (must be subset of launch token's allowed_scope) |
+
+The app names the orchestrator and task when it creates the launch token. The agent's ID, token and audit entries carry those names.
 
 **Response 200:**
 
@@ -344,6 +346,7 @@ Register an agent via challenge-response. The agent must have obtained a nonce f
 | 400 | `invalid_request` | Malformed JSON or missing required fields |
 | 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key. A launch token that was already used, presented again before or after it expired, is also recorded in the audit trail as `launch_token_reused` |
 | 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
+| 403 | `name_mismatch` | `orch_id` or `task_id` was sent and differs from the launch token's. Detail: `"orch_id or task_id differs from the launch token"`. The launch token is not used up; audited as `registration_policy_violation`, outcome `denied` |
 | 500 | `internal_error` | Unexpected failure |
 
 ```bash
@@ -354,8 +357,6 @@ curl -X POST http://localhost:8080/v1/register \
     "nonce": "deadbeef...64chars",
     "public_key": "base64EncodedEd25519PubKey==",
     "signature": "base64EncodedSignatureOfNonceBytes==",
-    "orch_id": "my-orchestrator",
-    "task_id": "task-001",
     "requested_scope": ["read:data:*"]
   }'
 ```
@@ -596,6 +597,8 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | Field | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `agent_name` | string | Yes | -- | Name of the agent this token is for |
+| `orch_id` | string | Yes | -- | Orchestrator name the agent will carry. 1 to 128 letters, digits, dot, dash or underscore |
+| `task_id` | string | Yes | -- | Task name the agent will carry, same format. Task-level revocation targets it |
 | `allowed_scope` | string[] | Yes | -- | Scope ceiling for the agent |
 | `max_ttl` | int | No | 300, or the app's `token_ttl` if that is lower | Longest agent token this launch token can give, in seconds: 1 to the app's `token_ttl`. `0`, a negative value or one above `token_ttl` is refused with 400 |
 | `single_use` | bool | No | true | Launch tokens are always single use: consumed by the first successful registration. Only `true` is accepted; `false` is refused with 400. |
@@ -617,6 +620,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | Status | Type | Condition |
 |---|---|---|
 | 400 | `invalid_request` | Missing `agent_name` or empty `allowed_scope` |
+| 400 | `invalid_request` | `orch_id` or `task_id` missing or not one path segment. Detail: `"orch_id and task_id are required: 1 to 128 letters, digits, dot, dash or underscore"` |
 | 400 | `invalid_request` | `ttl` outside 1 to 30. Detail: `"ttl must be between 1 and 30 seconds"` |
 | 400 | `invalid_request` | `single_use` is `false`. Detail: `"launch tokens are single use; single_use:false is not allowed"` |
 | 400 | `invalid_request` | `max_ttl` below 1 or above the app's `token_ttl`. Detail: `"max_ttl must be between 1 and T seconds (the app's token_ttl)"`, where `T` is the app's `token_ttl` |
@@ -633,6 +637,8 @@ curl -X POST http://localhost:8080/v1/app/launch-tokens \
   -H "Content-Type: application/json" \
   -d '{
     "agent_name": "data-reader",
+    "orch_id": "my-orchestrator",
+    "task_id": "task-001",
     "allowed_scope": ["read:data:*"],
     "max_ttl": 300,
     "ttl": 30
@@ -1159,6 +1165,7 @@ base64url({"alg":"EdDSA","typ":"JWT"}).base64url(claims).base64url(ed25519_signa
 | `invalid_request` | 400 | Malformed JSON, missing required fields, invalid scope format, invalid TTL |
 | `unauthorized` | 401 | Bad credentials, invalid/expired/consumed token or launch token. With `error_code` `invalid_key_proof` and header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`: the [key proof](#key-proof-dpop-header) on renew, release or delegate is missing or invalid |
 | `scope_violation` | 403 | Requested scope exceeds allowed scope |
+| `name_mismatch` | 403 | `orch_id` or `task_id` sent at registration differs from the launch token's |
 | `insufficient_scope` | 403 | Bearer token lacks required scope for endpoint |
 | `not_found` | 404 | Agent or resource not found |
 | `internal_error` | 500 | Unexpected server failure |

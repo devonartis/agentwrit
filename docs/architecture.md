@@ -186,12 +186,13 @@ sequenceDiagram
 
     Note over A: Sign hex-decoded nonce bytes<br/>with Ed25519 private key
 
-    A->>RH: POST /v1/register {launch_token, nonce,<br/>public_key, signature, orch_id, task_id, requested_scope}
+    A->>RH: POST /v1/register {launch_token, nonce,<br/>public_key, signature, requested_scope}
     RH->>ID: Register(req)
 
     ID->>ID: 1. Validate required fields
     ID->>S: 2. GetLaunchToken(token)
-    S-->>ID: LaunchTokenRecord (scope ceiling, policy)
+    S-->>ID: LaunchTokenRecord (scope ceiling, policy, orch_id, task_id)
+    Note over ID: orch_id/task_id come from the record.<br/>A different value in the request is refused.
     ID->>ID: 3. ScopeIsSubset(requested, allowed)
     Note over ID: Scope check BEFORE token consumption
     ID->>S: 4. ConsumeNonce(nonce)

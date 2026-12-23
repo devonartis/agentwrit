@@ -44,6 +44,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://broker.internal.company.com")
+# Your app creates the launch token and names the orchestrator and task in it
+# (orch_id, task_id), so the agent does not send them when it registers.
 LAUNCH_TOKEN = os.environ.get("AGENTWRIT_LAUNCH_TOKEN")
 
 # 1. Generate Ed25519 keypair
@@ -64,8 +66,6 @@ sig_b64 = base64.b64encode(signature).decode()
 # 4. Register with broker
 reg = requests.post(f"{BROKER}/v1/register", json={
     "launch_token": LAUNCH_TOKEN,
-    "orch_id": "orch-001",
-    "task_id": "task-001",
     "public_key": pub_b64,
     "signature": sig_b64,
     "nonce": nonce_hex,
@@ -122,6 +122,7 @@ func main() {
 	if broker == "" {
 		broker = "https://broker.internal.company.com"
 	}
+	// The app named the orchestrator and task when it created this launch token.
 	launchToken := os.Getenv("AGENTWRIT_LAUNCH_TOKEN")
 	if launchToken == "" {
 		panic("AGENTWRIT_LAUNCH_TOKEN is required")
@@ -160,8 +161,6 @@ func main() {
 		"nonce":           challenge.Nonce,
 		"public_key":      pubB64,
 		"signature":       sigB64,
-		"orch_id":         "orch-001",
-		"task_id":         "task-001",
 		"requested_scope": []string{"read:data:*"},
 	}
 	body, err := json.Marshal(payload)
@@ -201,11 +200,11 @@ sequenceDiagram
     App->>B: GET /v1/challenge
     B-->>App: nonce (hex, 30s TTL)
     App->>App: Sign bytes.fromhex(nonce)
-    App->>B: POST /v1/register<br/>{"launch_token", "nonce", "public_key", "signature", "orch_id", "task_id", "requested_scope"}
+    App->>B: POST /v1/register<br/>{"launch_token", "nonce", "public_key", "signature", "requested_scope"}
     B-->>App: {"access_token", "agent_id", "expires_in"}
 ```
 
-You interact directly with the broker. The launch token authorizes registration, and the signed nonce proves you hold the private key.
+You interact directly with the broker. The launch token authorizes registration and carries the orchestrator and task names your app chose, and the signed nonce proves you hold the private key. You may still send `orch_id` and `task_id` at registration, but each must equal the launch token's, or the broker answers 403 `name_mismatch`.
 
 ---
 
@@ -659,6 +658,8 @@ function hexToBytes(hex: string): Uint8Array {
   return out;
 }
 
+// The app named the orchestrator and task when it created LAUNCH_TOKEN.
+
 // 1. Generate Ed25519 keypair
 const kp = nacl.sign.keyPair();
 const pubB64 = b64(kp.publicKey);
@@ -679,8 +680,6 @@ const regResp = await fetch(`${BROKER}/v1/register`, {
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify({
     launch_token: LAUNCH_TOKEN,
-    orch_id: "orch-001",
-    task_id: "task-001",
     public_key: pubB64,
     signature: sigB64,
     nonce: nonce,
@@ -781,8 +780,6 @@ If your launch token specifies `allowed_scope: ["read:data:*"]` and you request 
 # This will fail if your launch token only allows ["read:data:*"]
 reg = requests.post(f"{BROKER}/v1/register", json={
     "launch_token": LAUNCH_TOKEN,
-    "orch_id": "orch-001",
-    "task_id": "task-001",
     "public_key": pub_b64,
     "signature": sig_b64,
     "nonce": nonce_hex,

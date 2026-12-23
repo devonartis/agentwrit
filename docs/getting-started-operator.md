@@ -407,14 +407,14 @@ sequenceDiagram
     Op->>App: Give client_id and client_secret to the app
     App->>B: POST /v1/app/auth<br/>{client_id, client_secret}
     B-->>App: {access_token}
-    App->>B: POST /v1/app/launch-tokens<br/>Bearer: app_token
+    App->>B: POST /v1/app/launch-tokens<br/>Bearer: app_token<br/>{agent_name, orch_id, task_id, allowed_scope}
     B-->>App: {launch_token, policy}
     App->>A: Hand launch_token to agent
 
     Note over A,B: Step 4: Agent Registers
     A->>B: GET /v1/challenge
     B-->>A: {nonce}
-    A->>B: POST /v1/register<br/>{launch_token, nonce, public_key,<br/>signature, orch_id, task_id, requested_scope}
+    A->>B: POST /v1/register<br/>{launch_token, nonce, public_key,<br/>signature, requested_scope}
     B-->>A: {agent_id, access_token, expires_in}
 ```
 
@@ -467,6 +467,8 @@ curl -s -X POST http://localhost:8080/v1/app/launch-tokens \
   -H "Authorization: Bearer $APP_TOKEN" \
   -d '{
     "agent_name": "data-processor",
+    "orch_id": "data-pipeline",
+    "task_id": "task-001",
     "allowed_scope": ["read:data:*", "write:data:*"],
     "max_ttl": 300,
     "single_use": true,
@@ -492,6 +494,8 @@ Launch token fields:
 | Field | Description |
 |-------|-------------|
 | `agent_name` | Descriptive label stored with the launch token for operator context and auditability. |
+| `orch_id` | Required. The orchestrator the app is launching this agent from. One path segment: letters, digits, dot, dash or underscore. |
+| `task_id` | Required. The task this agent is for, same format. The agent's ID, token and audit entries carry both names, and task-level revocation targets `task_id`. |
 | `allowed_scope` | Maximum scopes the agent can request during registration. |
 | `max_ttl` | Maximum token TTL (seconds) the agent can request, at most the app's `token_ttl`. Default: 300, or `token_ttl` if lower. |
 | `single_use` | Launch tokens are always single use: consumed by the first successful registration. Omit it or send `true`; `false` is refused with 400. |

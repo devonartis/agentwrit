@@ -41,6 +41,8 @@ Register an agent with the broker using a launch token. The launch token is crea
 
 **What's happening:** The registration flow is challenge-response based. You request a challenge nonce from the broker, generate an Ed25519 key pair, sign the hex-decoded nonce bytes with your private key, and submit the signature plus your base64-encoded public key. The broker validates the Ed25519 signature and issues your agent an access token.
 
+The app that creates the launch token sets `orch_id` and `task_id` (see [Create Launch Tokens](#create-launch-tokens)), so the agent does not send them.
+
 **Python example:**
 
 ```python
@@ -52,7 +54,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 BROKER = "http://localhost:8080"
 
-def register_agent(broker, launch_token, orch_id, task_id, requested_scope):
+def register_agent(broker, launch_token, requested_scope):
     """Register an agent with the broker using Ed25519 challenge-response."""
     # Step 1: Generate an Ed25519 key pair
     private_key = Ed25519PrivateKey.generate()
@@ -75,8 +77,6 @@ def register_agent(broker, launch_token, orch_id, task_id, requested_scope):
         "nonce": nonce,
         "public_key": public_key_b64,
         "signature": signature_b64,
-        "orch_id": orch_id,
-        "task_id": task_id,
         "requested_scope": requested_scope,
     })
     reg_resp.raise_for_status()
@@ -88,9 +88,7 @@ def register_agent(broker, launch_token, orch_id, task_id, requested_scope):
 try:
     data, private_key = register_agent(
         BROKER,
-        launch_token="launch_token_from_operator",
-        orch_id="orch-pipeline-001",
-        task_id="task-analyze-q4",
+        launch_token="launch_token_from_your_app",  # it names the orchestrator and task
         requested_scope=["read:data:*"],
     )
 
@@ -122,6 +120,7 @@ except requests.exceptions.HTTPError as e:
 | 400 | Invalid request (malformed JSON, missing fields, invalid signature) | Check payload syntax; ensure signature is correct |
 | 401 | Launch token invalid or expired | Create a fresh launch token from your app |
 | 403 | Requested scope exceeds launch token policy | Ask your operator to widen the app's ceiling and have the app create a wider launch token, or narrow `requested_scope` |
+| 403 | `name_mismatch`: `orch_id` or `task_id` differs from the launch token | Leave both out of the request. The launch token is not used up |
 
 ---
 
@@ -667,8 +666,9 @@ class TokenManager {
 const registerFreshToken = async (): Promise<TokenData & { privateKey: KeyObject }> => {
   // This callback needs a fresh launch token each time (launch tokens are
   // single use). registerAgent must return the token and the private key it
-  // registered with: renewal proves that key.
-  return registerAgent(BROKER, getLaunchToken(), "orch-001", "task-001", ["read:data:*"]);
+  // registered with: renewal proves that key. The launch token names the
+  // orchestrator and task.
+  return registerAgent(BROKER, getLaunchToken(), ["read:data:*"]);
 };
 
 const manager = new TokenManager(BROKER, registerFreshToken);
@@ -958,21 +958,19 @@ from functools import wraps
 
 BROKER = "http://localhost:8080"
 
-def acquire_token(broker, launch_token_provider, orch_id, task_id, requested_scope):
+def acquire_token(broker, launch_token_provider, requested_scope):
     """Acquire a fresh token by re-running the full registration flow."""
     launch_token = launch_token_provider()
     data, _private_key = register_agent(
         broker,
         launch_token=launch_token,
-        orch_id=orch_id,
-        task_id=task_id,
         requested_scope=requested_scope,
     )
     # This example only calls resource servers, so the key is not kept;
     # keep it if the agent will renew, release or delegate.
     return data
 
-def handle_token_expiration(broker_url, launch_token_provider, orch_id, task_id, scope):
+def handle_token_expiration(broker_url, launch_token_provider, scope):
     """Decorator: handle token expiration and retry requests."""
     def decorator(func):
         @wraps(func)
@@ -983,8 +981,6 @@ def handle_token_expiration(broker_url, launch_token_provider, orch_id, task_id,
                 token_data = acquire_token(
                     broker_url,
                     launch_token_provider,
-                    orch_id,
-                    task_id,
                     scope,
                 )
                 token = token_data["access_token"]
@@ -1002,8 +998,6 @@ def handle_token_expiration(broker_url, launch_token_provider, orch_id, task_id,
                             token_data = acquire_token(
                                 broker_url,
                                 launch_token_provider,
-                                orch_id,
-                                task_id,
                                 scope,
                             )
                             kwargs["token"] = token_data["access_token"]
@@ -1017,13 +1011,12 @@ def handle_token_expiration(broker_url, launch_token_provider, orch_id, task_id,
 def get_launch_token():
     # Replace this with your operator/app callback if launch tokens are
     # single-use and must be reissued before every re-registration.
+    # The app sets orch_id and task_id on each launch token it issues.
     return os.environ["AGENTWRIT_LAUNCH_TOKEN"]
 
 @handle_token_expiration(
     BROKER,
     get_launch_token,
-    "orch-pipeline-001",
-    "task-analyze-q4",
     ["read:data:*"],
 )
 def make_api_call(endpoint, token):
@@ -1300,6 +1293,8 @@ RESPONSE=$(curl -s -X POST "$BROKER/v1/app/launch-tokens" \
   -H "Authorization: Bearer $APP_TOKEN" \
   -d '{
     "agent_name": "data-processor",
+    "orch_id": "orch-001",
+    "task_id": "task-analyze-q4",
     "allowed_scope": ["read:data:*"],
     "max_ttl": 300,
     "single_use": true,
@@ -1335,7 +1330,8 @@ from datetime import datetime
 
 BROKER = "http://localhost:8080"
 
-def create_launch_token(broker, app_token, agent_name, allowed_scope, max_ttl, ttl=30):
+def create_launch_token(broker, app_token, agent_name, orch_id, task_id,
+                        allowed_scope, max_ttl, ttl=30):
     """Create a launch token for one agent's registration (single use, ttl 1-30 s)."""
     resp = requests.post(
         f"{broker}/v1/app/launch-tokens",
@@ -1345,6 +1341,8 @@ def create_launch_token(broker, app_token, agent_name, allowed_scope, max_ttl, t
         },
         json={
             "agent_name": agent_name,
+            "orch_id": orch_id,
+            "task_id": task_id,
             "allowed_scope": allowed_scope,
             "max_ttl": max_ttl,
             "ttl": ttl,
@@ -1365,6 +1363,8 @@ try:
         BROKER,
         app_token="<app_token>",
         agent_name="data-processor",
+        orch_id="orch-001",
+        task_id="task-analyze-q4",
         allowed_scope=["read:data:*"],
         max_ttl=300,
         ttl=30
@@ -1390,6 +1390,8 @@ except requests.exceptions.RequestException as e:
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `agent_name` | string | Yes | Agent identifier |
+| `orch_id` | string | Yes | Orchestrator name the agent will carry. One path segment: letters, digits, dot, dash or underscore |
+| `task_id` | string | Yes | Task name the agent will carry, same format. Task-level revocation targets it |
 | `allowed_scope` | string[] | Yes | Maximum scope agents can request (principle of least privilege) |
 | `max_ttl` | int | No | Maximum agent token lifetime in seconds, 1 to the app's `token_ttl` (default 300, or `token_ttl` if lower) |
 | `single_use` | boolean | No | Always single use: the first successful registration consumes the token. Omit it or send `true`; `false` is refused with 400. |
@@ -1410,7 +1412,7 @@ except requests.exceptions.RequestException as e:
 
 | Status | Meaning | Action |
 |--------|---------|--------|
-| 400 | Invalid policy (e.g., empty allowed_scope) | Verify `allowed_scope` is not empty and contains valid scope strings |
+| 400 | Invalid policy (e.g., empty allowed_scope, or a missing `orch_id` / `task_id`) | Verify `allowed_scope` is not empty and contains valid scope strings, and that `orch_id` and `task_id` are each letters, digits, dot, dash or underscore |
 | 401 | App token invalid or expired | Sign in again with `POST /v1/app/auth` and get a fresh app token |
 | 403 | Policy violates constraints | Check that `allowed_scope` is inside the app's scope ceiling and holds no `admin:` or `app:` scope |
 
@@ -1974,6 +1976,8 @@ curl -s -X POST "$BROKER/v1/app/launch-tokens" \
   -H "Authorization: Bearer $APP_TOKEN" \
   -d '{
     "agent_name": "processor-1",
+    "orch_id": "orch-001",
+    "task_id": "task-001",
     "allowed_scope": ["read:data:*"],
     "ttl": 30
   }' | python3 -m json.tool

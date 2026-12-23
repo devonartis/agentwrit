@@ -64,7 +64,9 @@ paths:
         Ed25519 private key, and the base64-encoded public key. On success the
         broker generates a SPIFFE ID and issues a scoped JWT token. Requesting an
         admin: or app: scope is refused with 403 scope_violation, and the launch
-        token is not used up.
+        token is not used up. The agent's ID, token and audit entries carry the
+        launch token's orch_id and task_id; sending a different value for either
+        is refused with 403 name_mismatch, and the launch token is not used up.
       operationId: registerAgent
       requestBody:
         required: true
@@ -386,7 +388,8 @@ paths:
         in December 2026 and answers 404), and admin: or app: scopes can never
         be put in a launch token (403 forbidden), even if a stored ceiling holds one.
         A launch token lives at most 30 seconds and works once: a ttl outside 1 to 30,
-        or single_use false, is refused with 400 invalid_request. So is a max_ttl below
+        or single_use false, is refused with 400 invalid_request. So is a request
+        without a usable orch_id and task_id, and a max_ttl below
         1 or above the app's token_ttl ("max_ttl must be between 1 and T seconds (the
         app's token_ttl)"), and every request from an app that has no token_ttl stored.
       operationId: createLaunchTokenApp
@@ -727,7 +730,7 @@ components:
 
     RegisterRequest:
       type: object
-      required: [launch_token, nonce, public_key, signature, orch_id, task_id, requested_scope]
+      required: [launch_token, nonce, public_key, signature, requested_scope]
       properties:
         launch_token:
           type: string
@@ -743,10 +746,14 @@ components:
           description: Base64-encoded Ed25519 signature of the hex-decoded nonce bytes
         orch_id:
           type: string
-          description: Orchestrator identifier
+          description: >
+            Optional. The name comes from the launch token; if sent, it must equal
+            the launch token's orch_id (otherwise 403 name_mismatch).
         task_id:
           type: string
-          description: Task identifier
+          description: >
+            Optional. The name comes from the launch token; if sent, it must equal
+            the launch token's task_id (otherwise 403 name_mismatch).
         requested_scope:
           type: array
           items:
@@ -1087,11 +1094,25 @@ components:
 
     CreateLaunchTokenRequest:
       type: object
-      required: [agent_name, allowed_scope]
+      required: [agent_name, orch_id, task_id, allowed_scope]
       properties:
         agent_name:
           type: string
           description: Logical name for the agent
+        orch_id:
+          type: string
+          pattern: "^[a-zA-Z0-9._-]+$"
+          maxLength: 128
+          description: >
+            Orchestrator name the agent will carry. One path segment: letters,
+            digits, dot, dash or underscore (not "." or "..").
+        task_id:
+          type: string
+          pattern: "^[a-zA-Z0-9._-]+$"
+          maxLength: 128
+          description: >
+            Task name the agent will carry, same format as orch_id. Task-level
+            revocation targets it.
         allowed_scope:
           type: array
           items:

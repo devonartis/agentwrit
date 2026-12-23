@@ -115,6 +115,8 @@ spiffe://{trust_domain}/agent/{orchestration_id}/{task_id}/{instance_id}
 
 For example: `spiffe://agentwrit.local/agent/orch-456/task-789/a1b2c3d4`
 
+**Who names a task:** the app, not the agent. The app sets `orch_id` and `task_id` when it creates the launch token (both required; each one path segment of up to 128 letters, digits, dot, dash or underscore). The agent that registers with that token gets those names in its SPIFFE ID, its token and its audit entries. It may repeat them in the register request, but a different value is refused with 403 `name_mismatch` and the launch token is not used up. The broker generates the instance ID.
+
 This identity is globally unique per agent instance, includes task context and orchestration lineage, is cryptographically bound to the agent's Ed25519 key pair, and cannot be forged or transferred between agents.
 
 ```mermaid
@@ -127,9 +129,9 @@ sequenceDiagram
 
     Note over Agent: Sign nonce bytes<br/>with Ed25519 private key
 
-    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, orch_id, task_id, requested_scope }
+    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, requested_scope }
 
-    Note over Broker: 1. Validate fields<br/>2. Check launch token<br/>3. Verify scope subset<br/>4. Consume nonce (one-time)<br/>5. Validate Ed25519 public key<br/>6. Verify nonce signature<br/>7. Consume launch token<br/>8. Generate SPIFFE ID<br/>9. Issue JWT token<br/>10. Persist agent record
+    Note over Broker: 1. Validate fields<br/>2. Check launch token and names<br/>3. Verify scope subset<br/>4. Consume nonce (one-time)<br/>5. Validate Ed25519 public key<br/>6. Verify nonce signature<br/>7. Consume launch token<br/>8. Generate SPIFFE ID<br/>9. Issue JWT token<br/>10. Persist agent record
 
     Broker-->>Agent: { agent_id: "spiffe://...", access_token: "jwt", expires_in: 300 }
 ```
@@ -538,7 +540,7 @@ Traditional approaches provision a long-lived API key or certificate that agents
 AgentWrit solves this with **single-use launch tokens**:
 
 1. An operator authenticates with the broker using `AA_ADMIN_SECRET` and registers an app with a scope ceiling
-2. The app signs in and creates a launch token inside that ceiling, with a short TTL
+2. The app signs in and creates a launch token inside that ceiling, naming the orchestrator and task, with a short TTL
 3. The launch token is delivered to the agent (or its orchestrator)
 4. The agent uses the launch token exactly once during registration
 5. The launch token is consumed and can never be reused; any later attempt to use it is refused and recorded in the audit trail as `launch_token_reused`, naming the app it belonged to
@@ -559,7 +561,7 @@ sequenceDiagram
     App->>Broker: POST /v1/app/auth<br/>{ client_id, client_secret }
     Broker-->>App: { access_token: "app-jwt" }
 
-    App->>Broker: POST /v1/app/launch-tokens<br/>{ agent_name, allowed_scope,<br/>max_ttl: 300, single_use: true, ttl: 30 }
+    App->>Broker: POST /v1/app/launch-tokens<br/>{ agent_name, orch_id, task_id,<br/>allowed_scope, max_ttl: 300, single_use: true, ttl: 30 }
     Broker-->>App: { launch_token: "64-char-hex",<br/>expires_at: "30 seconds from now" }
 
     Note over App: Deliver launch token<br/>to agent or orchestrator
@@ -569,7 +571,7 @@ sequenceDiagram
     Agent->>Broker: GET /v1/challenge
     Broker-->>Agent: { nonce }
 
-    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, orch_id, task_id, requested_scope }
+    Agent->>Broker: POST /v1/register<br/>{ launch_token, nonce, public_key,<br/>signature, requested_scope }
     Note over Broker: Launch token consumed.<br/>Cannot be reused.
     Broker-->>Agent: { agent_id, access_token, expires_in }
 

@@ -95,7 +95,7 @@ fi
 LT_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/app/launch-tokens" \
   -H "Authorization: Bearer ${APP_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d '{"agent_name":"l2b-test-agent","allowed_scope":["read:data:*"],"max_ttl":300}')
+  -d '{"agent_name":"l2b-test-agent","orch_id":"l2b-orch","task_id":"l2b-task","allowed_scope":["read:data:*"],"max_ttl":300}')
 LAUNCH_TOKEN=$(echo "$LT_RESP" | jq -r .launch_token)
 if [ -z "$LAUNCH_TOKEN" ] || [ "$LAUNCH_TOKEN" = "null" ]; then
   echo "FATAL: Could not create launch token. Response: $LT_RESP"
@@ -178,7 +178,7 @@ section "S2: Validate generic error on revoked token (H3)"
 LT2_RESP=$(curl -sf -X POST "${BROKER_URL}/v1/app/launch-tokens" \
   -H "Authorization: Bearer ${APP_TOKEN}" \
   -H "Content-Type: application/json" \
-  -d '{"agent_name":"l2b-revoke-agent","allowed_scope":["read:data:*"],"max_ttl":300}')
+  -d '{"agent_name":"l2b-revoke-agent","orch_id":"l2b-rev-orch","task_id":"l2b-rev-task","allowed_scope":["read:data:*"],"max_ttl":300}')
 LT2=$(echo "$LT2_RESP" | jq -r .launch_token)
 CHALLENGE2_RESP=$(curl -sf "${BROKER_URL}/v1/challenge")
 NONCE2=$(echo "$CHALLENGE2_RESP" | jq -r .nonce)
