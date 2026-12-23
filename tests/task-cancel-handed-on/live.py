@@ -210,7 +210,7 @@ def stories():
     all_refused()
 
     table("T4 [ACCEPTANCE]: nobody hands access to the cancelled task", "The lead",
-          "Otherwise the cancelled task would be back inside a second later.")
+          "Otherwise the first agent would be told yes, and count on a helper whose access never works.")
 
     def hand_on_refused(who, to, label):
         status, body = who.hand_on(to)
