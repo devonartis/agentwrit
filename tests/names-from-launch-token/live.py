@@ -27,6 +27,8 @@ BROKER = f"http://127.0.0.1:{PORT}"
 LOCAL = f"http://127.0.0.1:{8080 if MODE == 'container' else PORT}"  # the port the broker listens on
 SERVICE = "http://127.0.0.1:18086/reports"
 WORK = Path(tempfile.mkdtemp(prefix="names-"))
+RUN = secrets.token_hex(3)  # a container keeps its database, so each run needs its own tasks
+NEWS, MONTH, BACKUP = f"newsletter-{RUN}", f"month-end-{RUN}", f"backup-{RUN}"
 SECRET = secrets.token_urlsafe(32)
 ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "AACTL_BROKER_URL": BROKER,
        "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": ""}
@@ -150,27 +152,27 @@ def stories():
     app = auth["access_token"]
 
     table("S1: the app names the task", "App and its agent", "Work must be filed under the task the app chose.")
-    status, lt = launch(app, "finance", "month-end")
+    status, lt = launch(app, "finance", MONTH)
     check("app creates a launch token naming orchestrator and task", 201, status)
     a = Agent()
     status, _ = a.register(lt["launch_token"])
     check("agent signs up sending no names", 200, status)
-    check("agent ID carries the app's names", True, "/agent/finance/month-end/" in a.id)
+    check("agent ID carries the app's names", True, f"/agent/finance/{MONTH}/" in a.id)
     check("audit entries are filed under the app's task", True,
-          any(e.get("agent_id") == a.id for e in events("month-end")))
+          any(e.get("agent_id") == a.id for e in events(MONTH)))
 
     table("S2: an agent claims another task", "Agent that lies about its task",
           "If this is accepted, one agent can put its actions on another team's record.")
-    status, lt = launch(app, "marketing", "newsletter")
+    status, lt = launch(app, "marketing", NEWS)
     b = Agent()
-    for label, claimed in (("another task", {"task_id": "month-end"}), ("another orchestrator", {"orch_id": "finance"})):
+    for label, claimed in (("another task", {"task_id": MONTH}), ("another orchestrator", {"orch_id": "finance"})):
         status, body = b.register(lt["launch_token"], **claimed)
         check(f"claims {label}", "403 name_mismatch", f"{status} {body.get('error_code')}")
         check(f"gets no token ({label})", "", b.token)
-    denied = [e for e in events("newsletter") if e.get("outcome") == "denied"]
+    denied = [e for e in events(NEWS) if e.get("outcome") == "denied"]
     check("both refusals are on the record, under the app's task", 2, len(denied))
     check("nothing new filed under the claimed task", 0,
-          len([e for e in events("month-end") if e.get("outcome") == "denied"]))
+          len([e for e in events(MONTH) if e.get("outcome") == "denied"]))
     status, _ = b.register(lt["launch_token"])
     check("the same launch token still works afterwards", 200, status)
 
@@ -183,19 +185,19 @@ def stories():
     table("S5: an outside service", "A separate service that trusts the broker",
           "The service must see the task the app chose.")
     status, body = a.at_service()
-    check("service accepts the first agent and sees its task", "200 finance month-end", f"{status} {body.get('orch')} {body.get('task')}")
+    check("service accepts the first agent and sees its task", f"200 finance {MONTH}", f"{status} {body.get('orch')} {body.get('task')}")
     status, body = b.at_service()
-    check("service sees the second agent's task, not the one it claimed", "200 marketing newsletter",
+    check("service sees the second agent's task, not the one it claimed", f"200 marketing {NEWS}",
           f"{status} {body.get('orch')} {body.get('task')}")
 
     table("S4: the operator cancels one task", "Operator", "Cancelling a task must hit that task only.")
-    awrit("revoke", "--level", "task", "--target", "newsletter")
+    awrit("revoke", "--level", "task", "--target", NEWS)
     check("agent on the cancelled task", 401, b.at_service()[0])
     check("agent on the other task keeps working", 200, a.at_service()[0])
 
     table("S6: a client that still sends the names", "Older agent code", "Honest clients must not break.")
-    status, lt = launch(app, "ops", "backup")
-    status, _ = Agent().register(lt["launch_token"], orch_id="ops", task_id="backup")
+    status, lt = launch(app, "ops", BACKUP)
+    status, _ = Agent().register(lt["launch_token"], orch_id="ops", task_id=BACKUP)
     check("signs up sending matching names", 200, status)
 
 
