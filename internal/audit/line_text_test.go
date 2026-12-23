@@ -68,8 +68,8 @@ func TestRecord_SecretWordInCallerValueKeepsTheLine(t *testing.T) {
 			`agent="password=***REDACTED***" scope=["read:x:y z"] app_id=a`},
 		{"permission named secret", "registered with scope [read:secret:x] app_id=a",
 			"registered with scope [read:secret:x] app_id=a"},
-		{"bare value", "client_secret=abc123 app_id=a", "client_secret=***REDACTED*** app_id=a"},
-		{"quoted value after key", `password="my long value" app_id=a`, `password=***REDACTED*** app_id=a`},
+		{"bare value", "client_secret=abc123 app_id=a", "client_secret=***REDACTED***"},
+		{"quoted value after key", `password="my long value" app_id=a`, `password=***REDACTED***`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

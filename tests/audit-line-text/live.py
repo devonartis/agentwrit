@@ -287,12 +287,41 @@ def stories():
           all(re.fullmatch(r"evt-\d{6}", i) for i in ids) and bool(ids) and ids == [f"evt-{int(ids[0][4:]) + i:06d}" for i in range(len(ids))])
     shown(*found)
 
+    say("\nThe operator's table, where the target of a cancel is shown in the AGENT ID column:")
+    steps()
+    targets = ["t1  success  admin authenticated as admin", "a\u3164\u115f\u2800b"]
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 1))
+    time.sleep(2)
+    for t in targets:
+        awrit("revoke", "--level", "task", "--target", t)
+    table_rows = subprocess.check_output(["./bin/awrit", "audit", "events", "--event-type", "token_revoked", "--since", since],
+                                         env=ENV, text=True, stderr=subprocess.DEVNULL).strip("\n").split("\n")[1:]
+    check("cancel entries in the table", 2, len(table_rows))
+    check("chosen words outside quotes in those rows", False,
+          any("authenticated" in quoted_parts_removed(r) for r in table_rows))
+    check("invisible characters are written as escapes", True, all(r.isascii() for r in table_rows))
+    for t in targets:
+        found = json.loads(awrit("audit", "events", "--agent-id", t))["events"]
+        check("the stored agent id is unchanged and the filter still finds it", True,
+              bool(found) and all(e["agent_id"] == t for e in found))
+    say("\n```")
+    for r in table_rows:
+        say(r)
+    say("```")
+
     table("S4 [ACCEPTANCE]: a name with a word the secret hider looks for", "An app; operator reading the log",
           "A name must not be able to remove who created a token, for how long and with what permissions.")
     before = len(saved_log())
     check("app invites an agent named 'secret: x max_ttl=30'", 201, invite(token, name="secret: x max_ttl=30")[0])
     check("entry", f'launch token issued for agent="secret: ***REDACTED***" scope=[read:data:*] max_ttl=300 '
           f"created_by=app:{app_id} app_id={app_id}", one(mine(before), "launch_token_issued")["detail"])
+
+    before = len(saved_log())
+    check("app invites an agent named 'client secret for x: HUNTER2'", 201,
+          invite(token, name="client secret for x: HUNTER2")[0])
+    d = one(mine(before), "launch_token_issued")["detail"]
+    check("the words after the separator are not stored", False, "HUNTER2" in d)
+    check("app id is still there", True, d.endswith(f"app_id={app_id}"))
 
     table("S5 [ACCEPTANCE]: restart, then the auditor reads everything", "Operator restarts; auditor reads database and API",
           "Setting text apart must not break the proof that nothing was altered.")

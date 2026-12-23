@@ -11,7 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Names, permissions, client ids, revoke targets, delegation targets and request paths in an audit event's `detail` are now quoted unless they hold only letters, digits and `. _ - : / * @` (and do not end in `:`). Ordinary values read as before.
 - Unprintable characters and invalid UTF-8 in an event's text fields are written as escapes.
-- Redaction of words such as `secret` now masks the value only, not the rest of the entry.
+- A word such as `secret` inside a caller's value is masked to the end of that value or list, and no longer removes the fields the broker writes after it. In other text the earlier rule is unchanged.
+- `awrit audit events` quotes an agent id that is not plain and escapes unprintable characters in the table. `--json` output and filters are unchanged.
 - Events already saved are not changed, and their hashes are unaffected. Anything that matches on the exact `detail` text of a value with spaces or other punctuation needs to expect the quotes.
 
 ### Security — audit events that cannot be saved are no longer dropped (2026-12-23)

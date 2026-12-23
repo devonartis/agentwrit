@@ -114,11 +114,11 @@ var auditEventsCmd = &cobra.Command{
 
 		rows := make([][]string, len(resp.Events))
 		for i, e := range resp.Events {
-			detail := e.Detail
+			detail := auditDetail(e.Detail)
 			if len(detail) > 60 {
 				detail = detail[:57] + "..."
 			}
-			rows[i] = []string{e.ID, e.Timestamp, e.EventType, e.AgentID, e.Outcome, detail}
+			rows[i] = []string{e.ID, e.Timestamp, e.EventType, auditCell(e.AgentID), e.Outcome, detail}
 		}
 		printTable([]string{"ID", "TIMESTAMP", "EVENT TYPE", "AGENT ID", "OUTCOME", "DETAIL"}, rows)
 		fmt.Fprintf(os.Stderr, "Showing %d of %d events (offset=%d, limit=%d)\n",

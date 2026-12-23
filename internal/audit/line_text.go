@@ -71,44 +71,82 @@ func printable(s string) string {
 
 const redacted = "***REDACTED***"
 
-// A sensitive key and its separator, such as "client_secret=" or "password: ".
-const sensitiveKey = `(?i)(?:secret|password|private_key|token_value)[A-Za-z0-9_-]*(?:\\?["'])?\s*(?:=|:\s)\s*`
+const quotedPattern = `"(?:\\.|[^"\\])*"`
 
 var (
-	quotedText    = regexp.MustCompile(`"(?:\\.|[^"\\])*"`)
-	keyInQuotes   = regexp.MustCompile(sensitiveKey)
-	keyBareValue  = regexp.MustCompile(`(` + sensitiveKey + `)[^\s"|,\[\]]+`)
-	keyAtTheEndOf = regexp.MustCompile(sensitiveKey + `$`)
+	sensitiveWord = regexp.MustCompile(`(?i)secret|password|private_key|token_value`)
+	// The first sensitive word of a value and the first separator after it.
+	wordThenSep = regexp.MustCompile(`(?is)(?:secret|password|private_key|token_value).*?(?:=|: )`)
+	quotedText  = regexp.MustCompile(quotedPattern)
+	// Where a caller's value sits in a detail line: a quoted string, a list as
+	// [Values] writes it, or the comma list after "actual=".
+	callerText = regexp.MustCompile(quotedPattern +
+		`|\[(?:` + quotedPattern + `|[^\]"])*\]` +
+		`|actual=(?:` + quotedPattern + `|[^\s",|]+)(?:,(?:` + quotedPattern + `|[^\s",|]+))*`)
+	// An agent id written plain: the broker's own, so a task named "secret" in
+	// it does not hide the rest of the entry.
+	agentIDText = regexp.MustCompile(`spiffe://[A-Za-z0-9._/-]+(?:[ |,\]]|$)`)
 )
 
-// sanitizePII masks sensitive data in audit detail strings. It never reaches
-// past the value: a caller who puts a word such as "secret" in a name must not
-// be able to remove the rest of the entry. Inside quotes (see [Value]) it
-// masks from the separator to the closing quote; outside, the one word or
-// quoted text that follows the key.
+// sanitizePII masks sensitive data in audit detail strings.
+//
+// Inside a caller's value (see [Value] and [Values]) it masks from the first
+// separator after a sensitive word to the end of that value or list, so a word
+// such as "secret" in a name cannot remove the broker's own fields that follow.
+// In all other text, a sensitive word before the line's first "=" or ": " masks
+// everything after it.
 func sanitizePII(detail string) string {
-	var b strings.Builder
-	rest, keyBefore := detail, false
-	for {
-		loc := quotedText.FindStringIndex(rest)
-		if loc == nil {
-			b.WriteString(keyBareValue.ReplaceAllString(rest, "${1}"+redacted))
-			return b.String()
-		}
-		bare, quoted := rest[:loc[0]], rest[loc[0]:loc[1]]
-		if bare != "" {
-			keyBefore = keyAtTheEndOf.MatchString(bare)
-			b.WriteString(keyBareValue.ReplaceAllString(bare, "${1}"+redacted))
-		}
-		inner := quoted[1 : len(quoted)-1]
-		switch key := keyInQuotes.FindStringIndex(inner); {
-		case keyBefore:
-			b.WriteString(redacted)
-		case key != nil:
-			b.WriteString(`"` + inner[:key[1]] + redacted + `"`)
-		default:
-			b.WriteString(quoted)
-		}
-		rest, keyBefore = rest[loc[1]:], false
+	cut := bareCut(detail)
+	head := detail
+	if cut >= 0 {
+		head = detail[:cut]
 	}
+	head = callerText.ReplaceAllStringFunc(head, maskValue)
+	if cut >= 0 {
+		head += redacted
+	}
+	return head
+}
+
+// bareCut returns where to cut the line for a sensitive word outside any
+// caller value, or -1. Words inside caller values are hidden from it first,
+// except a quoted word that is itself a key ("password": x).
+func bareCut(detail string) int {
+	blank := func(s string) string {
+		return sensitiveWord.ReplaceAllStringFunc(s, func(w string) string { return strings.Repeat("_", len(w)) })
+	}
+	bare := []byte(detail)
+	for _, re := range []*regexp.Regexp{callerText, agentIDText} {
+		for _, loc := range re.FindAllStringIndex(detail, -1) {
+			after := detail[loc[1]:]
+			if strings.HasPrefix(after, "=") || strings.HasPrefix(after, ": ") {
+				continue
+			}
+			copy(bare[loc[0]:loc[1]], blank(detail[loc[0]:loc[1]]))
+		}
+	}
+	for _, sep := range []string{"=", ": "} {
+		if i := strings.Index(string(bare), sep); i >= 0 && sensitiveWord.Match(bare[:i]) {
+			return i + len(sep)
+		}
+	}
+	return -1
+}
+
+// maskValue masks one caller value and closes what the mask cut open.
+func maskValue(v string) string {
+	loc := wordThenSep.FindStringIndex(v)
+	if loc == nil {
+		return v
+	}
+	closer := ""
+	for _, q := range quotedText.FindAllStringIndex(v, -1) {
+		if q[0] < loc[1] && loc[1] < q[1] {
+			closer = `"`
+		}
+	}
+	if strings.HasPrefix(v, "[") {
+		closer += "]"
+	}
+	return v[:loc[1]] + redacted + closer
 }
