@@ -8,9 +8,9 @@ Two apps, "billing" and "shipping", each picked the same name for one of their t
 
 | Prerequisite | Purpose | Smoke test story | Status |
 |---|---|---|---|
-| Docker with compose | Container mode | N1 | NOT VERIFIED |
-| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | N1 | NOT VERIFIED |
-| `uv` with Python 3 | Runs the test and the outside service | N1 | NOT VERIFIED |
+| Docker with compose | Container mode | N1 | VERIFIED 2026-12-23 (container run) |
+| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | N1 | VERIFIED 2026-12-23 (container run) |
+| `uv` with Python 3 | Runs the test and the outside service | N1 | VERIFIED 2026-12-23 (container run) |
 
 **Mode, every story:** container first, then compiled binary.
 
