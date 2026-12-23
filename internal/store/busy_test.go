@@ -118,7 +118,7 @@ func TestStuckDatabase_CallsGiveUp(t *testing.T) {
 	if err := s.UpdateAppCeiling("app-a", []string{"write:data:*"}); err != nil {
 		t.Fatal(err)
 	}
-	release, err := s.turn()
+	_, release, err := s.turn()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestStuckDatabase_WaitsDoNotAddUp(t *testing.T) {
 	s := auditDB(t)
 	revs := revoke.NewRevSvc(s)
 	al := audit.NewAuditLog(s)
-	release, err := s.turn()
+	_, release, err := s.turn()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +295,7 @@ func TestStuckDatabase_FullWaitComesBack(t *testing.T) {
 	s := auditDB(t)
 	hold := func() func() {
 		t.Helper()
-		release, err := s.turn()
+		_, release, err := s.turn()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,6 +308,10 @@ func TestStuckDatabase_FullWaitComesBack(t *testing.T) {
 	release()
 	if err := s.SaveRevocation("agent", "a"); err != nil {
 		t.Fatalf("first call after the hang: %v", err)
+	}
+	// Left set, it could make a later call take a new hold for this old one.
+	if since := s.servedSince.Load(); since != nil {
+		t.Errorf("nobody is being served, but servedSince is still set to %v", since)
 	}
 
 	release = hold()

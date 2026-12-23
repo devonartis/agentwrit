@@ -478,7 +478,8 @@ CREATE TABLE IF NOT EXISTS revocations (
 //
 // This limits the wait for a turn only. A renewal or release that
 // queues in revoke.RevSvc behind one whose own save hangs waits as long as
-// that save does.
+// that save does. Audit entries queue in the audit log before they get here, so
+// on a very slow disk a request can wait for many of them.
 const (
 	maxTurnWait   = 2 * time.Second
 	stuckTurnWait = 10 * time.Millisecond
@@ -532,11 +533,15 @@ func (s *SqlStore) InitDB(path string) error {
 }
 
 // turn waits until the caller may use the database, at most maxTurnWait, and
-// serves callers in the order they came. The caller must defer done, which lets
-// the next one in, and must be finished with any rows by then. Every call a
-// request makes comes through here. The two loads at startup do not, because
-// nothing else runs yet, and neither does QueryAuditEvents, which no route
-// uses: audit searches read the audit log in memory.
+// serves callers in the order they came. The caller must use the db it returns,
+// not s.db, which Close may have cleared during the wait: shutdown closes the
+// store even if requests are still waiting, and they then get an error. The
+// caller must defer done, which lets the next one in, and must be finished with
+// any rows by then.
+//
+// Every call a request makes comes through here. The two loads at startup do
+// not, because nothing else runs yet, and neither does QueryAuditEvents, which
+// no route uses: audit searches read the audit log in memory.
 //
 // The order comes from the Go runtime: senders blocked on a full channel are
 // let in oldest first, and one that gave up is skipped. The language does not
@@ -544,7 +549,13 @@ func (s *SqlStore) InitDB(path string) error {
 //
 // Only the wait is limited. A statement that has started always runs to its
 // end: cutting off a write could report a failure for something that was saved.
-func (s *SqlStore) turn() (done func(), err error) {
+func (s *SqlStore) turn() (db *sql.DB, done func(), err error) {
+	s.mu.RLock()
+	db = s.db
+	s.mu.RUnlock()
+	if db == nil {
+		return nil, nil, errors.New("database not initialized: call InitDB first")
+	}
 	wait := maxTurnWait
 	if since := s.servedSince.Load(); since != nil && time.Since(*since) >= maxTurnWait {
 		wait = stuckTurnWait
@@ -555,25 +566,25 @@ func (s *SqlStore) turn() (done func(), err error) {
 	case s.turns <- struct{}{}:
 		now := time.Now()
 		s.servedSince.Store(&now)
-		return func() {
+		return db, func() {
 			// Cleared first, so nobody takes the next call for this one.
 			s.servedSince.Store(nil)
 			<-s.turns
 		}, nil
 	case <-limit.C:
 		obs.DBErrorsTotal.WithLabelValues("wait_for_connection").Inc()
-		return nil, errors.New("wait for database: timed out")
+		return nil, nil, errors.New("wait for database: timed out")
 	}
 }
 
 // write runs one statement that changes the database, in its turn.
 func (s *SqlStore) write(query string, args ...any) (sql.Result, error) {
-	done, err := s.turn()
+	db, done, err := s.turn()
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	return s.db.Exec(query, args...)
+	return db.Exec(query, args...)
 }
 
 // migrateAddColumn adds a column to a table if it doesn't already exist.
@@ -612,12 +623,9 @@ func (s *SqlStore) migrateAddColumn(db *sql.DB, table, column, colDef string) {
 // The audit log retries a save that reported an error, and that write may have
 // landed. So an entry already stored with the same id and hash is success.
 func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
-	// Read under the lock: a request still running at shutdown can save while
+	// HasDB takes the lock: a request still running at shutdown can save while
 	// Close runs.
-	s.mu.RLock()
-	db := s.db
-	s.mu.RUnlock()
-	if db == nil {
+	if !s.HasDB() {
 		return errors.New("database not initialized: call InitDB first")
 	}
 	timer := obs.AuditWriteDuration
@@ -632,7 +640,7 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 		 hash, prev_hash)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 
-	done, err := s.turn()
+	db, done, err := s.turn()
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to save audit event", "id="+evt.ID, "error="+err.Error())
 		obs.DBErrorsTotal.WithLabelValues("save_audit_event").Inc()
@@ -952,13 +960,13 @@ func (s *SqlStore) GetAppByID(appID string) (*AppRecord, error) {
 
 // getApp runs a query for one app, in its turn.
 func (s *SqlStore) getApp(query, key string) (*AppRecord, error) {
-	done, err := s.turn()
+	db, done, err := s.turn()
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to look up app", "error="+err.Error())
 		return nil, fmt.Errorf("look up app: %w", err)
 	}
 	defer done()
-	return s.scanAppRow(s.db.QueryRow(query, key))
+	return s.scanAppRow(db.QueryRow(query, key))
 }
 
 // scanAppRow scans a single *sql.Row into an AppRecord.
@@ -1005,13 +1013,13 @@ func (s *SqlStore) ListApps() ([]AppRecord, error) {
 	const q = `SELECT app_id, name, client_id, client_secret_hash, scope_ceiling, token_ttl, status, created_at, updated_at, created_by
 		FROM apps ORDER BY created_at DESC`
 
-	done, err := s.turn()
+	db, done, err := s.turn()
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to list apps", "error="+err.Error())
 		return nil, fmt.Errorf("list apps: %w", err)
 	}
 	defer done()
-	rows, err := s.db.Query(q)
+	rows, err := db.Query(q)
 	if err != nil {
 		obs.Fail("store", "sqlite", "failed to list apps", "error="+err.Error())
 		obs.DBErrorsTotal.WithLabelValues("list_apps").Inc()
