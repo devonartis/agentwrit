@@ -1,0 +1,103 @@
+# RT-S9: a refusal for another reason stays an error [ACCEPTANCE]
+
+**Who:** Operator
+
+**What:** The broker is restarted expecting a different audience; the operator releases a live pass.
+
+**Why:** Calling that "nothing to release" would hide a live pass.
+
+**How to run:** `bash tests/revoked-token/live.sh <container|bare> s9` with a broker running (see `user-stories.md`).
+
+**Expected:** An error with token audience mismatch; after restoring the broker the pass is valid.
+
+## container mode (2026-12-23T06:27Z, commit 1870b8e)
+
+```
+agent s9 registered
+--- broker restarted with AA_AUDIENCE=rt-aud-other
+ Container agentwrit-broker-1 Started 
+broker healthy
+$ ./bin/awrit token release --token <token>
+Error: HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"proof of the agent's key is missing or invalid","instance":"/v1/token/release","error_code":"invalid_key_proof","request_id":"ddf007e572e02932"}
+
+Usage:
+  awrit token release [flags]
+
+Flags:
+  -h, --help           help for release
+      --token string   the agent JWT to release (required)
+
+Global Flags:
+      --json   output raw JSON
+
+HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"proof of the agent's key is missing or invalid","instance":"/v1/token/release","error_code":"invalid_key_proof","request_id":"ddf007e572e02932"}
+
+[exit 1]
+--- broker restored
+ Container agentwrit-broker-1 Started 
+broker healthy
+validate -> {"valid":true,"error":null}
+```
+
+## container mode (2026-12-23T06:28Z, commit 1870b8e)
+
+```
+agent s9 registered
+--- broker restarted with AA_AUDIENCE=rt-aud-other
+ Container fix1rt-broker-1 Started 
+broker healthy
+$ ./bin/awrit token release --token <token>
+Error: HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token audience mismatch","instance":"/v1/token/release","error_code":"unauthorized","request_id":"12b2e9a81395ccc0"}
+
+Usage:
+  awrit token release [flags]
+
+Flags:
+  -h, --help           help for release
+      --token string   the agent JWT to release (required)
+
+Global Flags:
+      --json   output raw JSON
+
+HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token audience mismatch","instance":"/v1/token/release","error_code":"unauthorized","request_id":"12b2e9a81395ccc0"}
+
+[exit 1]
+--- broker restored
+ Container fix1rt-broker-1 Started 
+broker healthy
+validate -> {"valid":true,"error":null}
+```
+
+## bare mode (2026-12-23T06:29Z, commit 1870b8e)
+
+```
+broker healthy
+app registered: ras-4794440f491a
+app signed in
+agent s9 registered
+--- broker restarted with AA_AUDIENCE=rt-aud-other
+broker healthy
+$ ./bin/awrit token release --token <token>
+Error: HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token audience mismatch","instance":"/v1/token/release","error_code":"unauthorized","request_id":"d1b983d98675a87e"}
+
+Usage:
+  awrit token release [flags]
+
+Flags:
+  -h, --help           help for release
+      --token string   the agent JWT to release (required)
+
+Global Flags:
+      --json   output raw JSON
+
+HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token audience mismatch","instance":"/v1/token/release","error_code":"unauthorized","request_id":"d1b983d98675a87e"}
+
+[exit 1]
+--- broker restored
+broker healthy
+validate -> {"valid":true,"error":null}
+```
+
+## Verdict
+
+PASS in both modes on the last run of each: exit 1 with token audience mismatch; valid again after the restore. The first container run is not valid evidence: the runner restarted the default Docker project instead of the test stack, so the audience was never changed on the broker under test. The runner was fixed and the story run again.

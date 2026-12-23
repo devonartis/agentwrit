@@ -551,7 +551,7 @@ sequenceDiagram
     B-->>App: new token (TTL=300s)
 ```
 
-If renewal fails with 401 `invalid_key_proof`, the proof was refused and your token is unchanged: build a fresh proof and retry. If renewal fails with another 401 or a 403, your token was expired or revoked, or your session has reached its end. Re-register with a new launch token from your app to get a fresh token.
+If renewal fails with 401 `invalid_key_proof`, the proof was refused and your token is unchanged: build a fresh proof and retry. If renewal fails with another 401, your token was expired or revoked; with a 403, your session has reached its end or the token may not renew. Re-register with a new launch token from your app to get a fresh token.
 
 Renewal does not go on forever. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default, the token's `session_exp` claim). Near the end a renewed token is shorter than usual, so always use the returned `expires_in`. Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"` and your current token keeps working until then. Registering again with a new launch token starts a new session.
 

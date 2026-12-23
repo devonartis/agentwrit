@@ -40,14 +40,12 @@ flowchart TD
     A2KEY --> A2KEYF["Fix: Use Encoding.Raw,<br/>PublicFormat.Raw"]
 
     A1N --> A3{"Error detail?"}
-    A3 --> A3EXP["token expired"]
-    A3 --> A3REV["token revoked"]
+    A3 --> A3EXP["token verification failed<br/>(expired or revoked)"]
     A3 --> A3CLAMP["token TTL exceeded<br/>MaxTTL ceiling"]
     A3 --> A3KP["invalid_key_proof<br/>(also on release, delegate)"]
 
     A3KP --> A3KPF["Fix: Fresh DPoP proof signed<br/>with the registered key"]
-    A3EXP --> A3EXPF["Fix: Renew at 80% TTL<br/>or re-acquire"]
-    A3REV --> A3REVF["Fix: Re-acquire fresh<br/>token via /v1/register"]
+    A3EXP --> A3EXPF["Fix: Renew at 80% TTL,<br/>or re-acquire via /v1/register"]
     A3CLAMP --> A3CLAMPF["Fix: Check AA_MAX_TTL,<br/>request shorter TTL"]
 
     A1A --> A4{"Error detail?"}
@@ -60,11 +58,9 @@ flowchart TD
     S403 --> F1{"Error code?"}
     F1 --> F1SV["scope_violation"]
     F1 --> F1IS["insufficient_scope"]
-    F1 --> F1REV["token revoked"]
 
     F1SV --> F1SVF["Fix: Request narrower<br/>scope within ceiling"]
     F1IS --> F1ISF["Fix: Token does not have<br/>required scope"]
-    F1REV --> F1REVF["Fix: Re-acquire<br/>fresh token"]
 
     S429 --> R1["Rate limited"]
     R1 --> R1F["Fix: Wait Retry-After<br/>seconds, use backoff"]
@@ -222,9 +218,9 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 ---
 
-### 403 at /v1/token/renew: "token has been revoked"
+### 401 at /v1/token/renew after a revocation: "token verification failed"
 
-**Cause:** Your token has been revoked by an administrator at one of four levels:
+**Cause:** The answer does not say why a token was refused. If the operator's audit log shows `token_revoked_access` for your agent, your token was revoked at one of four levels:
 - **Token-level:** Your specific token's JTI was revoked.
 - **Agent-level:** All tokens for your SPIFFE agent ID were revoked.
 - **Task-level:** All tokens for your task were revoked.

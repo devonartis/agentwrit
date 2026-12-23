@@ -45,7 +45,7 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 	revSvc := revoke.NewRevSvc(store)
 	tknSvc.SetRevoker(revSvc)
 	auditLog := audit.NewAuditLog(nil)
-	valMw := authz.NewValMw(tknSvc, revSvc, auditLog, "")
+	valMw := authz.NewValMw(tknSvc, auditLog, "")
 
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())))

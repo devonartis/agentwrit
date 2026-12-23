@@ -80,11 +80,12 @@ func newTestBroker(t *testing.T) *testBroker {
 	auditLog := audit.NewAuditLog(nil)
 	tknSvc := token.NewTknSvc(priv, pub, c)
 	revSvc := revoke.NewRevSvc(nopRevStore{})
+	tknSvc.SetRevoker(revSvc) // as main.go: Verify is the only revocation check
 	idSvc := identity.NewIdSvc(sqlStore, tknSvc, c.TrustDomain, auditLog, "")
 	delegSvc := deleg.NewDelegSvc(tknSvc, sqlStore, auditLog, priv)
 	adminSvc := admin.NewAdminSvc(testAdminSecretHash, tknSvc, sqlStore, auditLog, "", 300)
 
-	valMw := authz.NewValMw(tknSvc, revSvc, auditLog, "")
+	valMw := authz.NewValMw(tknSvc, auditLog, "")
 
 	challengeHdl := handler.NewChallengeHdl(sqlStore)
 	regHdl := handler.NewRegHdl(idSvc)
@@ -1142,8 +1143,8 @@ func TestRevocation_TokenLevel_DeniesAccess(t *testing.T) {
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
 	renewRR := b.do(renewReq)
-	if renewRR.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 after token revocation, got %d", renewRR.Code)
+	if renewRR.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after token revocation, got %d", renewRR.Code)
 	}
 
 	// Validate endpoint should also report revoked token as invalid.
@@ -1155,6 +1156,7 @@ func TestRevocation_TokenLevel_DeniesAccess(t *testing.T) {
 	if valResp2["valid"] != false {
 		t.Errorf("expected valid=false after revocation, got %v", valResp2["valid"])
 	}
+	assertRevokedUseAudited(t, b, claims["sub"].(string), "/v1/token/renew")
 }
 
 func TestRevocation_AgentLevel_DeniesAccess(t *testing.T) {
@@ -1173,9 +1175,10 @@ func TestRevocation_AgentLevel_DeniesAccess(t *testing.T) {
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
 	renewRR := b.do(renewReq)
-	if renewRR.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 after agent-level revocation, got %d", renewRR.Code)
+	if renewRR.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after agent-level revocation, got %d", renewRR.Code)
 	}
+	assertRevokedUseAudited(t, b, agentID, "/v1/token/renew")
 }
 
 func TestRevocation_TaskLevel_DeniesAccess(t *testing.T) {
@@ -1202,9 +1205,10 @@ func TestRevocation_TaskLevel_DeniesAccess(t *testing.T) {
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	renewReq.Header.Set("Authorization", "Bearer "+agentToken)
 	renewRR := b.do(renewReq)
-	if renewRR.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 after task-level revocation, got %d", renewRR.Code)
+	if renewRR.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after task-level revocation, got %d", renewRR.Code)
 	}
+	assertRevokedUseAudited(t, b, claims["sub"].(string), "/v1/token/renew")
 }
 
 func TestRevocation_ChainLevel_DeniesAccess(t *testing.T) {
@@ -1238,16 +1242,38 @@ func TestRevocation_ChainLevel_DeniesAccess(t *testing.T) {
 	b.do(revokeReq)
 
 	// The delegated token should be denied by the revocation check itself.
-	// Renew answers 403 to every delegated token (P0-7 D3), so the status
-	// alone cannot prove revocation: the detail must be the middleware's.
+	// Renew answers 403 to every delegated token (P0-7 D3), so the audit
+	// event is what proves the middleware refused it as revoked.
 	renewReq := httptest.NewRequest("POST", "/v1/token/renew", nil)
 	renewReq.Header.Set("Authorization", "Bearer "+delegatedToken)
 	renewRR := b.do(renewReq)
-	if renewRR.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 after chain-level revocation, got %d", renewRR.Code)
+	if renewRR.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after chain-level revocation, got %d", renewRR.Code)
 	}
-	if !strings.Contains(renewRR.Body.String(), "token has been revoked") {
-		t.Fatalf("expected the revoked-token answer, got %s", renewRR.Body.String())
+	assertRevokedUseAudited(t, b, agent2ID, "/v1/token/renew")
+}
+
+// assertRevokedUseAudited checks that the audit log names whose revoked token
+// was presented, once, and does not also file it as an ordinary failure.
+func assertRevokedUseAudited(t *testing.T, b *testBroker, agentID, path string) {
+	t.Helper()
+	var revoked int
+	for _, e := range b.auditLog.Events() {
+		if e.Resource != path {
+			continue
+		}
+		switch e.EventType {
+		case audit.EventTokenRevokedAccess:
+			revoked++
+			if e.AgentID != agentID {
+				t.Errorf("event names %q, want %q", e.AgentID, agentID)
+			}
+		case audit.EventTokenAuthFailed:
+			t.Errorf("revoked use also logged as %s: %s", e.EventType, e.Detail)
+		}
+	}
+	if revoked != 1 {
+		t.Errorf("%d token_revoked_access events for %s, want 1", revoked, path)
 	}
 }
 

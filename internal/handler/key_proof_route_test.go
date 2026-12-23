@@ -73,7 +73,7 @@ func newKPBroker(t *testing.T, checker bool) *kpBroker {
 	tknSvc.SetRevoker(revSvc)
 	st := store.NewSqlStore()
 	auditLog := audit.NewAuditLog(nil)
-	valMw := authz.NewValMw(tknSvc, revSvc, auditLog, "")
+	valMw := authz.NewValMw(tknSvc, auditLog, "")
 	var kp handler.KeyProof
 	if checker {
 		kp = authz.NewKeyProofChecker(st, auditLog, time.Now)
