@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/revoke"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
@@ -29,7 +30,7 @@ func newTestAppSvc(t *testing.T) *AppSvc {
 		t.Fatalf("generate key: %v", err)
 	}
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300})
-	return NewAppSvc(st, tknSvc, nil, "test-audience", 1800)
+	return NewAppSvc(st, tknSvc, revoke.NewRevSvc(st), nil, "test-audience", 1800)
 }
 
 // TestRegisterApp_Success verifies an app can be registered and credentials returned.

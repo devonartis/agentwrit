@@ -17,6 +17,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/problemdetails"
+	"github.com/devonartis/agentwrit/internal/revoke"
 	"github.com/devonartis/agentwrit/internal/store"
 )
 
@@ -303,8 +304,8 @@ func (h *AppHdl) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleDeregisterApp — DELETE /v1/admin/apps/{id}. Soft-deletes the app
-// so it can no longer authenticate or create launch tokens. Existing
-// agent tokens issued through this app remain valid until they expire.
+// and cancels its tokens (see [AppSvc.DeregisterApp]). Tokens of agents the
+// app already registered remain valid until their session ends.
 func (h *AppHdl) handleDeregisterApp(w http.ResponseWriter, r *http.Request) {
 	appID := r.PathValue("id")
 	if appID == "" {
@@ -321,6 +322,11 @@ func (h *AppHdl) handleDeregisterApp(w http.ResponseWriter, r *http.Request) {
 	if err := h.appSvc.DeregisterApp(appID, deregisteredBy); err != nil {
 		if errors.Is(err, store.ErrAppNotFound) {
 			problemdetails.WriteProblem(r.Context(), w, http.StatusNotFound, "not_found", "app not found", r.URL.Path)
+			return
+		}
+		if errors.Is(err, revoke.ErrNotSaved) {
+			problemdetails.WriteProblem(r.Context(), w, http.StatusServiceUnavailable, "revocation_not_saved",
+				"app removed but canceling its tokens was not saved; remove it again", r.URL.Path)
 			return
 		}
 		obs.Fail(hdlMod, hdlCmp, "deregister app failed", "app_id="+appID, "err="+err.Error())

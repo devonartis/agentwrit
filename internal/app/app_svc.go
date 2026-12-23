@@ -62,6 +62,7 @@ var appNameRe = regexp.MustCompile(`^[a-z][a-z0-9](?:-?[a-z0-9]+)*$`)
 // The scope ceiling set at registration is the hard limit on what agents
 // under this app can ever do (enforced in AdminHdl.handleCreateLaunchToken).
 type AppSvc struct {
+	rev        revoker
 	store      *store.SqlStore
 	tknSvc     *token.TknSvc
 	auditLog   *audit.AuditLog
@@ -83,11 +84,17 @@ type RegisterAppResp struct {
 	TokenTTL     int      `json:"token_ttl"`
 }
 
+// revoker cancels tokens by their owner; [revoke.RevSvc] satisfies it.
+type revoker interface {
+	Revoke(level, target string) (int, error)
+}
+
 // NewAppSvc returns an AppSvc wired with the given dependencies.
 // auditLog may be nil to disable audit recording.
 // appTokenTTL is the global default TTL for app JWTs (from cfg.AppTokenTTL).
-func NewAppSvc(st *store.SqlStore, tknSvc *token.TknSvc, al *audit.AuditLog, audience string, appTokenTTL int) *AppSvc {
+func NewAppSvc(st *store.SqlStore, tknSvc *token.TknSvc, rev revoker, al *audit.AuditLog, audience string, appTokenTTL int) *AppSvc {
 	return &AppSvc{
+		rev:        rev,
 		store:      st,
 		tknSvc:     tknSvc,
 		auditLog:   al,
@@ -259,9 +266,13 @@ func (s *AppSvc) UpdateAppTTL(appID string, newTTL int, updatedBy string) error 
 	return nil
 }
 
-// DeregisterApp marks an app as inactive — its credentials stop working
-// immediately and it can no longer create launch tokens. The record is
-// retained (soft delete) so existing audit trails still reference it.
+// DeregisterApp removes an app: it is marked inactive (no new sign-in, launch
+// token or registration from its launch tokens) and every token it holds is
+// revoked by owner, because the usual reason to remove an app is a leaked
+// secret. The record is retained (soft delete) for the audit trail. Agents the
+// app already registered keep their sessions; revoking those is a separate
+// operator action. A [revoke.ErrNotSaved] means the revocation will not survive
+// a restart; calling again is safe.
 func (s *AppSvc) DeregisterApp(appID string, deregisteredBy string) error {
 	rec, err := s.store.GetAppByID(appID)
 	if err != nil {
@@ -273,6 +284,15 @@ func (s *AppSvc) DeregisterApp(appID string, deregisteredBy string) error {
 	s.record(audit.EventAppDeregistered, "",
 		fmt.Sprintf("app_id=%s name=%s deregistered_by=%s", appID, rec.Name, deregisteredBy),
 		audit.WithOutcome("success"))
+	_, err = s.rev.Revoke("agent", "app:"+appID)
+	outcome, detail := "success", "level=agent target=app:"+appID+" reason=app removed"
+	if err != nil {
+		outcome, detail = "denied", detail+" not saved"
+	}
+	s.record(audit.EventTokenRevoked, "", detail, audit.WithOutcome(outcome))
+	if err != nil {
+		return fmt.Errorf("revoke app tokens: %w", err)
+	}
 	return nil
 }
 
