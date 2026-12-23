@@ -5,7 +5,7 @@
 **Why:** an application is removed when it is no longer trusted. If being busy makes the removal fail, it can keep itself inside.  
 **How to run:** `uv run --no-project tests/busy-database-waits/live.py binary`  
 **Expected:** every removal and cancel works on the first try, nobody else waits long, and a cancel that cannot be saved says so quickly. Every row PASS.  
-Run 2026-12-23 10:17, at commit 27cbb39.
+Run 2026-12-23 11:25, at commit 172d4f0.
 
 ## B1 [PRECONDITION]: everyone works first
 
@@ -14,8 +14,8 @@ Run 2026-12-23 10:17, at commit 27cbb39.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| agents signed up | 70 | 70 | PASS |
-| outside service serves them all | 70 | 70 | PASS |
+| agents signed up | 72 | 72 | PASS |
+| outside service serves them all | 72 | 72 | PASS |
 
 ## B2 [ACCEPTANCE]: remove a busy app, 5 rounds
 
@@ -34,8 +34,8 @@ Run 2026-12-23 10:17, at commit 27cbb39.
 | round 4: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
 | round 5: tries until the removal worked (errors: none) | 1 | 1 | PASS |
 | round 5: outside service refuses all its agents and what they handed on | 16 | 16 | PASS |
-| requests by these agents that failed with a server error, of 7646 | 0 | 0 | PASS |
-| slowest removal that worked, sign-in included | under 3 s | 0.326 s | PASS |
+| requests by these agents that failed with a server error, of 10000 | 0 | 0 | PASS |
+| slowest removal that worked, sign-in included | under 3 s | 0.212 s | PASS |
 
 ## B3 [ACCEPTANCE]: cancel at every level, 5 rounds
 
@@ -49,8 +49,8 @@ Run 2026-12-23 10:17, at commit 27cbb39.
 | level task: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
 | level chain: cancels that worked on the first try (errors: none) | 5 | 5 | PASS |
 | outside service refuses every canceled agent | 20 | 20 | PASS |
-| requests by the other agents that failed with a server error, of 7124 | 0 | 0 | PASS |
-| slowest cancel that worked, sign-in included | under 3 s | 0.212 s | PASS |
+| requests by the other agents that failed with a server error, of 7076 | 0 | 0 | PASS |
+| slowest cancel that worked, sign-in included | under 3 s | 0.394 s | PASS |
 
 ## B4 [ACCEPTANCE]: nobody else notices
 
@@ -59,14 +59,32 @@ Run 2026-12-23 10:17, at commit 27cbb39.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| good agent wrongly refused, of 992 requests | 0 | 0 | PASS |
-| longest wait for the outside service (middle value 1 ms) | under 1 s | 0.144 s | PASS |
-| health checks not answered, of 225 | 0 | 0 | PASS |
-| longest wait for the health check | under 1 s | 0.118 s | PASS |
+| good agent wrongly refused, of 957 requests | 0 | 0 | PASS |
+| longest wait for the outside service (middle value 1 ms) | under 1 s | 0.112 s | PASS |
+| health checks not answered, of 226 | 0 | 0 | PASS |
+| longest wait for the health check | under 1 s | 0.081 s | PASS |
 
 All 13 audit searches worked.
 
-Load: 8 agents, 226 to 1537 requests a second.
+Load: 8 agents, 1290 to 1421 requests a second.
+
+## B7 [ACCEPTANCE]: 20 copies of one renewal at the same moment
+
+**Who:** An agent, or someone who got hold of its key  
+**Why it matters:** A renewal swaps an old token for a new one. If copies all got a new token, one permission would quietly become many.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| broker idle: tokens renewed more than once, of 200 | 0 | 0 | PASS |
+| broker idle: tokens where no copy worked | 0 | 0 | PASS |
+| broker idle: what a canceled token is told | noted | 401 token verification failed | |
+| broker idle: copies refused with exactly that answer | 3800 | 3800 | PASS |
+| broker idle: audit entries for them, and one for the check above | 3801 | 3801 | PASS |
+| broker busy: tokens renewed more than once, of 200 | 0 | 0 | PASS |
+| broker busy: tokens where no copy worked | 0 | 0 | PASS |
+| broker busy: what a canceled token is told | noted | 401 token verification failed | |
+| broker busy: copies refused with exactly that answer | 3800 | 3800 | PASS |
+| broker busy: audit entries for them, and one for the check above | 3801 | 3801 | PASS |
 
 ## B5 [ACCEPTANCE]: after a broker restart
 
@@ -87,12 +105,12 @@ Load: 8 agents, 226 to 1537 requests a second.
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | awrit fails and says 503, not saved | True | True | PASS |
-| time until the operator hears it, sign-in included | under 3 s | 0.184 s | PASS |
+| time until the operator hears it, sign-in included | under 3 s | 0.195 s | PASS |
 | the agent is blocked anyway | refused | refused | PASS |
-| good agent wrongly refused meanwhile, of 91 requests | 0 | 0 | PASS |
+| good agent wrongly refused meanwhile, of 82 requests | 0 | 0 | PASS |
 | longest wait for the outside service meanwhile | under 1 s | 0.003 s | PASS |
 | the database is free: the operator repeats it, tries | 1 | 1 | PASS |
 | audit entries still waiting to be saved | 0 | 0 | PASS |
 | after another restart that agent is still | refused | refused | PASS |
 
-**Result: 36 of 36 passed.**
+**Result: 44 of 44 passed.**
