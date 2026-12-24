@@ -228,7 +228,7 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 ### 403 at /v1/register: "orch_id or task_id differs from the launch token"
 
-**Cause:** The error code is `name_mismatch`. The agent sent an `orch_id` or `task_id` that is not the one in its launch token. The audit trail records `registration_policy_violation`.
+**Cause:** The error code is `name_mismatch`. The agent sent an `orch_id` or `task_id` that is not the one in its launch token. The audit trail records `registration_policy_violation` with the app that made the launch token (`agent_id` is `app:<app_id>`).
 
 **Fix:** Leave `orch_id` and `task_id` out of the register request. The launch token is not used up, so you can retry with it while it is still valid (get a fresh nonce first). If the names themselves are wrong, have the app create a new launch token with the right ones.
 

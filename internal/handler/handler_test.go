@@ -1545,6 +1545,8 @@ type failingRevoker struct{}
 func (failingRevoker) RevokeByJTI(_ string) error        { return errors.New("simulated store failure") }
 func (failingRevoker) IsRevoked(_ *token.TknClaims) bool { return false }
 
+func (failingRevoker) CanceledTasks(_ *token.TknClaims) []string { return nil }
+
 // --- SEC-L2b H1/H7: Security headers present on all responses ---
 
 func TestSecurityHeaders_PresentOnAllResponses(t *testing.T) {

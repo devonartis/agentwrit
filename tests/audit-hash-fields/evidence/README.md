@@ -9,8 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 47 of 47 passed | [container.md](container.md) |
+| Bare binary | 47 of 47 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | H1 | A new database works and gets no seal | Operator, app, agents, auditor | PASS |
 | H2 | An upgrade changes no older entry and adds one seal, once | Operator, auditor | PASS |
