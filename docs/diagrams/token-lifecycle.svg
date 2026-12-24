@@ -62,7 +62,7 @@
   <text x="150" y="192" text-anchor="middle" class="step-title" fill="#0066CC">2. App Record Created</text>
   <rect x="45" y="205" width="210" height="270" fill="#F0F4FF" stroke="#0099DD" stroke-width="1" stroke-dasharray="2,2" rx="3"/>
   <text x="50" y="223" class="step-label" fill="#333">App Registration Record:</text>
-  <text x="55" y="243" class="step-label" fill="#666">app_id (UUID)</text>
+  <text x="55" y="243" class="step-label" fill="#666">app_id (app-name-a1b2c3)</text>
   <text x="55" y="260" class="step-label" fill="#666">app_name</text>
   <text x="55" y="277" class="step-label" fill="#666">client_id + client_secret (hashed)</text>
   <text x="55" y="294" class="step-label" fill="#666">scopes_ceiling: [allowed scopes]</text>
@@ -117,7 +117,7 @@
   <text x="620" y="235" class="step-label" fill="#333">Format: 32 random bytes (hex)</text>
   <text x="620" y="255" class="step-label" fill="#333">TTL: 30 seconds</text>
   <text x="620" y="280" class="step-label" fill="#333">LaunchTokenRecord:</text>
-  <text x="630" y="298" class="step-label" fill="#666">token_hash (SHA256)</text>
+  <text x="630" y="298" class="step-label" fill="#666">token (in memory only)</text>
   <text x="630" y="315" class="step-label" fill="#666">agent_name</text>
   <text x="630" y="332" class="step-label" fill="#666">orch_id</text>
   <text x="630" y="349" class="step-label" fill="#666">allowed_scope</text>

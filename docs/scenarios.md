@@ -76,7 +76,7 @@ class LoanPipeline:
         )
 
         # ━━━ Component 3: Zero-Trust Enforcement ━━━
-        # Each agent uses ONLY its token. The broker validates every request.
+        # Each agent uses ONLY its token. The service it calls checks the token with the broker.
         # If the reader tries to write, the broker returns 403.
         doc_text = self._read_document(reader_token, loan_application_id)
         risk_score = self._score_risk(scorer_token, doc_text)
@@ -93,7 +93,7 @@ class LoanPipeline:
                          "DPoP": dpop_proof(key, "POST", url, token)})
 
         # ━━━ Component 5: Tamper-Evident Audit ━━━
-        # Every action above was recorded:
+        # Recorded for this pipeline:
         # - 3x agent_registered (one per agent)
         # - 3x token_issued
         # - 3x token_released
@@ -152,7 +152,7 @@ class LoanPipeline:
 |-----------|--------------|---------------|
 | 1. Ephemeral Identity | Each agent got `spiffe://agentwrit.local/agent/loan-pipeline/loan-12345/{unique}` | `identity/id_svc.go:Register()` |
 | 2. Short-Lived Tokens | App token: 1800s. Agent tokens: 300s max. Launch tokens: 30s. | `token/tkn_svc.go:Issue()` |
-| 3. Zero-Trust | Every API call validated by `ValMw`. Reader can't write. Writer can't read credit data. | `authz/val_mw.go:Wrap()` |
+| 3. Zero-Trust | `ValMw` checks the token on the broker's protected routes. The document and credit services check each token with validate and compare its scope. Reader can't write. Writer can't read credit data. | `authz/val_mw.go:Wrap()` |
 | 4. Expiration & Revocation | Agents released tokens on completion. If the pipeline crashes, tokens expire in 5 min. | `handler/release_hdl.go`, `token/tkn_claims.go:Validate()` |
 | 5. Audit Trail | 9+ events recorded with `task_id=loan-12345` — full pipeline trace. | `audit/audit_log.go:Record()` |
 | 6. Mutual Auth | Not used here (single pipeline, agents don't talk to each other). | — |
@@ -239,20 +239,20 @@ curl -X POST https://broker.internal:8080/v1/revoke \
 
 | Component | What happened |
 |-----------|--------------|
-| 1. Ephemeral Identity | Orchestrator registered via challenge-response. Workers got identities via delegation. |
+| 1. Ephemeral Identity | Orchestrator and workers each registered via challenge-response. The workers then received delegated tokens. |
 | 2. Short-Lived Tokens | Delegated tokens: 120s TTL. Orchestrator: 300s. |
-| 3. Zero-Trust | Every request validated. Scope boundaries enforced. Config reader can't deploy. |
+| 3. Zero-Trust | The broker checks the token on its protected routes. The deployment services must check the scope of theirs. Config reader can't deploy. |
 | 4. Revocation | One chain-level call killed the orchestrator's token and both delegated tokens. |
 | 5. Audit Trail | `delegation_created` events trace the full chain. `token_revoked` records the emergency. |
 | 6. Mutual Auth | Not used (workers trust the broker, not each other). |
 | 7. Delegation | Orchestrator → Config Reader (narrowed). Orchestrator → Deployer (narrowed). Max depth 5. |
-| 8. Observability | `agentwrit_tokens_revoked_total{level="chain"}` incremented. Prometheus alert fires. |
+| 8. Observability | `agentwrit_tokens_revoked_total{level="chain"}` incremented. An alert rule you write on it can fire. |
 
 ---
 
 ## Scenario 3: Healthcare — Patient Record Access with Full Audit
 
-A hospital runs AI agents that assist clinicians. Each agent accesses a specific patient's records for a specific consultation. The compliance team needs a complete audit trail of every access, and agents must be individually revocable if compromised.
+A hospital runs AI agents that assist clinicians. Each agent accesses a specific patient's records for a specific consultation. The compliance team needs to know which agent was given access and which records it read, and agents must be individually revocable if compromised.
 
 ### How the 8 Components Apply
 
@@ -306,22 +306,20 @@ requests.post(f"{BROKER}/v1/revoke",
           "target": "consultation-789"})
 
 # ━━━ Component 5: Audit Trail ━━━
-# Compliance query: "who accessed patient-456's records?"
+# Compliance query: "which agents were given access for this consultation?"
 events = requests.get(f"{BROKER}/v1/audit/events",
     headers={"Authorization": f"Bearer {admin_token}"},
-    params={
-        "task_id": "consultation-789",
-        "event_type": "resource_accessed",
-    })
-# Returns hash-chained, tamper-evident audit events
-# Each event has: timestamp, agent_id, task_id, outcome, detail
+    params={"task_id": "consultation-789"})
+# Sign-up, tokens issued, renewed and released, with timestamp, agent_id, task_id, detail
+#
+# The broker does not see the reads themselves. The records service must log each one
+# with the agent ID and task ID it gets back from POST /v1/token/validate.
 
 # ━━━ Component 8: Observability ━━━
 # Prometheus dashboard shows:
-# - agentwrit_active_agents: 0 (consultation complete)
+# - agentwrit_registrations_total: agents that signed up
 # - agentwrit_tokens_issued_total{scope="read:patient:patient-456"}: 1
 # - agentwrit_audit_events_total: growing
-# - agentwrit_request_duration_seconds: SLA compliance
 ```
 
 ### Compliance Summary
@@ -332,8 +330,8 @@ events = requests.get(f"{BROKER}/v1/audit/events",
 | Time-limited access | 300s token TTL, auto-expiry (Component 2) |
 | Individual agent accountability | Unique SPIFFE ID per consultation (Component 1) |
 | Revocability | Agent, task, or chain-level revocation (Component 4) |
-| Complete audit trail | Hash-chained events with task_id correlation (Component 5) |
-| Tamper evidence | SHA-256 hash chain — broken links detectable (Component 5) |
+| Complete audit trail | Broker events by task_id (Component 5), plus the records service's own log of each read |
+| Tamper evidence | SHA-256 hash chain: a changed or removed event no longer fits, and the broker reports it at its next start. Also keep the last event's `id` and `hash` outside the broker's server, to find a log that was cut or recomputed (Component 5) |
 | Monitoring | Prometheus metrics + health endpoint (Component 8) |
 
 ---
@@ -430,8 +428,9 @@ class FraudDetectionPipeline:
             self._release(token, key)
 
         # ━━━ Component 5: Audit trail for compliance ━━━
-        # Regulators can query: "which agent froze account X, when, and why?"
-        # GET /v1/audit/events?task_id=batch-7291&event_type=resource_accessed
+        # The broker shows which agents had freeze rights for a batch, and when:
+        # GET /v1/audit/events?task_id=batch-7291
+        # Which account was frozen, and why, is for the account service to log.
 
     def _app_auth(self):
         resp = requests.post(f"{self.broker}/v1/app/auth", json={
@@ -486,11 +485,12 @@ class FraudDetectionPipeline:
 **What the regulator sees in the audit trail:**
 
 ```bash
-# "Show me everything that happened in batch 7291"
+# "Show me what the agents of batch 7291 were given, and when they gave it back"
+# (a cancel is not filed under the task: search for event_type=token_revoked)
 curl -s "https://broker.payments.internal:8080/v1/audit/events?task_id=batch-7291" \
   -H "Authorization: Bearer $ADMIN_TOKEN" | python3 -m json.tool
 
-# Returns (hash-chained, tamper-evident):
+# Returns (each event also has its hash and the hash of the event before it):
 # evt-001: agent_registered  | tx-analyzer     | batch-7291 | success
 # evt-002: token_issued      | tx-analyzer     | batch-7291 | success | ttl=120
 # evt-003: agent_registered  | fraud-flagger   | batch-7291 | success
@@ -517,7 +517,7 @@ curl -s "https://broker.payments.internal:8080/v1/audit/events?task_id=batch-729
 
 ## Scenario 5: Bank — Multi-Branch Agent Coordination with Delegation
 
-A bank operates AI agents across multiple branches. A central compliance agent oversees regional agents. Regional agents delegate to local branch agents. The delegation chain provides cryptographic proof of who authorized what.
+A bank operates AI agents across multiple branches. A central compliance agent oversees regional agents. Regional agents delegate to local branch agents. The delegation chain inside each signed token shows who authorized what.
 
 ### The Delegation Hierarchy
 
@@ -525,11 +525,11 @@ A bank operates AI agents across multiple branches. A central compliance agent o
 flowchart TB
     HQ["🏛️ Central Compliance Agent (HQ)<br/><i>scope: read:compliance:*, write:reports:*</i>"]
 
-    NE["📍 Regional Agent (Northeast)<br/><i>scope: read:compliance:northeast, write:reports:northeast</i>"]
-    SE["📍 Regional Agent (Southeast)<br/><i>scope: read:compliance:southeast, write:reports:southeast</i>"]
+    NE["📍 Regional Agent (Northeast)<br/><i>scope: read:compliance:boston, read:compliance:nyc, write:reports:northeast</i>"]
+    SE["📍 Regional Agent (Southeast)<br/><i>scope: read:compliance:miami, write:reports:southeast</i>"]
 
-    BOS["🏢 Branch Agent (Boston)<br/><i>scope: read:compliance:northeast:boston</i>"]
-    NYC["🏢 Branch Agent (NYC)<br/><i>scope: read:compliance:northeast:nyc</i>"]
+    BOS["🏢 Branch Agent (Boston)<br/><i>scope: read:compliance:boston</i>"]
+    NYC["🏢 Branch Agent (NYC)<br/><i>scope: read:compliance:nyc</i>"]
 
     HQ -->|"delegates"| NE
     HQ -->|"delegates"| SE
@@ -548,7 +548,7 @@ flowchart TB
 ### How Delegation Chains Work
 
 ```python
-# ━━━ Step 1: Central agent registered by operator ━━━
+# ━━━ Step 1: All agents register, each with a launch token from the bank's app ━━━
 # Central has broad scope: read:compliance:*, write:reports:*
 
 # ━━━ Step 2: Central delegates to Regional (Component 7) ━━━
@@ -559,8 +559,9 @@ northeast = requests.post(DELEGATE,
              "DPoP": dpop_proof(central_key, "POST", DELEGATE, central_token)},
     json={
         "delegate_to": regional_northeast_id,
-        "scope": ["read:compliance:northeast", "write:reports:northeast"],
-        # Narrowed from read:compliance:* to read:compliance:northeast
+        "scope": ["read:compliance:boston", "read:compliance:nyc", "write:reports:northeast"],
+        # Narrowed from read:compliance:* to the two Northeast branches. An identifier has
+        # no levels: read:compliance:northeast would not cover northeast:boston
         "ttl": 600,
     })
 northeast_token = northeast.json()["access_token"]
@@ -575,8 +576,8 @@ boston = requests.post(DELEGATE,
              "DPoP": dpop_proof(northeast_key, "POST", DELEGATE, northeast_token)},
     json={
         "delegate_to": branch_boston_id,
-        "scope": ["read:compliance:northeast:boston"],
-        # Further narrowed from read:compliance:northeast
+        "scope": ["read:compliance:boston"],
+        # Further narrowed to one branch
         "ttl": 300,  # shortened if northeast_token ends sooner
     })
 boston_token = boston.json()["access_token"]
@@ -588,7 +589,7 @@ boston_chain = boston.json()["delegation_chain"]
 
 # ━━━ The Boston agent can ONLY read Boston compliance data ━━━
 # It cannot read NYC data, cannot read Southeast data, cannot write reports
-# Each delegation narrowed the scope. The chain proves the authorization lineage.
+# Each delegation narrowed the scope. The chain shows the authorization lineage.
 
 # ━━━ Component 4: If central is compromised, revoke the chain ━━━
 requests.post(f"{BROKER}/v1/revoke",
@@ -601,10 +602,10 @@ requests.post(f"{BROKER}/v1/revoke",
 # at any depth. One API call. Immediate effect.
 # The other agents' own registration tokens keep working.
 
-# ━━━ Component 5: Audit proves the authorization path ━━━
+# ━━━ Component 5: The authorization path ━━━
 # Auditor can trace: Boston agent → authorized by Northeast → authorized by Central
-# Each step has a cryptographic signature in the delegation_chain JWT claim
-# The chain_hash (SHA-256) prevents tampering with the chain
+# The path is in the delegation_chain claim of the token, and each hop is in the audit log
+# The token's signature protects the chain: a changed chain makes the token invalid
 ```
 
 ### What Each Component Delivers for the Bank
@@ -613,12 +614,12 @@ requests.post(f"{BROKER}/v1/revoke",
 |-----------|-----------|
 | 1. Ephemeral Identity | Every branch agent has a unique SPIFFE ID: `spiffe://bank.internal/agent/compliance/q4-audit/boston-abc` |
 | 2. Short-Lived Tokens | Branch tokens: 300s. Regional: 600s. If a branch laptop is stolen, a handed-on token still ends in minutes. A thief who also has the agent's key can renew the agent's own token until its session ends, so revoke the agent. |
-| 3. Zero-Trust | Boston agent cannot read NYC compliance data. Period. The broker enforces this on every request. |
+| 3. Zero-Trust | The Boston agent's token does not cover NYC data. The compliance service has to check that on every request, by asking the broker and comparing the scope. |
 | 4. Revocation | Revoke one branch, one region (`agent` level), or everything handed down from central (`chain` level). Granular incident response. |
-| 5. Audit Trail | Regulator asks "who authorized the Boston agent to access compliance data?" — the chain proves Central → Northeast → Boston with signatures. |
-| 6. Mutual Auth | Branch agents can verify each other's identity before sharing data in a mesh topology. |
-| 7. Delegation | Scope narrows at every level. Central: `read:compliance:*` → Regional: `read:compliance:northeast` → Branch: `read:compliance:northeast:boston`. Attenuation is enforced — no scope expansion possible. |
-| 8. Observability | `agentwrit_active_agents` shows real-time agent count. Alerts fire if delegation depth exceeds threshold. |
+| 5. Audit Trail | Regulator asks "who authorized the Boston agent to access compliance data?" — the chain in the signed token shows Central → Northeast → Boston. |
+| 6. Mutual Auth | Not available: the broker has no agent-to-agent handshake. Branch agents that call each other must check each other's tokens with `POST /v1/token/validate`. |
+| 7. Delegation | Scope narrows at every level. Central: `read:compliance:*` → Regional: `read:compliance:boston`, `read:compliance:nyc` → Branch: `read:compliance:boston`. Attenuation is enforced — no scope expansion possible. |
+| 8. Observability | `agentwrit_registrations_total` counts sign-ups. The depth of each delegation is in the audit log (`deleg_depth`); no metric shows it, and the broker refuses more than 5 hops. |
 
 ---
 
@@ -626,16 +627,16 @@ requests.post(f"{BROKER}/v1/revoke",
 
 | Component | Scenario 1 (Loans) | Scenario 2 (DevOps) | Scenario 3 (Healthcare) | Scenario 4 (Fintech) | Scenario 5 (Bank) |
 |-----------|-------------------|--------------------|-----------------------|---------------------|-------------------|
-| 1. Ephemeral Identity | 3 agents, unique SPIFFE IDs | 1 registered + 2 delegated | 1 per consultation | 3-4 per batch | Hierarchical IDs |
+| 1. Ephemeral Identity | 3 agents, unique SPIFFE IDs | 3 registered, 2 of them with delegated tokens | 1 per consultation | 3-4 per batch | Hierarchical IDs |
 | 2. Short-Lived Tokens | 300s agent, 30s launch | 120s delegated | 300s with renewal | 60-120s per agent | 300-600s tiered |
 | 3. Zero-Trust | Reader can't write | Config reader can't deploy | Patient-specific scope | Freezer can't read | Branch can't read other branches |
 | 4. Revocation | Token release | Chain-level emergency | Agent + task-level | Immediate release | Chain revokes entire tree |
-| 5. Audit Trail | 9+ events/pipeline | Delegation + revocation | Compliance with task_id | Regulator-ready trail | Authorization lineage proof |
-| 6. Mutual Auth | — | — | — | — | Branch-to-branch verification |
+| 5. Audit Trail | 9+ events/pipeline | Delegation + revocation | Compliance with task_id | Regulator-ready trail | Authorization lineage |
+| 6. Mutual Auth | — | — | — | — | Not available in the broker |
 | 7. Delegation | — | Scope narrowing | — | — | 3-level: central→regional→branch |
-| 8. Observability | Metrics per scope | Revocation alerts | SLA monitoring | Batch completion metrics | Agent count + depth alerts |
+| 8. Observability | Metrics per scope | Revocation alerts | Sign-ups and tokens counted | Batch completion metrics | Sign-up count |
 
-Component 6 (Mutual Auth) is built as a Go API (unit-tested, not HTTP-exposed and not yet mounted in the broker) and would apply when agents need to verify each other's identity directly — for example, bank branch agents in a mesh topology exchanging compliance data (Scenario 5).
+Component 6 (Mutual Auth) exists as a Go package with unit tests. The broker does not use it, so none of these scenarios has it. Agents that call each other directly must check each other's tokens.
 
 ---
 
@@ -661,7 +662,7 @@ Only 5 direct dependencies, and none are in the token signing/verification path:
 
 | Dependency | Purpose | In Security Path? |
 |-----------|---------|------------------|
-| `golang.org/x/crypto` | bcrypt for admin secret hashing | Admin auth only — not token path |
+| `golang.org/x/crypto` | bcrypt for the operator and app secrets | Operator and app sign-in — not token path |
 | `modernc.org/sqlite` | Pure-Go SQLite (no CGO, no C) | Persistence only |
 | `github.com/spiffe/go-spiffe/v2` | SPIFFE ID format validation | Identity format only |
 | `github.com/prometheus/client_golang` | Metrics exposition | Observability only |
