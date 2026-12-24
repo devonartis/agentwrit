@@ -105,3 +105,55 @@ totals: token_revoked_access=10 token_auth_failed=6
 ## Verdict
 
 PASS in both modes: each bad pass added one token_auth_failed and no token_revoked_access.
+
+## container mode (2026-12-24T00:44Z, commit a2be1d3)
+
+```
+agent s5x registered
+agent s5c registered
+$ ./bin/awrit revoke --level token --target 5912ad5708630a42589ebb60d0ef0fbd
+REVOKED  LEVEL  TARGET                            COUNT
+true     token  5912ad5708630a42589ebb60d0ef0fbd  1
+Only this one token was stopped. Tokens handed on from it keep working. To stop an agent and everything it handed on, use --level agent.
+[exit 0]
+agent s5ce registered
+$ ./bin/awrit revoke --level token --target 596073b13ab8184d2bb4b20fc242416a
+REVOKED  LEVEL  TARGET                            COUNT
+true     token  596073b13ab8184d2bb4b20fc242416a  1
+Only this one token was stopped. Tokens handed on from it keep working. To stop an agent and everything it handed on, use --level agent.
+[exit 0]
+--- expired
+totals: token_revoked_access=10 token_auth_failed=1
+$ POST /v1/token/renew <token>
+POST /v1/token/renew -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/renew","error_code":"unauthorized","request_id":"2960fe5b7e4105e1"}
+totals: token_revoked_access=10 token_auth_failed=2
+--- altered
+totals: token_revoked_access=10 token_auth_failed=2
+$ POST /v1/token/renew <token>
+POST /v1/token/renew -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/renew","error_code":"unauthorized","request_id":"454793b128a154e7"}
+totals: token_revoked_access=10 token_auth_failed=3
+--- junk
+totals: token_revoked_access=10 token_auth_failed=3
+$ POST /v1/token/renew not-a-real-token
+POST /v1/token/renew -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/renew","error_code":"unauthorized","request_id":"df3412f892073ce8"}
+totals: token_revoked_access=10 token_auth_failed=4
+--- altered-cancelled
+totals: token_revoked_access=10 token_auth_failed=4
+$ POST /v1/token/renew <token>
+POST /v1/token/renew -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/renew","error_code":"unauthorized","request_id":"818d8732b487de5d"}
+totals: token_revoked_access=10 token_auth_failed=5
+--- cancelled-and-expired
+totals: token_revoked_access=10 token_auth_failed=5
+$ POST /v1/token/renew <token>
+POST /v1/token/renew -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/renew","error_code":"unauthorized","request_id":"b061bd3520169f0f"}
+totals: token_revoked_access=10 token_auth_failed=6
+```
+
+## Verdict, container run at a2be1d3
+
+PASS: each bad pass added one token_auth_failed and no token_revoked_access.

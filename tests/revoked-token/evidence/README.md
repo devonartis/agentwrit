@@ -15,3 +15,12 @@ Run 23 Dec 2026 at commit 1870b8e, container first, then the bare binary. RT-PC1
 | RT-S8 | [story-RT-S8-release-again.md](story-RT-S8-release-again.md) | PASS | PASS |
 | RT-S9 | [story-RT-S9-other-refusal-is-error.md](story-RT-S9-other-refusal-is-error.md) | PASS | PASS |
 | RT-S10 | [story-RT-S10-no-secrets.md](story-RT-S10-no-secrets.md) | PASS | PASS |
+
+## Run again on 23 Dec 2026 at commit a2be1d3, container only
+
+S1, S7 and S9 were repaired: since commit 33deac8 a live agent pass is accepted only with a proof of the
+agent's key, which these stories did not send. All stories were run again and all PASS. Each file ends with
+this run and its verdict; the table above is the first run.
+
+The three repaired stories were also run once against a throwaway build with the cancelled-pass check
+switched off. All three failed, as they should. The repaired stories have not been run on the bare binary yet.

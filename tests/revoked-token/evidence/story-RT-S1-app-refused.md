@@ -43,3 +43,27 @@ validate -> {"valid":false,"error":"token is invalid or expired"}
 ## Verdict
 
 PASS in both modes: 401 "token verification failed", no new pass, validate says invalid without saying revoked.
+
+## container mode (2026-12-24T00:44Z, commit a2be1d3)
+
+```
+agent s1 registered
+PASS  outside service, before the cancel: accepted
+$ ./bin/awrit revoke --level token --target 28d7c3035a446227a93b45cb137ab109
+REVOKED  LEVEL  TARGET                            COUNT
+true     token  28d7c3035a446227a93b45cb137ab109  1
+Only this one token was stopped. Tokens handed on from it keep working. To stop an agent and everything it handed on, use --level agent.
+[exit 0]
+$ POST /v1/token/renew <token> <proof of the agent's key>
+POST /v1/token/renew -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/renew","error_code":"unauthorized","request_id":"1137ca4135ce8a1d"}
+PASS  renew after the cancel: 401 token verification failed
+PASS  a new pass was given: no
+PASS  the answer says revoked: no
+PASS  outside service, after the cancel: refused: token is invalid or expired
+PASS  the log names the owner, once: token_revoked_access agent=spiffe://agentwrit.local/agent/rt-orch/rt-s1/638849ba4e90925b task=rt-s1 orch=rt-orch outcome=denied resource=/v1/token/renew detail=revoked token used | path=/v1/token/renew
+```
+
+## Verdict, container run at a2be1d3
+
+PASS: all 6 checks. With the same valid proof of the agent's key the pass worked before the cancel and was refused after it, and the log names the owner. The runs above this one, from before live passes needed a proof, are kept as history.

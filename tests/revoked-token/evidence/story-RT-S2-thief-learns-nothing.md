@@ -49,3 +49,26 @@ $ diff $RT_WORK/s2-a $RT_WORK/s2-b
 ## Verdict
 
 PASS in both modes: the two answers are identical apart from the request id (diff is empty).
+
+## container mode (2026-12-24T00:44Z, commit a2be1d3)
+
+```
+agent s2 registered
+$ ./bin/awrit revoke --level token --target c62cebf97ba087018bcbbb5265ce39e6
+REVOKED  LEVEL  TARGET                            COUNT
+true     token  c62cebf97ba087018bcbbb5265ce39e6  1
+Only this one token was stopped. Tokens handed on from it keep working. To stop an agent and everything it handed on, use --level agent.
+[exit 0]
+$ POST /v1/token/renew <token>
+POST /v1/token/renew -> HTTP 401
+{"detail":"token verification failed","error_code":"unauthorized","instance":"/v1/token/renew","status":401,"title":"Unauthorized","type":"urn:agentwrit:error:unauthorized"}
+$ POST /v1/token/renew not-a-real-token
+POST /v1/token/renew -> HTTP 401
+{"detail":"token verification failed","error_code":"unauthorized","instance":"/v1/token/renew","status":401,"title":"Unauthorized","type":"urn:agentwrit:error:unauthorized"}
+$ diff $RT_WORK/s2-a $RT_WORK/s2-b
+[exit 0]
+```
+
+## Verdict, container run at a2be1d3
+
+PASS: the two answers are identical apart from the request id (diff is empty).
