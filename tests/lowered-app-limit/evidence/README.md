@@ -9,9 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 47 of 47 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 47 of 47 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | A1 | Both apps, their agents and the outside service work before the change | Operator, apps, agents, outside service | PASS |
 | A2 | A running agent cannot renew above the lowered limit; its current token works until it ends | Operator, agent, outside service | PASS |
