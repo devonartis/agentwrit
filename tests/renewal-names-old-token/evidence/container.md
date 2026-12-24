@@ -3,11 +3,11 @@
 **Who:** an operator, an application with two agents, and an outside data service.  
 **What:** an agent swaps its token for a new one every few minutes. Every token has a serial number, which identifies it but does not work as one. The log now says which token each new one replaced, and which token was tried when a renewal is refused.  
 The app, its task and the group it runs in have names such as `secret-reports` and `rotate-secrets`. The log hides text after such words, and must not hide a token's serial number because of a name.  
-**Why:** without this link, an operator who finds a token's serial number after a theft cannot tell which of an agent's many tokens it was, or what was done before and after with the others.  
+**Why:** without this, an operator who sees a refused renewal after a theft cannot tell which of an agent's many tokens was tried, and has to work out by hand which token came before which.  
 **How to run:** `uv run --no-project tests/renewal-names-old-token/live.py container`  
 **Expected:** using `awrit audit events` only, the operator gets from each agent's sign-up to the token it holds now, places every serial number the outside service noted, and sees which token each refused renewal used. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 401 for refused and 403 for not allowed.  
-Run 2026-12-23 19:57 at commit 0a77caa.
+Run 2026-12-23 20:01 at commit fff3973.
 
 ## T1 [PRECONDITION]: two agents at work on one task
 
@@ -56,10 +56,10 @@ Run 2026-12-23 19:57 at commit 0a77caa.
 | bob: renewals that fit nowhere | 0 | 0 | PASS |
 
 ```
-token_issued [success] Token issued, jti=2e66d01d301b4b6f4f3e3f1ab00bd5cf, ttl=120, sid=c4f7451d1132b4c86115f668a6294470 app_id=app-secret-reports-1d5d63-c29f58
-token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-1d5d63/74cb7e4144bd342c new_jti=d232cd08df6505b2f8c796c204e8300b sid=c4f7451d1132b4c86115f668a6294470 old_jti=2e66d01d301b4b6f4f3e3f1ab00bd5cf
-token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-1d5d63/74cb7e4144bd342c new_jti=5bf04a46a4c318b04bf0a2fc28791ff9 sid=c4f7451d1132b4c86115f668a6294470 old_jti=d232cd08df6505b2f8c796c204e8300b
-token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-1d5d63/74cb7e4144bd342c new_jti=dd83375eb385178d4945c6e93e477f54 sid=c4f7451d1132b4c86115f668a6294470 old_jti=5bf04a46a4c318b04bf0a2fc28791ff9
+token_issued [success] Token issued, jti=c642fec6de433bf0a8c6da1c703ee16a, ttl=120, sid=a79aa02be072c5cfa7ab2c9b555d22e7 app_id=app-secret-reports-e5ae8e-80ea74
+token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-e5ae8e/bb5f3435dbafbf64 new_jti=615efdcd6e218b9efe9fe3631e95292b sid=a79aa02be072c5cfa7ab2c9b555d22e7 old_jti=c642fec6de433bf0a8c6da1c703ee16a
+token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-e5ae8e/bb5f3435dbafbf64 new_jti=2d9a6ca4a0e6bb8eada2e87e558ea5b7 sid=a79aa02be072c5cfa7ab2c9b555d22e7 old_jti=615efdcd6e218b9efe9fe3631e95292b
+token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-e5ae8e/bb5f3435dbafbf64 new_jti=a57e321697f822fb6b9fbaa83c9aeb01 sid=a79aa02be072c5cfa7ab2c9b555d22e7 old_jti=2d9a6ca4a0e6bb8eada2e87e558ea5b7
 ```
 
 ## T4 [ACCEPTANCE]: a serial number from someone else's log
@@ -71,7 +71,7 @@ token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/r
 |---|---|---|---|
 | serial numbers the service noted | 7 | 7 | PASS |
 | whose they were, in the order the service saw them | ann, bob, ann, bob, ann, bob, ann | ann, bob, ann, bob, ann, bob, ann | PASS |
-| ann's are in the order of the log | ['2e66d01d301b4b6f4f3e3f1ab00bd5cf', 'd232cd08df6505b2f8c796c204e8300b', '5bf04a46a4c318b04bf0a2fc28791ff9', 'dd83375eb385178d4945c6e93e477f54'] | ['2e66d01d301b4b6f4f3e3f1ab00bd5cf', 'd232cd08df6505b2f8c796c204e8300b', '5bf04a46a4c318b04bf0a2fc28791ff9', 'dd83375eb385178d4945c6e93e477f54'] | PASS |
+| ann's are in the order of the log | ['c642fec6de433bf0a8c6da1c703ee16a', '615efdcd6e218b9efe9fe3631e95292b', '2d9a6ca4a0e6bb8eada2e87e558ea5b7', 'a57e321697f822fb6b9fbaa83c9aeb01'] | ['c642fec6de433bf0a8c6da1c703ee16a', '615efdcd6e218b9efe9fe3631e95292b', '2d9a6ca4a0e6bb8eada2e87e558ea5b7', 'a57e321697f822fb6b9fbaa83c9aeb01'] | PASS |
 
 ## T5 [ACCEPTANCE]: refused renewals
 
@@ -103,13 +103,13 @@ token_renewed [success] token renewed for agent=spiffe://agentwrit.local/agent/r
 | a session at its end: parts of the entry that are hidden | 0 | 0 | PASS |
 
 ```
-key_proof_failed [denied] key proof refused | route=/v1/token/renew | reason=missing | jti=dd83375eb385178d4945c6e93e477f54
-key_proof_failed [denied] key proof refused | route=/v1/token/renew | reason=wrong_key | jti=dd83375eb385178d4945c6e93e477f54
-token_revoked_access [denied] revoked token used | path=/v1/token/renew | jti=2e66d01d301b4b6f4f3e3f1ab00bd5cf
-token_auth_failed [denied] invalid authorization scheme | expected=DPoP | path=/v1/token/renew | jti=dd83375eb385178d4945c6e93e477f54
-token_renewal_failed [denied] token renewal refused for owner=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-1d5d63/74cb7e4144bd342c | delegated tokens cannot be renewed jti=5b6010e83a72a76dbcea32ee3c6d50d2
-token_renewal_failed [denied] token renewal refused for owner=app:app-secret-reports-1d5d63-c29f58 | only agent tokens can be renewed jti=57d85052e12ae843b43e79f7788e54b2
-token_renewal_failed [denied] token renewal failed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-1d5d63/a31ede42c81872ad | session limit reached sid=6984f8b1777596e1b7fe7d9e9211fc33 jti=8c66615842430c3e7e124b2ba3890e01
+key_proof_failed [denied] key proof refused | route=/v1/token/renew | reason=missing | jti=a57e321697f822fb6b9fbaa83c9aeb01
+key_proof_failed [denied] key proof refused | route=/v1/token/renew | reason=wrong_key | jti=a57e321697f822fb6b9fbaa83c9aeb01
+token_revoked_access [denied] revoked token used | path=/v1/token/renew | jti=c642fec6de433bf0a8c6da1c703ee16a
+token_auth_failed [denied] invalid authorization scheme | expected=DPoP | path=/v1/token/renew | jti=a57e321697f822fb6b9fbaa83c9aeb01
+token_renewal_failed [denied] token renewal refused for owner=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-e5ae8e/bb5f3435dbafbf64 | delegated tokens cannot be renewed jti=1f84f655de79929f16b8056bb19099e2
+token_renewal_failed [denied] token renewal refused for owner=app:app-secret-reports-e5ae8e-80ea74 | only agent tokens can be renewed jti=d494314f7d62be783e6236c737d35b3f
+token_renewal_failed [denied] token renewal failed for agent=spiffe://agentwrit.local/agent/reset-password/rotate-secrets-e5ae8e/ca2281af6b1733b5 | session limit reached sid=f3c1fe971b3ec088bd52d224009c7115 jti=f542b02233052a444eb9225b7a2d9baa
 ```
 
 ## T6 [ACCEPTANCE]: a made-up serial number

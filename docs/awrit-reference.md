@@ -810,7 +810,7 @@ An agent replaces its token with every renewal, so one piece of work uses many t
    ```bash
    awrit audit events --limit 1000 --json | jq -r '.events[] | select(.event_type == "token_issued" or .event_type == "token_renewed") | select(.detail | contains("<jti>")) | [.timestamp, .event_type, .agent_id] | @tsv'
    ```
-   Only these two events are searched, because in others the ID can be something a caller typed. No result can mean that the token was handed on by another agent. Such a token starts at `delegation_created`, not at `token_issued`, and is never renewed. If those events hold `jti=`, search them for the ID in the same way; if not, find the agent by task and time.
+   Only these two events are searched, because in others the ID can be something a caller typed. One request returns the oldest 1000 matches, so on a busy broker add `--since` with a time before the token was issued. No result can also mean an operator or app token, whose sign-in does not record an ID, or a token handed on by another agent. A handed-on token starts at `delegation_created`, not at `token_issued`, and is never renewed. If those events hold `jti=`, search them for the ID in the same way; if not, find the agent by task and time.
 
 2. **List that agent's tokens in order:**
    ```bash
@@ -824,7 +824,7 @@ An agent replaces its token with every renewal, so one piece of work uses many t
    ```
    In this list `token_renewal_failed`, `key_proof_failed`, `token_revoked_access` and `token_auth_failed` hold `jti=`, the token that was tried. Other refusals, such as `scope_violation`, need not name a token.
 
-Use `--json`: the table cuts the detail at 60 characters. One request returns at most 1000 events; page through more with `--offset`, or narrow with `--since` and `--until`.
+Use `--json`: the table cuts the detail at 60 characters. One request returns at most 1000 events, the oldest first; page through more with `--offset`, or narrow with `--since` and `--until`.
 
 ### Token Lifecycle Monitoring
 
