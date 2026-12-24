@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a refused sign-up leaves no success behind (2026-12-23)
+
+- When an app was removed or narrowed while one of its agents was signing up, the agent was refused, but the audit log also said `agent_registered` and `token_issued` with outcome `success`. The broker also kept a record of the agent and counted the token in `agentwrit_tokens_issued_total`. No token was handed out.
+- A refused sign-up now leaves one `registration_policy_violation` that names the app, and nothing that says it succeeded.
+- A sign-up that the broker has already accepted when the change arrives counts as made just before it, and is logged as a success. If the app was removed, the removal stops that agent like all its others. If the app was narrowed, the agent keeps its scope like the app's other running agents. Its `agent_registered` event can then come after `app_updated` in the log.
+- What callers send, the answers to refused sign-ups, and the events of a successful one are unchanged. Events saved before upgrading are not changed.
+
 ### Security — refusals are recorded, with a name (2026-12-23)
 
 - **App registrations and changes that the broker refuses are now in the audit log.** `awrit app register` leaves `app_registration_denied` and `awrit app update` leaves `app_update_denied`, with the operator, the app and the reason. Before this, a refused try, such as giving an app an operator permission, left no trace.

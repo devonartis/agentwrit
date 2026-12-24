@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/store"
 )
 
@@ -54,29 +53,5 @@ func TestRegister_RemovedApp(t *testing.T) {
 	}
 	if _, err := idSvc.Register(req); err != nil {
 		t.Errorf("same request after the app is active again: %v", err)
-	}
-}
-
-// removeOnRegistered removes the app while a registration is under way, at the
-// last thing Register writes before it returns.
-type removeOnRegistered struct{ remove func() error }
-
-func (r removeOnRegistered) SaveAuditEvent(e audit.AuditEvent) error {
-	if e.EventType == "agent_registered" {
-		return r.remove()
-	}
-	return nil
-}
-
-func TestRegister_AppRemovedMidway(t *testing.T) {
-	idSvc, sqlStore, _ := setupIdSvc(t)
-	if err := sqlStore.SaveApp(store.AppRecord{AppID: "app-mid", Name: "mid", ClientID: "c-mid", ClientSecretHash: "h", Status: "active", ScopeCeiling: []string{"read:data:*", "write:data:*"}, TokenTTL: 1800}); err != nil {
-		t.Fatal(err)
-	}
-	idSvc.auditLog = audit.NewAuditLog(removeOnRegistered{func() error { return sqlStore.UpdateAppStatus("app-mid", "inactive") }})
-	lt := saveAppLaunchToken(t, sqlStore, "app-mid", store.LaunchTokenRecord{})
-
-	if err := registerWith(t, idSvc, sqlStore, lt); !errors.Is(err, ErrAppRemoved) {
-		t.Fatalf("err = %v, want ErrAppRemoved: no token once the app is removed", err)
 	}
 }

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/store"
 )
 
@@ -74,16 +73,5 @@ func TestRegister_LoweredTokenTTL(t *testing.T) {
 	}
 	if resp.ExpiresIn > 60 {
 		t.Errorf("expires_in = %d, want at most the app's 60", resp.ExpiresIn)
-	}
-}
-
-func TestRegister_LimitNarrowedMidway(t *testing.T) {
-	idSvc, s, _ := setupIdSvc(t)
-	lt := saveLimitedApp(t, s, "app-midway")
-	idSvc.auditLog = audit.NewAuditLog(removeOnRegistered{func() error {
-		return s.UpdateAppCeiling("app-midway", []string{"read:data:*"})
-	}})
-	if _, err := idSvc.Register(limitReq(t, s, lt, "write:data:x")); !errors.Is(err, ErrScopeViolation) {
-		t.Fatalf("err = %v, want ErrScopeViolation", err)
 	}
 }

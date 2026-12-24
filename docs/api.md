@@ -820,7 +820,7 @@ The 29 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
-| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
+| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. A refused registration leaves no `agent_registered` or `token_issued` event. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
 | `launch_token_denied` | `POST /v1/app/launch-tokens` was refused. `agent_id` is `app:<app_id>`. A request beyond the app's scope ceiling is `scope_ceiling_exceeded` instead |
 | `app_registration_denied` | `POST /v1/admin/apps` was refused with 400. The detail holds the app name as sent, the operator and the reason (`app=… created_by=… reason=…`), and the scopes when they are the reason |
 | `app_update_denied` | `PUT /v1/admin/apps/{id}` was refused with 400 or 404 (`app_id=… updated_by=… reason=…`). `scopes` and `token_ttl` are saved one after the other, so one request can leave `app_updated` for the scopes and `app_update_denied` for the lifetime |
@@ -980,7 +980,7 @@ Update an application's scope ceiling or token TTL.
 | `scopes` | string[] | No | New scope ceiling |
 | `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value also shortens agent tokens from launch tokens already made |
 
-A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused. Agents already registered keep their scope.
+A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused. If the limit changes while a registration is running, the registration is either refused, which can use the launch token up, or counts as made before the change. Agents already registered keep their scope.
 
 **Response 200:** Updated application object.
 

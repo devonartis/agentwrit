@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/devonartis/agentwrit/internal/app"
+	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/authz/keyprooftest"
 	"github.com/devonartis/agentwrit/internal/cfg"
@@ -341,6 +342,42 @@ func TestRemovedApp_StopsAgentsFromBeforeARestart(t *testing.T) {
 	}
 	if code, _ := b.renew(t, a); code != http.StatusUnauthorized {
 		t.Errorf("renew = %d, want 401", code)
+	}
+}
+
+// removeOnRegistered removes the app while an agent's success is being written
+// to the log: too late for the registration to be refused.
+type removeOnRegistered struct{ remove func() error }
+
+func (r removeOnRegistered) SaveAuditEvent(e audit.AuditEvent) error {
+	if e.EventType == audit.EventAgentRegistered {
+		return r.remove()
+	}
+	return nil
+}
+
+func TestRemovedApp_StopsAnAgentThatWasJustRegistering(t *testing.T) {
+	b := newBroker(t)
+	appID := b.app(t, "midway")
+	var removed error
+	b.ids = identity.NewIdSvc(b.st, b.tkn, "test.local", audit.NewAuditLog(removeOnRegistered{func() error {
+		removed = b.apps.DeregisterApp(appID, "admin")
+		return nil
+	}}), "")
+	a := b.agent(t, appID)
+	if removed != nil {
+		t.Fatalf("remove: %v", removed)
+	}
+	for _, phase := range []string{"at once", "after a restart"} {
+		if phase == "after a restart" {
+			b = b.restart(t)
+		}
+		if b.valid(t, a) {
+			t.Errorf("%s: valid although its app was removed", phase)
+		}
+		if code, _ := b.renew(t, a); code != http.StatusUnauthorized {
+			t.Errorf("%s: renew = %d, want 401", phase, code)
+		}
 	}
 }
 

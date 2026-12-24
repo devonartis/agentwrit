@@ -122,8 +122,9 @@ func (s *IdSvc) audienceSlice() []string {
 //  6. Verify the nonce signature against the public key.
 //  7. Consume the launch token (always, P3-2).
 //  8. Generate a SPIFFE ID for the agent.
-//  9. Issue a JWT token with the granted scope.
-//  10. Persist the agent record.
+//  9. Check once more that the app still exists and allows the scope.
+//  10. Issue a JWT token with the granted scope.
+//  11. Persist the agent record.
 //
 // SECURITY: Scope enforcement (step 3) occurs before launch token
 // consumption so that a scope violation does not waste a single-use token.
@@ -198,8 +199,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// The creating app as it is now: removal voids its unused launch tokens,
 	// and a narrowed limit binds them. Checked here so a refusal uses up
 	// neither the nonce nor the launch token.
-	app, err := s.checkApp(ltRec, req.RequestedScope)
-	if err != nil {
+	if _, err := s.checkApp(ltRec, req.RequestedScope); err != nil {
 		return nil, err
 	}
 
@@ -272,6 +272,22 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		return nil, fmt.Errorf("generate SPIFFE ID: %w", err)
 	}
 
+	// Checked again: the operator may have removed or narrowed the app while this
+	// registration ran. This is the last refusal, and it comes before anything
+	// is made, saved, counted or logged as a success, because a log entry cannot
+	// be taken back.
+	//
+	// A change that comes later than this counts as made after the registration.
+	// A removal still stops the token: it names the app, and
+	// app.AppSvc.DeregisterApp revokes app:<id> after marking the app inactive.
+	// A narrowed app's agent keeps its scope, like the app's other running
+	// agents. No lock closes that gap: a removal would then have to wait for
+	// every registration in progress and its log writes.
+	app, err := s.checkApp(ltRec, req.RequestedScope)
+	if err != nil {
+		return nil, err
+	}
+
 	// The launch token's MaxTTL is already within the app's token_ttl
 	// (NEW-APP-N1, checked when the launch token was created).
 	ttl := ltRec.MaxTTL
@@ -339,12 +355,6 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		s.auditLog.Record("token_issued", agentID, req.TaskID, req.OrchID,
 			tknDetail,
 			audit.WithOutcome("success"))
-	}
-
-	// Checked again as the last step: the app may have been removed or narrowed
-	// while this registration ran, and then its token must not be handed out.
-	if _, err := s.checkApp(ltRec, req.RequestedScope); err != nil {
-		return nil, err
 	}
 
 	// Metrics
