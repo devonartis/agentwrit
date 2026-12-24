@@ -367,7 +367,7 @@ POST /v1/delegate
 
 | File | What it does |
 |------|-------------|
-| `internal/deleg/deleg_svc.go:206` | `Delegate()` — scope attenuation + chain building |
+| `internal/deleg/deleg_svc.go:207` | `Delegate()` — scope attenuation + chain building |
 | `internal/token/tkn_claims.go:47` | `DelegRecord` struct — chain entry |
 | `internal/handler/deleg_hdl.go` | `POST /v1/delegate` — HTTP handler; checks the key proof before the body |
 | `internal/authz/key_proof.go` | `KeyProofChecker` — checks the `DPoP` key proof on renew, release, delegate and validate |

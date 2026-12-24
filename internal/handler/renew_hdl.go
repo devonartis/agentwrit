@@ -242,8 +242,8 @@ func (h *RenewHdl) refuseByAppLimit(w http.ResponseWriter, r *http.Request, clai
 }
 
 // writeLimitNotChecked is the answer of renewal and delegation when the app could
-// not be looked up. Nothing was issued or canceled, so 503 tells software to
-// retry, as in writeNotSaved.
+// not be looked up. Nothing was issued or canceled, so 503 tells software to ask
+// again. It needs a fresh key proof for that: the one it sent is used up.
 func writeLimitNotChecked(w http.ResponseWriter, r *http.Request) {
 	problemdetails.WriteProblem(r.Context(), w, http.StatusServiceUnavailable,
 		"service_unavailable", app.ErrLimitNotChecked.Error()+"; retry", r.URL.Path)

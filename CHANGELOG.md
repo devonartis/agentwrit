@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Permissions:** a token that holds more than the app's current scope ceiling is not renewed (403 `scope_violation`, "the token's scope exceeds the app's current limit; register again"). An agent can hand on only what is inside the ceiling (403 `scope_violation`, "delegated scope exceeds the app's current limit"). The agent registers again within the new limit.
 - **Lifetime:** a renewed or handed-on token is shortened to the app's current `token_ttl`, not refused. It stays that short until the agent registers again. Plan renewals from `expires_in`.
 - Tokens already issued are not revoked and work until their own end. To stop an agent at once, use `awrit revoke`. If the limit is raised again before a token ends, that token renews again.
-- **New answer:** renew and delegate answer 503 "the app's current limit could not be checked; retry" when the broker cannot read the app's record. Nothing has changed then; send the request again. `POST /v1/delegate` did not answer 503 before.
+- **New answer:** renew and delegate answer 503 "the app's current limit could not be checked; retry" when the broker cannot read the app's record. Nothing has changed then; send the request again with a fresh key proof. `POST /v1/delegate` did not answer 503 before.
 - Each refusal leaves one audit entry with the app, the agent, the token's ID, what was asked for and the limit: `token_renewal_failed` for a renewal, `delegation_attenuation_violation` for a hand-off. `awrit audit events` finds it by the agent and by `--agent-id app:<app-id>`.
 - Agent tokens issued before the `app_id` claim name no app, so their renewal is not checked. They end at their session end at the latest.
 

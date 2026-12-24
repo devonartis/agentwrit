@@ -61,7 +61,7 @@ func searchFor(agentID string) agentSearch {
 func (s agentSearch) matches(evt AuditEvent) bool {
 	return evt.AgentID == s.agentID ||
 		(evt.EventType == EventDelegationCreated && strings.HasPrefix(evt.Detail, s.asGiver)) ||
-		(s.asApp != "" && evt.Outcome == "denied" && namesApp(evt.Detail, s.asApp))
+		(s.asApp != "" && namesApp(evt.Detail, s.asApp))
 }
 
 // namesApp reads only the end of the detail: asApp and then the token's ID, which

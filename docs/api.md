@@ -489,7 +489,7 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 | 403 | `forbidden` | The agent token holds an `admin:` or `app:` scope (only possible for a token issued before that was refused). Detail: `"admin and app permissions cannot be renewed"`. Not revoked; it expires on its own. |
 | 403 | `forbidden` | The token was delegated (it has a delegation chain). Detail: `"delegated tokens cannot be renewed"`. Not revoked; it works until its own end. For longer work the delegating agent delegates again. |
 | 403 | `scope_violation` | The token's scope is above the app's current limit. Detail: `"the token's scope exceeds the app's current limit; register again"`. Not revoked; it works until its own end. Audited as `token_renewal_failed`, outcome `denied`. |
-| 503 | `service_unavailable` | The app's current limit could not be read. Detail: `"the app's current limit could not be checked; retry"`. No new token is issued and the current token is still valid; retry. |
+| 503 | `service_unavailable` | The app's current limit could not be read. Detail: `"the app's current limit could not be checked; retry"`. No new token is issued and the current token is still valid; send the request again with a fresh key proof. |
 | 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
 
 ```bash
@@ -574,7 +574,7 @@ Each `DelegRecord`:
 | 403 | `scope_violation` | Requested scope is above the app's current limit, although the delegator's token holds it: the operator lowered the limit after that token was issued. Scope inside the limit can still be delegated. Detail: `"delegated scope exceeds the app's current limit"`. Audited as `delegation_attenuation_violation`, outcome `denied`. |
 | 404 | `not_found` | Delegate agent not registered, or not an agent of the caller's app (also a caller registered before a broker restart). Audited as `scope_violation`, outcome `denied`, with the real reason. |
 | 500 | `internal_error` | Delegation failed (including a receiving agent whose stored key is not a usable Ed25519 key) |
-| 503 | `service_unavailable` | The app's current limit could not be read. Detail: `"the app's current limit could not be checked; retry"`. No token is issued; retry. Audited as `scope_violation`, outcome `denied`. |
+| 503 | `service_unavailable` | The app's current limit could not be read. Detail: `"the app's current limit could not be checked; retry"`. No token is issued; send the request again with a fresh key proof. Audited as `scope_violation`, outcome `denied`. |
 
 ```bash
 # DPOP: a proof for POST http://localhost:8080/v1/delegate, signed with the delegator's key

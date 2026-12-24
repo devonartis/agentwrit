@@ -739,7 +739,8 @@ components:
         The cancellation could not be saved to the database
         (detail "cancellation was not saved; retry"). Retry the same request.
         Renewal also answers 503 when the app's current limit could not be read
-        (detail "the app's current limit could not be checked; retry").
+        (detail "the app's current limit could not be checked; retry"): send it
+        again with a fresh key proof.
       content:
         application/problem+json:
           schema:
@@ -749,7 +750,8 @@ components:
       description: >
         The app's current limit could not be read
         (detail "the app's current limit could not be checked; retry").
-        No token was issued. Retry the same request.
+        No token was issued. Send the request again with a fresh key proof:
+        a proof works once.
       content:
         application/problem+json:
           schema:

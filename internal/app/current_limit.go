@@ -18,7 +18,8 @@ var (
 	ErrAboveLimit = errors.New("scope exceeds the app's current limit")
 	ErrRemoved    = errors.New("the app was removed")
 	// ErrLimitNotChecked: the app could not be looked up. Nothing is wrong with
-	// the caller, so the routes answer 503 and the same request can be retried.
+	// the caller, so the routes answer 503 and the caller can ask again, with a
+	// fresh key proof: the one it sent is used up.
 	ErrLimitNotChecked = errors.New("the app's current limit could not be checked")
 )
 
@@ -29,7 +30,7 @@ type Lookup interface {
 
 // CurrentLimit holds an agent's request to its app's limit as it is now, not as
 // it was when the agent signed up (ADR 034). It returns the longest lifetime a
-// new token may have, in seconds; 0 means the app sets none.
+// new token may have, in seconds; 0 or less means the app sets none.
 //
 // Called by: handler.RenewHdl with the whole scope of the token, because a
 // renewal copies it, and deleg.DelegSvc with only the scope being handed on.
@@ -64,5 +65,5 @@ func CurrentLimit(apps Lookup, appID string, scope []string) (maxTTL int, err er
 		return 0, fmt.Errorf("%w | requested=%s | app_limit=%s", ErrAboveLimit,
 			audit.Values(scope, " "), audit.Values(rec.ScopeCeiling, " "))
 	}
-	return max(rec.TokenTTL, 0), nil
+	return rec.TokenTTL, nil
 }

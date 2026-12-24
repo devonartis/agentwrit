@@ -16,7 +16,7 @@ func TestQuery_FindsNamesInDetail(t *testing.T) {
 	const taker = "spiffe://d/agent/o/task-b/taker"
 	al := NewAuditLog(nil)
 	record := func(kind, agent, task, detail string) string {
-		al.Record(kind, agent, task, "o", detail, WithOutcome("denied"))
+		al.Record(kind, agent, task, "o", detail)
 		ev := al.Events()
 		return ev[len(ev)-1].ID
 	}
