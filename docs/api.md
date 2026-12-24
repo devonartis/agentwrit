@@ -359,8 +359,10 @@ The app names the orchestrator and task when it creates the launch token. The ag
 | 400 | `invalid_request` | Malformed JSON or missing required fields |
 | 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key. A launch token that was already used, presented again before or after it expired, is also recorded in the audit trail as `launch_token_reused` |
 | 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
-| 403 | `name_mismatch` | `orch_id` or `task_id` was sent and differs from the launch token's. Detail: `"orch_id or task_id differs from the launch token"`. The launch token is not used up; audited as `registration_policy_violation`, outcome `denied` |
+| 403 | `name_mismatch` | `orch_id` or `task_id` was sent and differs from the launch token's. Detail: `"orch_id or task_id differs from the launch token"`. The launch token is not used up |
 | 500 | `internal_error` | Unexpected failure |
+
+A refusal of a good launch token is recorded as `registration_policy_violation`, outcome `denied`, naming the app that made the launch token. Two of the above are not: malformed JSON, because the broker does not read a launch token from it, and 500.
 
 ```bash
 curl -X POST http://localhost:8080/v1/register \
@@ -643,8 +645,11 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `app:launch-tokens:*` scope, or the caller is not an app |
 | 403 | `forbidden` | Requested scopes exceed app's scope ceiling |
+| 403 | `forbidden` | The app has no record, or it could not be looked up. Detail: `"app not found"`. The audit entry says which |
 | 403 | `forbidden` | `allowed_scope` includes an `admin:` or `app:` scope, even if the app's stored ceiling holds it. Detail: `"admin and app permissions cannot be given to agents"` |
 | 500 | `internal_error` | Token creation failed |
+
+Every refusal of an app is recorded with `agent_id` `app:<app_id>`: `scope_ceiling_exceeded` when the request is beyond the ceiling, otherwise `launch_token_denied`.
 
 ```bash
 curl -X POST http://localhost:8080/v1/app/launch-tokens \
@@ -763,7 +768,7 @@ Query the hash-chained audit trail with filters and pagination.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `agent_id` | string | -- | Filter by agent SPIFFE ID |
+| `agent_id` | string | -- | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app |
 | `task_id` | string | -- | Filter by task ID |
 | `event_type` | string | -- | Filter by event type |
 | `outcome` | string | -- | Filter by outcome (e.g. `success`, `denied`) |
@@ -787,8 +792,8 @@ Each `AuditEvent`:
 |---|---|---|
 | `id` | string | Sequential ID (`evt-000001`) |
 | `timestamp` | string | RFC3339 timestamp |
-| `event_type` | string | One of 27 event types |
-| `agent_id` | string | Agent SPIFFE ID (if applicable) |
+| `event_type` | string | One of 29 event types |
+| `agent_id` | string | Agent SPIFFE ID. For a refusal before an agent has one: `app:<app_id>`, or `admin` for the operator. `launch_token_reused` and `app_auth_failed` leave it empty and name the app or client in the detail |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
 | `detail` | string | Human-readable description (PII-sanitized). Values the caller chose may appear in quotes, see below |
@@ -804,7 +809,7 @@ Each `AuditEvent`:
 
 **Permissions are not hidden.** A list of permissions is stored as written when every entry in it is a well-formed `action:resource:identifier`, even if a permission holds a word such as `secret` or `password`, so the list shows everything that was granted or asked for. Never put a password or key inside a permission: it is readable in the audit log, in the token and in the app record. A list holding anything that is not a well-formed permission (possible only in a refused request) is still masked from the separator after such a word to the end of that list.
 
-The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
+The 29 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
 | Event Type | Description |
 |---|---|
@@ -813,6 +818,10 @@ The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
+| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
+| `launch_token_denied` | `POST /v1/app/launch-tokens` was refused. `agent_id` is `app:<app_id>`. A request beyond the app's scope ceiling is `scope_ceiling_exceeded` instead |
+| `app_registration_denied` | `POST /v1/admin/apps` was refused with 400. The detail holds the app name as sent, the operator and the reason (`app=… created_by=… reason=…`), and the scopes when they are the reason |
+| `app_update_denied` | `PUT /v1/admin/apps/{id}` was refused with 400 or 404 (`app_id=… updated_by=… reason=…`). `scopes` and `token_ttl` are saved one after the other, so one request can leave `app_updated` for the scopes and `app_update_denied` for the lifetime |
 | `key_proof_failed` | Renew, release or delegate of a token that names a key was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
 | `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
 
@@ -897,6 +906,8 @@ curl -X POST http://localhost:8080/v1/admin/apps \
   -H "Content-Type: application/json" \
   -d '{"name": "my-app", "scopes": ["read:data:*"], "token_ttl": 1800}'
 ```
+
+Every 400 is recorded as `app_registration_denied`.
 
 ---
 
@@ -984,6 +995,8 @@ curl -X PUT http://localhost:8080/v1/admin/apps/{id} \
   -H "Content-Type: application/json" \
   -d '{"scopes": ["read:data:*", "write:data:reports"], "token_ttl": 3600}'
 ```
+
+Every 400 and 404 is recorded as `app_update_denied`.
 
 ---
 

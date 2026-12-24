@@ -299,7 +299,7 @@ paths:
           in: query
           schema:
             type: string
-          description: Filter by agent ID
+          description: Filter by agent ID, or app:{app_id} for the refusals recorded against one app
         - name: task_id
           in: query
           schema:
@@ -1054,6 +1054,9 @@ components:
                 type: string
               agent_id:
                 type: string
+                description: >
+                  Agent SPIFFE ID. For a refusal before an agent has one,
+                  app:{app_id}, or admin for the operator.
               task_id:
                 type: string
               orch_id:

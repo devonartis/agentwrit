@@ -102,7 +102,7 @@ Query the broker's audit trail. Events record all meaningful actions: token issu
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent. |
+| `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent. `app:<app-id>` shows an app's refused launch token requests and its agents' refused sign-ups. It does not show `launch_token_reused` or `app_auth_failed`, whose agent ID is empty: use `--event-type` for those. |
 | `--task-id` | string | (empty) | Filter by task ID. Shows all events for a specific delegated task. |
 | `--event-type` | string | (empty) | Filter by event type (e.g., `token_issued`, `token_revoked`, `scope_narrowed`, `agent_denied`). |
 | `--since` | string | (empty) | Events after this time in RFC3339 format (e.g., `2026-02-27T10:30:00Z`). |
@@ -118,7 +118,7 @@ Query the broker's audit trail. Events record all meaningful actions: token issu
 | ID | Unique event identifier (sequential, e.g. `evt-000001`) |
 | TIMESTAMP | RFC3339 timestamp when the event occurred |
 | EVENT TYPE | Type of event (token_issued, token_revoked, etc.) |
-| AGENT ID | SPIFFE ID of the agent involved (or empty for broker operations) |
+| AGENT ID | SPIFFE ID of the agent involved. For a refusal before an agent has one: `app:<app-id>`, or `admin` for the operator. Empty for broker operations, `launch_token_reused` and `app_auth_failed` |
 | OUTCOME | success or denied |
 | DETAIL | Additional context, truncated to 60 characters for readability |
 
@@ -157,6 +157,17 @@ awrit audit events --event-type token_revoked --since 2026-02-27T14:32:10Z
 Show all failed authorization attempts:
 ```bash
 awrit audit events --outcome denied
+```
+
+Show an app's refused launch token requests and its agents' refused sign-ups (app IDs are in `awrit app list`):
+```bash
+awrit audit events --agent-id app:<app-id> --outcome denied
+```
+
+Show app registrations and changes the broker refused:
+```bash
+awrit audit events --event-type app_registration_denied
+awrit audit events --event-type app_update_denied
 ```
 
 Audit a specific agent (with JSON output for parsing):

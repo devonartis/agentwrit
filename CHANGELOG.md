@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — refusals are recorded, with a name (2026-12-23)
+
+- **App registrations and changes that the broker refuses are now in the audit log.** `awrit app register` leaves `app_registration_denied` and `awrit app update` leaves `app_update_denied`, with the operator, the app and the reason. Before this, a refused try, such as giving an app an operator permission, left no trace.
+- **A refused agent sign-up names the app that invited the agent.** `registration_policy_violation` now has `agent_id` `app:<app_id>`, and its detail always ends with `app_id=`. `agent_id` was empty before, and two of the refusals did not name the app anywhere.
+- More sign-up refusals are recorded the same way when the launch token is good: a missing field, and a nonce, key or signature that is not accepted.
+- `POST /v1/app/launch-tokens` now also records `launch_token_denied` for a malformed body and for an app that has no record or cannot be looked up.
+- `awrit audit events --agent-id app:<app-id>` shows these refusals for one app.
+- **Not recorded, on purpose:** sign-ups that are malformed JSON, or whose launch token the broker does not know or expired unused.
+- What callers send and the answers they get are unchanged. **Alerts:** rules that match an empty `agent_id`, or the full text of `registration_policy_violation`, need updating. There are now 29 event types.
+
 ### Security — cancelling a task names the app (2026-12-23)
 
 - **Breaking for operators: a `task` revocation must name the app.** Use `awrit revoke --level task --app <app-id> --target <task>`, or add `app_id` to `POST /v1/revoke`. Without it the answer is 400 and nothing is cancelled, so update scripts and runbooks before you need them. `awrit app list` shows the IDs.

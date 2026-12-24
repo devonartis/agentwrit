@@ -307,7 +307,7 @@ def stories():
     for label, kind, words, want in (
         ("app limit", "scope_ceiling_exceeded", [], f"app={app_id} requested={listed(over)} ceiling={listed(ceiling)}"),
         ("launch token", "registration_policy_violation", ["exceeds allowed"],
-         f"scope violation: requested {listed(over)} exceeds allowed {listed(PERMS)}"),
+         f"scope violation: requested {listed(over)} exceeds allowed {listed(PERMS)} app_id={app_id}"),
         ("delegation", "delegation_attenuation_violation", [],
          f"delegation_attenuation_violation | delegator={a['agent_id']} | target={b['agent_id']} | requested={listed(over)} | allowed={listed(PERMS)}"),
         ("operator route", "scope_violation", ["actual="],
@@ -335,7 +335,7 @@ def stories():
     check("name entry", f'launch token issued for agent="password: ***REDACTED***" scope=[read:data:*] max_ttl=300 '
           f"created_by=app:{plain['app_id']} app_id={plain['app_id']}", named["detail"])
     refused = one(new, "registration_policy_violation")
-    check("refusal entry", 'scope violation: requested ["secret=***REDACTED***"] exceeds allowed [read:data:*]', refused["detail"])
+    check("refusal entry", f'scope violation: requested ["secret=***REDACTED***"] exceeds allowed [read:data:*] app_id={plain["app_id"]}', refused["detail"])
     shown(named, refused)
 
     table("S5 [ACCEPTANCE]: restart, then the auditor reads everything", "Operator restarts; auditor reads database and API",
