@@ -56,7 +56,7 @@ func TestRenew_SessionEnd(t *testing.T) {
 			auditLog := audit.NewAuditLog(nil)
 			valMw := authz.NewValMw(tknSvc, auditLog, "")
 			mux := http.NewServeMux()
-			mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())))
+			mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, nil, auditLog, fixtureKeyProof())))
 
 			// Bound to the fixture key; renewReq sends a proof with it (P0-2).
 			issued, err := tknSvc.Issue(token.IssueReq{

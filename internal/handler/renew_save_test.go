@@ -48,7 +48,7 @@ func renewEnv(t *testing.T) (http.Handler, *token.TknSvc, *flakySaveStore, *audi
 	valMw := authz.NewValMw(tknSvc, auditLog, "")
 
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())))
+	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, nil, auditLog, fixtureKeyProof())))
 
 	resp, err := tknSvc.Issue(token.IssueReq{
 		Sub:    "spiffe://test.local/agent/orch-1/task-1/abc",

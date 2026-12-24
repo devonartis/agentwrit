@@ -371,6 +371,10 @@ func (s *TknSvc) WouldBeRevoked(claims *TknClaims) bool {
 // TTL=120 could renew and get TTL=300 — a privilege escalation. MaxTTL
 // clamp still applies via Issue().
 //
+// maxTTL, when > 0, is the app's current token_ttl, which RenewHdl has just read
+// (ADR 034): a longer lifetime is shortened to it. It never lengthens one, so a
+// token that was once shortened stays short when the app's limit is raised again.
+//
 // Predecessor revocation is mandatory and happens BEFORE issuance. It is
 // saved first (see revoke.RevSvc.RevokeByJTI): if the save fails, nothing has
 // changed, the presented token is still valid and the caller may retry.
@@ -384,7 +388,7 @@ func (s *TknSvc) WouldBeRevoked(claims *TknClaims) bool {
 // session_exp, as no time could be added. More time needs a new registration
 // with a fresh launch token from the agent's app. Nothing is stored: the end
 // is read from the signed token only.
-func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
+func (s *TknSvc) Renew(tokenStr string, maxTTL int) (*IssueResp, error) {
 	claims, err := s.Verify(tokenStr)
 	if err != nil {
 		return nil, err
@@ -423,6 +427,10 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 	if originalTTL <= 0 {
 		originalTTL = s.cfg.DefaultTTL
 	}
+	ttl := originalTTL
+	if maxTTL > 0 {
+		ttl = min(ttl, maxTTL)
+	}
 
 	resp, err := s.Issue(IssueReq{
 		Sub:        claims.Sub,
@@ -433,7 +441,7 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 		AppId:      claims.AppId,
 		Sid:        claims.Sid,
 		SessionExp: claims.SessionExp,
-		TTL:        originalTTL,
+		TTL:        ttl,
 		DelegChain: claims.DelegChain,
 		ChainHash:  claims.ChainHash,
 		// P0-2: the renewed token stays bound to the same key. RenewHdl has

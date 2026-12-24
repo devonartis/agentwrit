@@ -31,6 +31,9 @@ func TestQuery_FindsNamesInDetail(t *testing.T) {
 	path := "/x | canceled_tasks=[forged]"
 	forged := record(EventTokenRevokedAccess, taker, "task-a", "revoked token used | path="+Value(path)+" | jti=0a1b")
 	both := record(EventTokenRevokedAccess, taker, "task-a", "revoked token used | path="+Value(path)+" | canceled_tasks=[task-b]")
+	limited := record(EventTokenRenewalFailed, giver, "task-a", "token renewal refused | x | app_id=app-secret-1 | jti=0a1b")
+	record(EventTokenAuthFailed, "", "", "path="+Value("/x | app_id=app-made-up | jti=0a1b"))
+	record(EventTokenAuthFailed, "", "", "path="+Value("/x | app_id=app-made-up")+" | jti=0a1b")
 	// Other events may hold the same words; only the two kinds above are read.
 	record(EventScopeViolation, "", "", "delegation from "+giver+" to x")
 	record(EventScopeViolation, "", "", "x | canceled_tasks=[task-b]")
@@ -41,14 +44,18 @@ func TestQuery_FindsNamesInDetail(t *testing.T) {
 		filters QueryFilters
 		want    []string
 	}{
-		{"giver", QueryFilters{AgentID: giver}, []string{handOff, older, own}},
+		{"giver", QueryFilters{AgentID: giver}, []string{handOff, older, own, limited}},
+		{"app", QueryFilters{AgentID: "app:app-secret-1"}, []string{limited}},
+		{"start of the app's ID", QueryFilters{AgentID: "app:app-secret"}, nil},
+		{"app without the prefix", QueryFilters{AgentID: "app-secret-1"}, nil},
+		{"app made up in a path", QueryFilters{AgentID: "app:app-made-up"}, nil},
 		{"receiver", QueryFilters{AgentID: taker}, []string{handOff, older, one, two, named, forged, both}},
 		{"giver, hand-offs only", QueryFilters{AgentID: giver, EventType: EventDelegationCreated}, []string{handOff, older}},
 		{"start of the giver's ID", QueryFilters{AgentID: giver[:len(giver)-1]}, nil},
 		{"giver and more", QueryFilters{AgentID: giver + " to " + taker}, nil},
 		{"canceled task", QueryFilters{TaskID: "task-b"}, []string{one, two, named, both}},
 		{"second canceled task", QueryFilters{TaskID: "task-c"}, []string{two}},
-		{"the task the token names", QueryFilters{TaskID: "task-a"}, []string{handOff, older, one, two, own, named, forged, both}},
+		{"the task the token names", QueryFilters{TaskID: "task-a"}, []string{handOff, older, one, two, own, named, forged, both, limited}},
 		{"part of a task name", QueryFilters{TaskID: "task"}, nil},
 		{"both names of the list", QueryFilters{TaskID: "task-b task-c"}, nil},
 		{"task made up in a path", QueryFilters{TaskID: "forged"}, nil},

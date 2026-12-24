@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/devonartis/agentwrit/internal/app"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/deleg"
 	"github.com/devonartis/agentwrit/internal/obs"
@@ -69,12 +70,14 @@ func (h *DelegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, deleg.ErrDelegatorExpired):
 			// The giver has no time left to hand on (P0-7).
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", deleg.ErrDelegatorExpired.Error(), r.URL.Path)
-		case errors.Is(err, deleg.ErrScopeViolation), errors.Is(err, deleg.ErrReservedScope):
+		case errors.Is(err, deleg.ErrScopeViolation), errors.Is(err, deleg.ErrReservedScope), errors.Is(err, deleg.ErrAppLimit):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", err.Error(), r.URL.Path)
 		case errors.Is(err, deleg.ErrDepthExceeded):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", "delegation depth limit exceeded", r.URL.Path)
 		case errors.Is(err, deleg.ErrDelegateNotFound):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusNotFound, "not_found", "delegate agent not found", r.URL.Path)
+		case errors.Is(err, app.ErrLimitNotChecked):
+			writeLimitNotChecked(w, r)
 		default:
 			problemdetails.WriteProblem(r.Context(), w, http.StatusInternalServerError, "internal_error", "delegation failed", r.URL.Path)
 		}
