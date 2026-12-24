@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When an app was removed or narrowed while one of its agents was signing up, the agent was refused, but the audit log also said `agent_registered` and `token_issued` with outcome `success`. The broker also kept a record of the agent and counted the token in `agentwrit_tokens_issued_total`. No token was handed out.
 - A refused sign-up now leaves one `registration_policy_violation` that names the app, and nothing that says it succeeded.
-- A sign-up that the broker has already accepted when the change arrives counts as made just before it, and is logged as a success. If the app was removed, the removal stops that agent like all its others. If the app was narrowed, the agent keeps its scope like the app's other running agents. Its `agent_registered` event can then come after `app_updated` in the log.
+- A sign-up that the broker has already accepted when the change arrives counts as made just before it, and is logged as a success. Its `agent_registered` and `token_issued` events can then come shortly after `app_deregistered` or `app_updated` in the log. If the app was removed, the removal stops that agent like all its others. If the app was narrowed, the agent keeps its scope like the app's other running agents; to stop it, revoke it by its ID.
 - What callers send, the answers to refused sign-ups, and the events of a successful one are unchanged. Events saved before upgrading are not changed.
 
 ### Security — refusals are recorded, with a name (2026-12-23)
