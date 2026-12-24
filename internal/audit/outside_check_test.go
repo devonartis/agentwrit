@@ -19,17 +19,31 @@ import (
 
 // scripts/check_audit_log.py is the outsider's check. It shares no code with
 // walk, so these tests are what keeps the two from giving different verdicts.
+// testdata/by_the_docs.py follows the steps docs/common-tasks.md gives to
+// somebody who writes their own check. Every file the script sees here goes
+// through it too, so the docs cannot promise a different verdict unnoticed.
 
-// runScript runs the script on a file with the given content. -I and -S leave
-// only Python's own library, which is what the docs promise.
+// runScript runs the script on a file with the given content, and fails the
+// test if the written steps give another verdict.
 func runScript(t *testing.T, content []byte, args ...string) (exit int, stdout, stderr string) {
 	t.Helper()
-	script, err := filepath.Abs("../../scripts/check_audit_log.py")
-	if err != nil {
-		t.Fatal(err)
-	}
 	file := filepath.Join(t.TempDir(), "audit.json")
 	if err := os.WriteFile(file, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	exit, stdout, stderr = runPython(t, "../../scripts/check_audit_log.py", file, args...)
+	if byDocs, _, errOut := runPython(t, "testdata/by_the_docs.py", file, args...); byDocs != exit {
+		t.Errorf("the script exits with %d, the written steps give %d\n%s%s%s", exit, byDocs, stdout, stderr, errOut)
+	}
+	return exit, stdout, stderr
+}
+
+// runPython runs a script on a file. -I and -S leave only Python's own library,
+// which is what the docs promise.
+func runPython(t *testing.T, path, file string, args ...string) (exit int, stdout, stderr string) {
+	t.Helper()
+	script, err := filepath.Abs(path)
+	if err != nil {
 		t.Fatal(err)
 	}
 	python := []string{"python3"}
@@ -272,6 +286,41 @@ func TestOutsideCheck_CountsAndGaps(t *testing.T) {
 	}
 }
 
+// The broker writes its report of a failed check before the seal. That report
+// is the one new entry that may stand between an early entry that cannot be read
+// and its seal, so such an entry is not reported as changed as well.
+func TestOutsideCheck_TheBrokersReportMayComeBeforeTheSeal(t *testing.T) {
+	old := appendOld(nil, "a", "bad\xffbyte", "b")
+	old[0].Detail = "changed before the upgrade"
+	al, _ := start(old)
+	record(al, 2)
+	exit, stdout, stderr := runScript(t, exported(t, al.Events()))
+	if exit != 1 || !strings.Contains(stdout, "PROBLEM: "+old[0].ID+": ") {
+		t.Errorf("exit %d, want 1 and the changed entry\n%s%s", exit, stdout, stderr)
+	}
+	if strings.Contains(stdout, "PROBLEM: "+old[1].ID+": ") || !strings.Contains(stdout, "note: "+old[1].ID+": ") {
+		t.Errorf("the entry that cannot be read was not changed:\n%s", stdout)
+	}
+}
+
+// The seal fits and the script cannot compute the old hash, so only the number in
+// the broker's report shows this change.
+func TestOutsideCheck_TheBrokersCountShowsAChangeTheFileCannot(t *testing.T) {
+	al, g := start(appendOld(nil, "a", "b"))
+	record(al, 1)
+	changed := append([]AuditEvent(nil), g.saved...)
+	last := len(changed) - 1
+	changed[last].Detail = "\ufffd"
+	al, _ = start(withSeal(t, changed))
+	if al.IntegrityProblems() == 0 {
+		t.Fatal("the broker should find the changed entry")
+	}
+	exit, stdout, stderr := runScript(t, exported(t, al.Events()))
+	if exit != 1 || !strings.Contains(stdout, "the broker reported more changed entries") {
+		t.Errorf("exit %d, want 1 and the broker's count\n%s%s", exit, stdout, stderr)
+	}
+}
+
 // Neither check can find these in the log alone, which docs/concepts.md says.
 func TestOutsideCheck_Seen(t *testing.T) {
 	log := mixedLog(t)
@@ -347,6 +396,10 @@ func TestOutsideCheck_CannotBeChecked(t *testing.T) {
 		{"start of a log an earlier version serves", exported(t, earlierRelease(nil, 4))},
 		{"first page of more", bytes.Replace(exported(t, log), []byte(fmt.Sprintf(`"total":%d`, len(log))), []byte(`"total":5000`), 1)},
 		{"a later page", bytes.Replace(exported(t, log), []byte(`"offset":0`), []byte(`"offset":100`), 1)},
+		// A real export holds at least its own sign-in.
+		{"no entries", exported(t, nil)},
+		{"a search that found nothing", page(`[]`, "0", "0")},
+		{"a name twice in a log that is otherwise whole", bytes.Replace(exported(t, log), []byte(`"detail":`), []byte(`"detail":"x","detail":`), 1)},
 		{"cut in the middle", []byte(good[:len(good)/2])},
 		{"empty file", nil},
 		{"not JSON", []byte("ID  TIMESTAMP")},
@@ -518,9 +571,18 @@ func TestOutsideCheck_LaterSealIsNoExcuse(t *testing.T) {
 	}
 
 	// Nothing the broker wrote follows the last entry, so only the kept line helps.
+	// The answer is that the file cannot be checked, which alone would sound
+	// harmless, so it has to say what it means for a line from an earlier check.
+	const meaning = "from an earlier check that found no problems, the file was changed"
 	exit, stdout, stderr := runScript(t, exported(t, edit(len(log)-1)), "--seen", kept)
-	if exit != 2 || strings.Contains(stdout, "last: ") {
-		t.Errorf("kept entry changed: exit %d, want 2\n%s%s", exit, stdout, stderr)
+	if exit != 2 || strings.Contains(stdout, "last: ") || !strings.Contains(stderr, meaning) {
+		t.Errorf("kept entry changed: exit %d, want 2 and what it means\n%s%s", exit, stdout, stderr)
+	}
+	// The same with an entry of the old kind added, which needs no key either.
+	added := appendOld(edit(len(log) - 1)[:len(log)], "added")
+	exit, stdout, stderr = runScript(t, exported(t, added), "--seen", kept)
+	if exit != 2 || !strings.Contains(stderr, meaning) {
+		t.Errorf("kept entry changed, old entry added: exit %d, want 2 and what it means\n%s%s", exit, stdout, stderr)
 	}
 
 	// The same holds for several entries at the end, as the docs say.
@@ -582,11 +644,13 @@ func TestOutsideCheck_HonestLogsWithEveryKeptLine(t *testing.T) {
 		}
 		al, g := start(h.log)
 		check := func() {
-			exit, stdout, stderr := runScript(t, exported(t, al.Events()))
-			if exit != 0 {
-				t.Fatalf("exit %d\n%s%s", exit, stdout, stderr)
+			events := al.Events()
+			exit, stdout, stderr := runScript(t, exported(t, events))
+			// A new broker has written nothing yet, and no export is empty.
+			if want := map[bool]int{true: 2, false: 0}[len(events) == 0]; exit != want {
+				t.Fatalf("exit %d, want %d for %d entries\n%s%s", exit, want, len(events), stdout, stderr)
 			}
-			if _, line, ok := strings.Cut(stdout, "\nlast: "); ok { // an empty log has none
+			if _, line, ok := strings.Cut(stdout, "\nlast: "); ok {
 				h.script = append(h.script, strings.TrimSpace(line))
 			}
 		}

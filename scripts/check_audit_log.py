@@ -66,6 +66,9 @@ def load(path):
     entries = log["events"]
     if log.get("offset", 0) != 0 or len(entries) != log["total"]:
         raise CannotCheck(f"this is only a part of the log: {len(entries)} of {log['total']} entries")
+    if not entries:
+        # An export holds at least its own sign-in, so this is never a whole log.
+        raise CannotCheck("the file holds no entries. A search that found nothing looks like this")
     for e in entries:
         if not isinstance(e, dict) or any(name not in e for name in ALWAYS):
             raise CannotCheck("this is not an exported audit log: an entry has fields missing")
@@ -226,18 +229,22 @@ def main():
         for problem in r.problems:
             print("PROBLEM:", problem)
         print(f"{len(entries)} entries, {r.old} under the old rule, {r.gaps} old gaps, {len(r.problems)} problems")
+        # A check without problems leaves nothing uncovered up to its last line, so
+        # for such a line the two answers below are no harmless ones.
+        changed = ". If the line given with --seen is from an earlier check that found no problems, the file was changed"
         if r.unsealed and not r.problems:
             raise CannotCheck(f"{r.unsealed} entries of an earlier version are not covered by a seal, so a removed one cannot be told from "
-                              "one that version lost. Either this is a filtered search, or the broker has not been upgraded yet")
+                              "one that version lost. Either this is a filtered search, or the broker has not been upgraded yet"
+                              + (changed + ", unless the broker went back to an earlier version since" if args.seen else ""))
         if r.unsealed_at_seen and not r.problems:
             raise CannotCheck(f"{r.unsealed_at_seen} entries of an earlier version, up to the one you saw, are covered only by a seal "
-                              "written after it, and that seal could be anybody's. Use a line you kept later: from a check, "
-                              "or from a later start or stop in the broker's log")
+                              "written after it, and that seal could be anybody's" + changed +
+                              ". If it is from the broker's log, use a later one: at the first start after an upgrade the broker "
+                              "writes it before the seal")
     except CannotCheck as e:
         print("CANNOT CHECK:", e, file=sys.stderr)
         return 2
-    if entries:
-        print(f"last: {show(entries[-1]['id'])}={show(entries[-1]['hash'])}")
+    print(f"last: {show(entries[-1]['id'])}={show(entries[-1]['hash'])}")
     return 1 if r.problems else 0
 
 
