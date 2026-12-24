@@ -1,6 +1,6 @@
 # AgentWrit Demos
 
-> **On hold.** The two demo apps were built on the [Python SDK](python-sdk.md). They are on hold until the SDK is reworked for the broker's key-proof change, so their run steps are removed from this page. Once they are back, each one spawns real broker agents with per-task scoped credentials, so you can watch scope enforcement, delegation, and TTL expiry on real traffic.
+> **On hold.** The two demo apps were built on the [Python SDK](python-sdk.md). They are on hold until the SDK is reworked for the broker's key-proof change, so their run steps are removed from this page. Once they are back, each one spawns real broker agents with narrowly scoped credentials, so you can watch scope enforcement, delegation, and TTL expiry on real traffic.
 
 ## MedAssist AI
 

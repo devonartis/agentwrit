@@ -12,7 +12,7 @@ from agentwrit import AgentWritApp, validate
 # App authenticates with its client_id/client_secret (issued by the broker operator).
 app = AgentWritApp(broker_url, client_id, client_secret)
 
-# Create an ephemeral agent scoped to one task.
+# Create an ephemeral agent with only the permissions its task needs.
 agent = app.create_agent("my-service", "task-1", ["read:data:customer-7291"])
 
 # Use the token at any resource server.
