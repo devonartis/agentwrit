@@ -4,14 +4,14 @@
 **What:** agents lend each other access to get work done. The operator reads in the log who lent what to whom, for which tasks and for how long, then cancels one task and looks for anyone who keeps trying.
 **Why:** after an incident the log is all there is. If it leaves out who lent the access, or hides later tries under another task's name, the operator closes the case while someone is still at the door.
 **How to run:** `uv run --no-project tests/delegation-log-entries/live.py container` (or `binary`), after building `./bin/broker`, `./bin/awrit` and `./bin/edsign`.
-**Expected:** one entry for each hand-off, complete and found from either agent. A search for the cancelled task finds every later try, also after a restart.
+**Expected:** one entry for each hand-off, complete and found from either agent. A search for the cancelled task finds every later try at the broker, also after a restart.
 
 | Run | Result | File |
 |---|---|---|
 | Container | 42 of 42 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 42 of 42 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | L1 | The app and its agents work | Operator, app, agents, outside service | PASS |
 | L2 | One entry says who, what, for which tasks, how long was asked for and given | Agents, operator, outside service | PASS |

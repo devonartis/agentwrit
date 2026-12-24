@@ -16,6 +16,7 @@ import (
 
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/identity"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
@@ -57,8 +58,13 @@ func registerAgent(t *testing.T, st *store.SqlStore, agentID string) ed25519.Pub
 
 func saveAgentKey(t *testing.T, st *store.SqlStore, agentID string, key []byte) {
 	t.Helper()
-	err := st.SaveAgent(store.AgentRecord{
+	_, task, _, err := identity.ParseSpiffeId(agentID)
+	if err != nil {
+		t.Fatalf("agent ID: %v", err)
+	}
+	err = st.SaveAgent(store.AgentRecord{
 		AgentID:      agentID,
+		TaskID:       task,
 		PublicKey:    key,
 		Scope:        []string{"read:data:*"},
 		RegisteredAt: time.Now(),

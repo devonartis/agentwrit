@@ -656,7 +656,7 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | 403 | `forbidden` | `allowed_scope` includes an `admin:` or `app:` scope, even if the app's stored ceiling holds it. Detail: `"admin and app permissions cannot be given to agents"` |
 | 500 | `internal_error` | Token creation failed |
 
-Every refusal of an app is recorded with `agent_id` `app:<app_id>`: `scope_ceiling_exceeded` when the request is beyond the ceiling, otherwise `launch_token_denied`.
+When the request itself is refused, the entry has `agent_id` `app:<app_id>`: `scope_ceiling_exceeded` when it is beyond the ceiling, otherwise `launch_token_denied`. A token that is invalid, revoked or lacks the permission is recorded as on every other route (`token_auth_failed`, `token_revoked_access`, `scope_violation`). A body over 1 MB is not recorded.
 
 ```bash
 curl -X POST http://localhost:8080/v1/app/launch-tokens \

@@ -285,7 +285,7 @@ def main():
     say("**What:** agents lend each other access to get work done. The operator reads in the log who lent what to whom, for which tasks and for how long, then cancels one task and looks for anyone who keeps trying.  ")
     say("**Why:** after an incident the log is all there is. If it leaves out who lent the access, or hides later tries under another task's name, the operator closes the case while someone is still at the door.  ")
     say(f"**How to run:** `uv run --no-project tests/delegation-log-entries/live.py {MODE}`  ")
-    say("**Expected:** one entry for each hand-off, complete and found from either agent. A search for the cancelled task finds every later try, also after a restart. Every row PASS.  ")
+    say("**Expected:** one entry for each hand-off, complete and found from either agent. A search for the cancelled task finds every later try at the broker, also after a restart. Every row PASS.  ")
     say("In the tables, 200 and 204 are the broker's codes for yes and 401 its code for refused. Times (`ttl`) are in seconds; 86400 is one day.  ")
     say(f"Run {time.strftime('%Y-%m-%d %H:%M')} at commit {commit}.")
     service = ThreadingHTTPServer(("127.0.0.1", SERVICE_PORT), Service)
