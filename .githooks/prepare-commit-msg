@@ -50,7 +50,9 @@ esac
 
 TRAILER="Co-authored-by: Claude <noreply@anthropic.com>"
 
-TMP=$(mktemp)
+# A bare mktemp on macOS ignores TMPDIR and writes to the per-user system temp
+# folder. Sandboxed agents cannot write there, so every commit failed.
+TMP=$(mktemp "${TMPDIR:-/tmp}/commit-msg.XXXXXX")
 trap 'rm -f "$TMP"' EXIT
 
 # Strip any existing Claude co-author line. Character classes (not the /I
