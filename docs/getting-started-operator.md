@@ -175,7 +175,8 @@ awrit app get <app-id>
 awrit app update --id <app-id> [--scopes SCOPES] [--token-ttl N]
 awrit app remove --id <app-id>       # also stops its agents and what they handed on
 
-# Revocation
+# Revocation (a mistyped --target also reports success; see docs/common-tasks.md,
+# "Check that a cancel hit the right agent")
 awrit revoke --level token  --target <jti>
 awrit revoke --level agent  --target spiffe://...
 awrit revoke --level task   --app <app-id> --target task-001

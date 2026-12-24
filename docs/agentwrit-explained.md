@@ -1,6 +1,6 @@
 # What Is AgentWrit?
 
-AgentWrit is a credential broker for AI agents. It issues short-lived, task-scoped tokens so agents operate with only the permissions their task requires — nothing more, nothing longer.
+AgentWrit is a credential broker for AI agents. It issues short-lived, narrowly scoped tokens so agents operate with only the permissions their task requires — nothing more, nothing longer.
 
 ---
 
@@ -18,7 +18,7 @@ The root problem isn't carelessness. It's a mismatch: traditional credentials as
 
 ## The Solution: Ephemeral, Scoped Tokens
 
-AgentWrit replaces long-lived keys with short-lived, task-scoped tokens. Each token expires on a configurable TTL (five minutes by default, adjustable up to 24 hours for longer pipelines), carries only the permissions its task requires, and can be revoked individually — the revocation takes effect on the very next request any resource server validates against the broker.
+AgentWrit replaces long-lived keys with short-lived, narrowly scoped tokens. Each token expires on a configurable TTL (five minutes by default, adjustable up to 24 hours for longer pipelines), carries only the permissions the app gave it, and can be revoked individually — the revocation takes effect on the very next request any resource server validates against the broker.
 
 Think of it like a building access system — not the master key kind, but the kind where every contractor gets a badge programmed for specific floors, specific doors, and a specific time window. The badge expires when the job is done. If one contractor's badge is compromised, security deactivates that badge without reprogramming every other contractor in the building.
 
@@ -139,7 +139,7 @@ Before you go further, a few things AgentWrit explicitly does not do:
 ## Frequently Asked Questions
 
 **"How is this different from API keys?"**
-API keys are permanent, usually over-permissioned, and shared across multiple agents — so when one leaks, you rotate the key and take down every agent that depends on it. AgentWrit tokens expire on a configurable TTL, are scoped to a specific task, and can be revoked individually. The revocation takes effect on the next request. No rotation, no collateral damage.
+API keys are permanent, usually over-permissioned, and shared across multiple agents — so when one leaks, you rotate the key and take down every agent that depends on it. AgentWrit tokens expire on a configurable TTL, carry only the permissions the agent was given, and can be revoked individually. They are limited by those permissions, not by the task's name ([what limits a token](concepts.md#what-limits-a-token)). The revocation takes effect on the next request. No rotation, no collateral damage.
 
 **"What if an agent is compromised?"**
 The operator revokes it. One API call cancels the specific token, the specific agent, all of one app's agents on a task, or a root agent and everything it handed down — four levels of surgical revocation, matched to the blast radius. Every subsequent validation request for the revoked credential is rejected. No key rotation, no downtime for other agents.

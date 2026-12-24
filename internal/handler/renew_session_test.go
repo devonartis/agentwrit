@@ -114,7 +114,7 @@ func TestRenew_SessionEnd(t *testing.T) {
 				t.Errorf("presented token must stay valid after a refusal, got %v", err)
 			}
 			if tc.wantStatus == http.StatusForbidden {
-				tc.wantAudit += " sid=" + issued.Claims.Sid
+				tc.wantAudit += " sid=" + issued.Claims.Sid + " jti=" + issued.Claims.Jti
 			}
 			found := 0
 			for _, e := range auditLog.Events() {

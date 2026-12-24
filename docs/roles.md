@@ -75,11 +75,11 @@ The app token is designed for software running autonomously in production. It la
 
 ---
 
-## The Agent Token — Task-Scoped Working Credential
+## The Agent Token — Short-Lived Working Credential
 
 **How it's obtained:** `POST /v1/register` — the agent presents a launch token and proves it controls its own cryptographic key.
 
-**What it carries:** whatever task-specific scopes the launch token authorized. Examples:
+**What it carries:** the scopes the agent asked for at registration, within what the launch token allows. Those scopes and the lifetime are its limits; the task's name is not ([what limits a token](concepts.md#what-limits-a-token)). Examples:
 ```
 read:data:customers
 write:logs:agent-run-42
