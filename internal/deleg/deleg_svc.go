@@ -380,18 +380,18 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 
 	// One entry, filed under the receiver; a search by the giver finds it by the
 	// name in the detail (audit.HandOff). The entry's own task is the one that
-	// started the chain, which can be neither agent's, so both are named.
+	// started the chain, which can be neither agent's, so both are named. A record's
+	// task is always the one in the agent's ID: identity.IdSvc.Register makes both
+	// from the launch token's task, and nothing changes the record's task later.
 	// requested_ttl is what the caller sent, 0 when it sent none; ttl is what the
 	// receiver got, so a request that was cut short can be seen. jti is the new
 	// token, which the operator can cancel by that ID; giver_jti is the token it
 	// was made from, which leads back up the chain one entry at a time.
 	if s.auditLog != nil {
-		_, giverTask, _, _ := identity.ParseSpiffeId(delegatorClaims.Sub)
-		_, receiverTask, _, _ := identity.ParseSpiffeId(req.DelegateTo)
 		s.auditLog.Record(audit.EventDelegationCreated, req.DelegateTo, delegatorClaims.TaskId, delegatorClaims.OrchId,
 			fmt.Sprintf("%s scope=%s depth=%d requested_ttl=%d ttl=%d giver_task=%s receiver_task=%s jti=%s giver_jti=%s",
 				audit.HandOff(delegatorClaims.Sub, req.DelegateTo), audit.Values(req.Scope, " "), currentDepth+1,
-				req.TTL, issResp.ExpiresIn, audit.Value(giverTask), audit.Value(receiverTask),
+				req.TTL, issResp.ExpiresIn, audit.Value(giver.TaskID), audit.Value(receiver.TaskID),
 				issResp.Claims.Jti, delegatorClaims.Jti),
 			audit.WithOutcome("success"), audit.WithDelegDepth(currentDepth+1), audit.WithDelegChainHash(chainHash))
 	}
