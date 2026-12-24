@@ -8,9 +8,9 @@ Every token has a serial number. It identifies the token but does not work as on
 
 | Prerequisite | Purpose | Smoke test story | Status |
 |---|---|---|---|
-| Docker with compose | Container mode | T1 | NOT VERIFIED |
-| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | T1 | NOT VERIFIED |
-| `uv` with Python 3 | Runs the test and the outside service | T1 | NOT VERIFIED |
+| Docker with compose | Container mode | T1 | VERIFIED 2026-12-23 (container run) |
+| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | T1 | VERIFIED 2026-12-23 (container run; `./bin/broker` not yet) |
+| `uv` with Python 3 | Runs the test and the outside service | T1 | VERIFIED 2026-12-23 (container run) |
 
 **Mode, every story:** container first, then compiled binary.
 
