@@ -135,3 +135,53 @@ PASS  the log names the owner, once: token_revoked_access agent=spiffe://agentwr
 ## Verdict, container run at a2be1d3
 
 PASS: all 10 checks. The live pass could not be released without its key and kept working; once cancelled, awrit said there was nothing to release and the log names the owner. The refusal of a live pass now reads "invalid authorization scheme"; the runs above this one show the older wording and are kept as history.
+
+## bare mode (2026-12-24T00:52Z, commit 8e6b8f9)
+
+```
+agent s7 registered
+PASS  outside service, before the release: accepted
+--- the operator releases the live pass
+$ ./bin/awrit token release --token <token>
+Error: HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"invalid authorization scheme","instance":"/v1/token/release","error_code":"unauthorized","request_id":"813b20fda907e751"}
+
+Usage:
+  awrit token release [flags]
+
+Flags:
+  -h, --help           help for release
+      --token string   the agent JWT to release (required)
+
+Global Flags:
+      --json   output raw JSON
+
+HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"invalid authorization scheme","instance":"/v1/token/release","error_code":"unauthorized","request_id":"813b20fda907e751"}
+
+[exit 1]
+PASS  awrit exit code: 1
+PASS  awrit names the refusal: yes
+PASS  awrit says nothing to release: no
+--- the same pass sent the agent's way, but without the key
+$ POST /v1/token/release <token as DPoP, no proof>
+POST /v1/token/release -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"proof of the agent's key is missing or invalid","instance":"/v1/token/release","error_code":"invalid_key_proof","request_id":"414c4e92420871c6"}
+PASS  release without the key: 401 invalid_key_proof
+PASS  outside service, after both refusals: accepted
+--- the operator cancels the pass, then releases it
+$ ./bin/awrit revoke --level token --target 832d4b02cefd28f9c17a53ca1d6253bf
+REVOKED  LEVEL  TARGET                            COUNT
+true     token  832d4b02cefd28f9c17a53ca1d6253bf  1
+Only this one token was stopped. Tokens handed on from it keep working. To stop an agent and everything it handed on, use --level agent.
+[exit 0]
+$ ./bin/awrit token release --token <token>
+Token is not active (already released, revoked or expired) — nothing to release.
+[exit 0]
+PASS  awrit exit code: 0
+PASS  awrit says nothing to release: yes
+PASS  outside service, after the cancel: refused: token is invalid or expired
+PASS  the log names the owner, once: token_revoked_access agent=spiffe://agentwrit.local/agent/rt-orch/rt-s7/8de653b96a7976cb task=rt-s7 orch=rt-orch outcome=denied resource=/v1/token/release detail=revoked token used | path=/v1/token/release
+```
+
+## Verdict, bare run at 8e6b8f9
+
+PASS: all 10 checks, the same results as in the container.

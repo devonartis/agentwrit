@@ -17,9 +17,17 @@ that is still live.
 **Infrastructure:** none beyond the local broker, Docker, `curl`, `jq`, `uv`.
 **Modes:** every story in Container mode first, then on the bare binary.
 **Set-up:** `source .../env.sh`; `rt_app rt-app`; `rt_login`.
-**Run (container):** `bash tests/revoked-token/live.sh container <step>` for each step in this order:
-`up`, `pc2`, `s1` to `s10`, `down`. `env.sh` sets the test's own Docker project and port. `down` removes
-only that project. S1, S7 and S9 print PASS or FAIL per check and exit 1 on a FAIL; read the others against
+**Run:** `bash tests/revoked-token/live.sh container <step>` for each step in this order: `up`, `pc2`,
+`s1` to `s10`, `down`. Then the same steps with `bare` instead of `container`. Keep the same `TMPDIR` from
+`up` to `down`: the work folder is in it.
+- `up` starts the broker: the test's own Docker project on its own port (both set in `env.sh`), or
+  `./bin/broker` on this computer with its data in the work folder.
+- S9 restarts that broker itself, with the same data and key. In bare mode it can do so only for the
+  broker that `up` started (`rt_vps_start` in `env.sh`), not for one started by hand.
+- `down` stops only this mode's broker and deletes the work folder, which holds the admin secret, passes
+  and keys. In container mode it also deletes the test's Docker project.
+
+S1, S7 and S9 print PASS or FAIL per check and exit 1 on a FAIL; read the others against
 "Expected".
 "With a proof" below means: sent with a fresh proof signed with the agent's own key.
 "Refused" below means HTTP 401, detail `token verification failed`, no "revoked" in the body.

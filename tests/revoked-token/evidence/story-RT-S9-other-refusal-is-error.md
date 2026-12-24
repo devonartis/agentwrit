@@ -156,3 +156,56 @@ PASS  the log names the owner, once: token_revoked_access agent=spiffe://agentwr
 ## Verdict, container run at a2be1d3
 
 PASS: all 10 checks. Both live passes were refused for the audience, awrit did not say "nothing to release", and both worked again after the restore. Only the cancel then changed the agent's answer, and the log names the owner.
+
+## bare mode (2026-12-24T00:52Z, commit 8e6b8f9)
+
+```
+agent s9 registered
+PASS  outside service, before the restart: accepted
+--- broker restarted with AA_AUDIENCE=rt-aud-other
+broker healthy
+$ POST /v1/token/release <token> <proof of the agent's key>
+POST /v1/token/release -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token audience mismatch","instance":"/v1/token/release","error_code":"unauthorized","request_id":"30e76504c11376e0"}
+PASS  the agent releases its pass with its key: 401 token audience mismatch
+--- the operator releases the app's live pass
+$ ./bin/awrit token release --token <token>
+Error: HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token audience mismatch","instance":"/v1/token/release","error_code":"unauthorized","request_id":"577429a66c6c0cc8"}
+
+Usage:
+  awrit token release [flags]
+
+Flags:
+  -h, --help           help for release
+      --token string   the agent JWT to release (required)
+
+Global Flags:
+      --json   output raw JSON
+
+HTTP 401: {"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token audience mismatch","instance":"/v1/token/release","error_code":"unauthorized","request_id":"577429a66c6c0cc8"}
+
+[exit 1]
+PASS  awrit exit code: 1
+PASS  awrit names the refusal: yes
+PASS  awrit says nothing to release: no
+--- broker restored
+broker healthy
+PASS  outside service, the agent's pass after the restore: accepted
+PASS  outside service, the app's pass after the restore: accepted
+--- the operator cancels the agent's pass; the agent tries the same release
+$ ./bin/awrit revoke --level token --target 65e90c37cf23e8b8f80ad17410fa2302
+REVOKED  LEVEL  TARGET                            COUNT
+true     token  65e90c37cf23e8b8f80ad17410fa2302  1
+Only this one token was stopped. Tokens handed on from it keep working. To stop an agent and everything it handed on, use --level agent.
+[exit 0]
+$ POST /v1/token/release <token> <proof of the agent's key>
+POST /v1/token/release -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/release","error_code":"unauthorized","request_id":"ab5a05384e19931f"}
+PASS  the same release after the cancel: 401 token verification failed
+PASS  outside service, after the cancel: refused: token is invalid or expired
+PASS  the log names the owner, once: token_revoked_access agent=spiffe://agentwrit.local/agent/rt-orch/rt-s9/c6e1781b743c7959 task=rt-s9 orch=rt-orch outcome=denied resource=/v1/token/release detail=revoked token used | path=/v1/token/release
+```
+
+## Verdict, bare run at 8e6b8f9
+
+PASS: all 10 checks, the same results as in the container.

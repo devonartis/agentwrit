@@ -2,17 +2,25 @@
 # FIX-1 live stories, one story per run:
 #     bash tests/revoked-token/live.sh <container|bare> <story>
 # where <story> is up, pc2, s1 ... s10, down. Output is appended to the story's evidence file.
-# up and down (container only) build and start the broker, and remove it with everything it made.
-# Bare mode needs a broker already running at $BROKER_URL (s9 starts its own). Tokens are never printed.
+# up starts this mode's broker. down stops it and removes what this mode's run made: the test's own
+# Docker project (container only) and the work folder with its secrets. Tokens are never printed.
 # S1, S7 and S9 check themselves: each prints PASS or FAIL lines and the run exits 1 on a FAIL.
 # RT_EVIDENCE_DIR=<folder> writes the evidence somewhere else.
 set -u
 MODE="$1"; STORY="$2"
+case "$MODE" in container|bare) ;; *) echo "mode is container or bare, not $MODE"; exit 2;; esac
 export RT_WORK="${TMPDIR:-/tmp}/fix1-live-$MODE"
 source tests/revoked-token/env.sh >/dev/null
 case "$STORY" in
-  up) docker compose up -d --build broker && rt_wait; exit;;
-  down) docker compose down -v --rmi local; exit;;
+  up)
+    if [ "$MODE" = container ]; then docker compose up -d --build broker && rt_wait
+    else rt_vps_start AA_PORT="${BROKER_URL##*:}"; fi
+    exit;;
+  down)
+    if [ "$MODE" = container ]; then docker compose down -v --rmi local || exit 1
+    elif rt_vps_running; then rt_vps_stop; echo "bare broker stopped"
+    else echo "no bare broker of this test is running"; fi
+    rt_work_remove; exit;;
 esac
 EV="${RT_EVIDENCE_DIR:-$RT_DIR/evidence}"; mkdir -p "$EV"
 : > "$RT_WORK/failed"
@@ -213,7 +221,6 @@ s9() {
       if [ "$MODE" = container ]; then AA_AUDIENCE="$1" docker compose up -d broker 2>&1 | tail -1; rt_wait
       else rt_vps_start AA_PORT="${BROKER_URL##*:}" AA_AUDIENCE="$1"; fi
     }
-    if [ "$MODE" = bare ]; then restart ""; rt_app rt-app-s9; rt_login; fi
     agent s9 rt-orch rt-s9
     service "before the restart" accepted "$TOKEN" "$KEY"
     echo "--- broker restarted with AA_AUDIENCE=rt-aud-other"; restart rt-aud-other
@@ -233,7 +240,6 @@ s9() {
     answer "the same release after the cancel" "401 token verification failed"
     service "after the cancel" "$CANCELLED" "$TOKEN" "$KEY"
     named rt-s9 /v1/token/release
-    [ "$MODE" = bare ] && rt_vps_stop
   }
 }
 s10() {

@@ -10,13 +10,17 @@
 # sign a proof of the agent's key with ./bin/edsign, or the P0-2 client.
 
 # The test stack has its own project and port, so a restart (S9) never touches the default stack.
+# The project name is always this one, whatever the shell has set: "live.sh container down" deletes
+# that project's data, so it must never be somebody else's.
 export BROKER_URL="${BROKER_URL:-http://127.0.0.1:18294}"
-export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-revokedtoken}" AA_HOST_PORT="${BROKER_URL##*:}"
+export COMPOSE_PROJECT_NAME=revokedtoken AA_HOST_PORT="${BROKER_URL##*:}"
 export AA_PUBLIC_URL="$BROKER_URL"  # a proof names this address; the port inside a container differs
 export RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 export RT_WORK="${RT_WORK:-${TMPDIR:-/tmp}/fix1-revoked-token-work}"
 export RT_CLIENT="tests/p0-2-key-bound-tokens/client/p02_client.py"
 
+# The marker says this test made the folder; rt_work_remove deletes no folder without it.
+( umask 077; mkdir -p "$(dirname "$RT_WORK")"; mkdir "$RT_WORK" 2>/dev/null && : > "$RT_WORK/.made-by-revoked-token-test" )
 ( umask 077; mkdir -p "$RT_WORK/client" "$RT_WORK/vps" "$RT_WORK/keys" )
 [ -s "$RT_WORK/admin-secret" ] || ( umask 077; openssl rand -base64 32 > "$RT_WORK/admin-secret" )
 AA_ADMIN_SECRET="$(cat "$RT_WORK/admin-secret")"
@@ -33,9 +37,25 @@ rt_wait() {
   echo "broker did NOT become healthy"; return 1
 }
 
+# rt_work_remove - deletes the work folder (admin secret, passes, keys) if this test made it.
+rt_work_remove() {
+  if [ -f "$RT_WORK/.made-by-revoked-token-test" ] && [ ! -L "$RT_WORK" ]; then
+    rm -r -- "$RT_WORK" && echo "work folder removed"
+  else
+    echo "work folder kept, this test did not make it: $RT_WORK"
+  fi
+}
+
 # rt_vps_start [NAME=VALUE ...] / rt_vps_stop - the compiled broker on this host (bare mode).
+# rt_vps_running - is the broker we started still there? The start time is compared too, because
+# the system gives an old process number to a new program.
+rt_vps_running() {
+  local pid; pid="$(cat "$RT_WORK/vps/pid" 2>/dev/null)"
+  [ -n "$pid" ] && [ -s "$RT_WORK/vps/started" ] &&
+    [ "$(ps -p "$pid" -o lstart=)" = "$(cat "$RT_WORK/vps/started")" ]
+}
 rt_vps_stop() {
-  [ -s "$RT_WORK/vps/pid" ] && kill "$(cat "$RT_WORK/vps/pid")" 2>/dev/null
+  rt_vps_running && kill "$(cat "$RT_WORK/vps/pid")"
   : > "$RT_WORK/vps/pid"; sleep 1
 }
 rt_vps_start() {
@@ -43,7 +63,9 @@ rt_vps_start() {
   env AA_DB_PATH="$RT_WORK/vps/data.db" AA_SIGNING_KEY_PATH="$RT_WORK/vps/signing.key" \
     AA_BIND_ADDRESS=127.0.0.1 "$@" ./bin/broker >> "$RT_WORK/vps/broker.log" 2>&1 &
   echo $! > "$RT_WORK/vps/pid"
-  rt_wait
+  ps -p $! -o lstart= > "$RT_WORK/vps/started"
+  rt_wait || return 1
+  rt_vps_running || { echo "our broker stopped; is something else using $BROKER_URL?"; return 1; }
 }
 
 # rt_app NAME [awrit flags] - the Operator registers a test app; then rt_login signs the app in.
