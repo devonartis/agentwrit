@@ -782,10 +782,10 @@ ADMIN_SECRET=$2a$12$...bcrypt.hash.here...
    ```bash
    awrit audit events --agent-id "spiffe://example.com/agent/crawler" --event-type token_revoked
    ```
-   This shows that the cancel was recorded for the name you typed. A mistyped name is recorded too, so step 1 must have shown events for exactly the same `--agent-id` ([more checks](common-tasks.md#check-that-a-cancel-hit-the-right-agent)).
+   This shows that the cancel was recorded for the name you typed. A mistyped name is recorded too, so make sure that `awrit audit events --event-type agent_registered` shows an agent with exactly the same ID ([more checks](common-tasks.md#check-that-a-cancel-hit-the-right-agent)).
 
 4. **(Optional) Check if the agent can still authenticate:**
-   Attempt to use the agent. It should receive a 401 Unauthorized on its next call to the broker (renew, release or delegate), and the audit log should show `token_revoked_access` for that agent.
+   Have the agent renew its current token. It should receive a 401 Unauthorized, and no `token_renewed` event for it may be dated after the cancel. A `token_revoked_access` event alone is no proof: a token the agent had already renewed or released gives the same event.
 
 ### Token Lifecycle Monitoring
 

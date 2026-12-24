@@ -184,14 +184,14 @@ stateDiagram-v2
 
 #### What limits a token
 
-A token is limited by its permissions (`scope`) and its lifetime. **It is not limited to one task.** `task_id` says which task the agent was registered for. The broker uses it for the agent's ID, the audit trail and task-level revocation, and does not compare it with what the token is being used for. A token with `read:customers:*` can read every customer, as often as its holder likes, until it expires or is revoked. To keep an agent to one job, give it only the permissions that job needs, such as `read:customers:12345`.
+A token is limited by its permissions (`scope`) and its lifetime. **It is not limited to one task.** `task_id` says which task the agent was registered for; a handed-on token carries the task of the agent that started the chain. The broker uses it for the agent's ID, the audit trail and task-level revocation, and does not compare it with what the token is being used for. A token with `read:customers:*` can read every customer, as often as its holder likes, until it expires or is revoked. To keep an agent to one job, give it only the permissions that job needs, such as `read:customers:12345`.
 
 What someone who steals an agent token can do depends on whether they also have the agent's private key:
 
 | The thief has | At the broker | At a service that sends the token and proof to `POST /v1/token/validate` | At a service that only checks the signature itself |
 |---|---|---|---|
 | The token only | Cannot renew it, release it or hand it on | Refused | Accepted for everything its permissions allow, until it expires. Such a service does not see a revocation either |
-| The token and the key | Can renew it until the agent's session ends (1 hour after registration by default) and hand its access to other agents of the same app | Accepted for everything its permissions allow, until the session ends or it is revoked | Accepted for everything its permissions allow, until the session ends |
+| The token and the key | Can renew it until the agent's session ends (1 hour after registration by default) and hand its access to other agents of the same app | Accepted for everything its permissions allow, until the session ends or it is revoked | Accepted for everything its permissions allow, until the session ends. A revocation stops renewal, so access then ends when the current token expires |
 
 A handed-on token cannot be renewed, so it ends at its own expiry in every case. The first row has a few exceptions, such as tokens issued before key binding: see [key proof limits](api.md#key-proof-limits). Operator and app tokens name no key, so whoever copies one can use it until it expires or is revoked.
 
@@ -622,11 +622,11 @@ In December 2025, CVE-2025-68664 (CVSS 9.3, Critical) was disclosed in langchain
 |--------------------------------|------------------------------|
 | Static API keys in environment variables | No credentials stored in agent environment -- obtained at runtime |
 | Cloud credentials with broad permissions | Narrow credentials: access only to what the agent's permissions allow |
-| Credentials valid indefinitely | Credentials expire in minutes -- exfiltrated tokens become useless |
+| Credentials valid indefinitely | Tokens expire in minutes. With the agent's key they can be renewed, but only until the agent's session ends |
 | Single compromise exposes all resources | Compromise limited to the agent's permissions, until its session ends or it is revoked |
 | No visibility into credential usage | Full audit trail detects anomalous access patterns |
 
-The core lesson: agents should never hold long-lived secrets in their environment. With ephemeral credentialing, even a successful exploitation of CVE-2025-68664 would yield credentials that expire in minutes and only grant access to a narrow slice of resources.
+The core lesson: agents should never hold long-lived secrets in their environment. With ephemeral credentialing, even a successful exploitation of CVE-2025-68664 would yield credentials that end with the agent's session at the latest and only grant access to a narrow slice of resources.
 
 ---
 

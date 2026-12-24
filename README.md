@@ -37,7 +37,7 @@ Traditional IAM was built for humans and long-running services — not for AI ag
 |---|---|
 | Agents get static API keys or service account credentials designed for long-running services | Each agent gets its own short-lived token, limited to the permissions it was given |
 | Credentials are over-permissioned because scoping per-task is manual and fragile | Scope attenuation is automatic — permissions cannot widen, only equal or narrower |
-| Leaked credential exposes everything the service account can access | A copied agent token is refused by the broker, and by services that check it with the broker, unless the thief also has the agent's key. Where it is accepted, it opens only what its permissions allow, until it expires ([details](docs/concepts.md#what-limits-a-token)) |
+| Leaked credential exposes everything the service account can access | A copied agent token is refused by the broker, and by services that check it with the broker, unless the thief also has the agent's key. Where it is accepted, it opens only what its permissions allow, until it expires or, for a thief with the key, until the agent's session ends ([details](docs/concepts.md#what-limits-a-token)) |
 | Revoking a static key means rotating it everywhere it's used | Revocation is instant at 4 levels — token, agent, task, or delegation chain |
 | No visibility into which agent used which credential for which task | Every credential event is audited per-agent, per-task in a tamper-evident hash chain |
 | No native concept of agent-to-agent delegation | Delegation is built in — Agent A can delegate scope-attenuated tokens to Agent B (equal or narrower) with full chain tracking |

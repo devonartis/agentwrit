@@ -1681,18 +1681,24 @@ awrit audit events --event-type agent_registered --task-id "task-001" --json
 
 # The token: "jti=" for the first token, "new_jti=" for each renewed one
 awrit audit events --event-type token_issued --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --json
-awrit audit events --event-type token_renewed --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --json
+awrit audit events --event-type token_renewed --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --limit 1000 --json
 ```
 
 No events means that the name is wrong, or that this broker's audit trail does not go back that far. A handed-on token's JTI is not in the audit trail; read it from the token itself.
 
-After the cancel, look for the agent being turned away:
+After the cancel, check two things. For `--since`, use a time just before the cancel, in UTC:
 
 ```bash
-awrit audit events --event-type token_revoked_access --agent-id "spiffe://agentwrit.local/agent/orch/task/instance"
+# 1. The name you cancelled ("target="): must be exactly the one you looked up
+awrit audit events --event-type token_revoked --since 2026-12-23T19:40:00Z --json
+
+# 2. The agent's renewals: none may be dated after the cancel
+awrit audit events --event-type token_renewed --since 2026-12-23T19:40:00Z --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --json
 ```
 
-A row dated after your cancel proves that the agent was stopped. It appears when the agent next calls the broker to renew, release or hand on its token. Refusals at outside services are not recorded there, so no row yet does not prove that the cancel missed. A `token_revoked` event is no proof either: it repeats the name you typed, right or wrong.
+The exact name is what counts: the broker matches it letter for letter. For a token, it must be the agent's newest JTI, because renewing replaces the older ones. A renewal dated more than a moment after the cancel means that the cancel missed. No renewal alone proves nothing, because the agent may not have tried yet, and a handed-on token is never renewed.
+
+Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. Refusals at outside services are not recorded at all.
 
 If the name was wrong, cancel again with the right one.
 
