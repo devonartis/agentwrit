@@ -1,8 +1,10 @@
 name: Release — publish image to Docker Hub
 
 # When this workflow fires:
-#   - push to main: publishes `devonartis/agentwrit:latest` and
-#     `devonartis/agentwrit:main-<sha>` so every main commit is traceable.
+#   - push to main that changes code: publishes `devonartis/agentwrit:latest`
+#     and `devonartis/agentwrit:main-<sha>` so the image is traceable to a commit.
+#     A push that changes only docs (`*.md` files and `docs/`, the same rule
+#     ci.yml uses) publishes nothing: none of it is in the image.
 #   - push of a `v*` tag: publishes semver tags `v2.0.0`, `v2.0`, `v2` AND
 #     updates `latest`. Tag the release commit AFTER it lands on main so the
 #     same image is promoted (not rebuilt) when possible.
@@ -35,6 +37,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['**.md', 'docs/**']  # GitHub does not apply this to tag pushes
 
 concurrency:
   group: release-${{ github.ref }}

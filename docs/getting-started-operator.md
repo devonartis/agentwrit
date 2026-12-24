@@ -20,17 +20,17 @@ There are three ways to deploy the broker, in order of how much you need to buil
 
 ## Option 1: Pre-built image from Docker Hub
 
-The signed multi-arch broker image is published to [`devonartis/agentwrit`](https://hub.docker.com/r/devonartis/agentwrit) on every push to `main` and on release tags. This is the recommended operator onboarding path — no source checkout, no local build toolchain required.
+The signed multi-arch broker image is published to [`devonartis/agentwrit`](https://hub.docker.com/r/devonartis/agentwrit) on every push to `main` that changes code, and on release tags. A push that changes only docs publishes no image. This is the recommended operator onboarding path — no source checkout, no local build toolchain required.
 
 ### Available tags
 
 | Tag | When it moves | Use for |
 |---|---|---|
-| `latest` | Every push to `main` | Quick evaluation, lab environments |
-| `main-<sha>` | Every push to `main` | Reproducible deployments, pinning to a specific commit |
+| `latest` | Every push to `main` that changes code | Quick evaluation, lab environments |
+| `main-<sha>` | Every push to `main` that changes code | Reproducible deployments, pinning to a specific commit |
 | `v2.0.0`, `v2.0`, `v2` | Release tags | **Production** — pin to an exact semver release |
 
-Never pin production to `latest` — it moves with every `main` push and can introduce unexpected changes. Pin to a `v<semver>` tag or a `main-<sha>` digest and upgrade on a schedule you control.
+Never pin production to `latest` — it moves with every code change on `main` and can introduce unexpected changes. Pin to a `v<semver>` tag or a `main-<sha>` digest and upgrade on a schedule you control.
 
 ### Pull and run
 

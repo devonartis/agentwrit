@@ -227,7 +227,7 @@ AA_CONFIG_PATH=/tmp/agentwrit/config ./bin/broker
 |---|---|---|
 | `v2.0.0` | No | **Production** — pinned semver |
 | `main-<sha>` | No | Reproducible deploys — pinned to a commit |
-| `latest` | Every `main` push | Lab and evaluation only |
+| `latest` | Every `main` push that changes code | Lab and evaluation only |
 
 **Verify the image** (optional, recommended):
 
