@@ -26,4 +26,6 @@
 
 **How the test finds the moment.** Each application now corrects when the next one's agents are sent. The test uses at least 20 applications and goes on until 50 agents got in, 50 were refused and one application had both; after 60 it gives up and says so. Started on purpose 3 seconds too early and 3 seconds too late, it found the moment within 15 applications and passed 36 of 36 both times.
 
+**Does the test still notice the fault?** Yes. We ran it once in a container on a throwaway copy of the broker with the last check of the application moved back behind the success entries. It failed, 28 of 36: 339 agents got in and the log named 459 when applications were removed, 402 and 525 when a permission was taken away.
+
 **Not shown live:** a token that cannot be made, and a change that arrives exactly while a success is being written. Unit tests cover them.
