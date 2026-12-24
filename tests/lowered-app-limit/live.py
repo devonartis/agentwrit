@@ -4,8 +4,10 @@ Usage (repo root; ./bin/broker, ./bin/awrit and ./bin/edsign built):
     uv run --no-project tests/lowered-app-limit/live.py container|binary
 
 Starts its own broker (project row90limit, port 18290) and its own outside
-service (port 18291), writes evidence/<mode>.md and stops what it started. The
-stopped container is left in place. No token, key or secret is written.
+service (port 18291), writes evidence/<mode>.md (or to LOWERED_EVIDENCE_DIR) and
+stops what it started. No token, key or secret is written. The stopped container
+is left in place; to delete it with its data and image:
+    AA_ADMIN_SECRET=unused docker compose -p row90limit down --volumes --rmi local
 """
 import json
 import os
@@ -313,8 +315,8 @@ def main():
         stop()
         service.shutdown()
     say(f"\n**Result: {sum(RESULTS)} of {len(RESULTS)} passed.**")
-    out = HERE / "evidence"
-    out.mkdir(exist_ok=True)
+    out = Path(os.environ.get("LOWERED_EVIDENCE_DIR") or HERE / "evidence")
+    out.mkdir(parents=True, exist_ok=True)
     (out / f"{MODE}.md").write_text("\n".join(OUT) + "\n")
     sys.exit(0 if all(RESULTS) else 1)
 
