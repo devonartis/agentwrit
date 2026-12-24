@@ -225,6 +225,14 @@ var AuditUnsavedEvents = promauto.NewGauge(prometheus.GaugeOpts{
 	Help: "Audit events not yet saved to the database",
 })
 
+// AuditIntegrityProblems is what the check of the saved audit log found when the
+// broker started (see audit.AuditLog.Check). Above zero, operators should keep
+// the database file as evidence and find out who changed it.
+var AuditIntegrityProblems = promauto.NewGauge(prometheus.GaugeOpts{
+	Name: "agentwrit_audit_integrity_problems",
+	Help: "Problems found in the saved audit log at startup",
+})
+
 // RecordIssuance records a token issuance duration. The caller provides
 // the elapsed time in milliseconds; it is converted to seconds before
 // being observed in the [RequestDuration] histogram.

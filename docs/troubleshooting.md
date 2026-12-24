@@ -741,11 +741,61 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 ### Health Says `degraded`
 
+There are two reasons, each with its own number: `audit_unsaved_events` (this section) and `audit_integrity_problems` ([next section](#the-saved-audit-log-does-not-check-out)).
+
 **Symptom:** `GET /v1/health` returns `"status":"degraded"` with `audit_unsaved_events` above 0, and the log has `audit entries are not being saved`.
 
 **Cause:** Writing audit events to the database is failing: another process holds a lock on the file, the disk is full, or the file is not writable. If the log shows `UNIQUE constraint failed: audit_events.id`, an event's id is already taken by a different event (two brokers writing one database, for example).
 
 **Fix:** Repair the database **without stopping the broker**. Held events are retried every second, so a small backlog is written soon after writes work again; a large one or a slow disk takes longer. When all are written the log says `audit entries are saved again` (shown at every log level). A taken id does not clear by itself: nothing behind that event is saved, and a restart loses the held events. Events still held when the broker stops or restarts are lost. See [Audit events that cannot be saved](api.md#audit-events-that-cannot-be-saved).
+
+### The Saved Audit Log Does Not Check Out
+
+**Symptom:** `GET /v1/health` returns `"status":"degraded"` with `audit_integrity_problems` above 0. The broker log has `the saved audit log does not check out`, and every start adds one `audit_log_check_failed` event. The broker works as usual.
+
+**Cause:** At startup the broker found that the events in its database file are not as they were written. The log line says what it found and where first:
+
+| In the log line | Meaning |
+|---|---|
+| `changed` | This many events do not fit their own hash |
+| `missing` | At this many places an event does not link to the one before it: one was removed or replaced |
+| `bad_seals` | This many `audit_log_sealed` events do not fit the events before them |
+
+One change can count more than once. `first` lists up to five event ids. For `missing` and `bad_seals` it is the event after the change.
+
+**One harmless cause, only for `bad_seals`:** you went back to v1.0.0 for a while, on a log with gaps. v1.0.0 can give new events free numbers in front of a seal, which then no longer fits. To look for this, make the copy in step 1 below and list the events that are numbered before a seal but written after it:
+
+```bash
+sqlite3 audit-evidence.db "SELECT e.id, e.timestamp, s.id AS seal FROM audit_events s JOIN audit_events e
+  ON (length(e.id), e.id) < (length(s.id), s.id) AND julianday(e.timestamp) > julianday(s.timestamp)
+  WHERE s.event_type = 'audit_log_sealed' ORDER BY length(e.id), e.id"
+```
+
+If it lists nothing, or you never went back, treat the log as changed. If it lists events from the time you ran v1.0.0, compute the seal's hash again without the listed events that use the old rule. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) has the rules for both hashes. If the result is the `sha256` in the seal's `detail`, no event that was sealed has been changed or removed. That does not show who added the events you left out: v1.0.0, or somebody who can change the file. If it is a different hash, treat the log as changed.
+
+**What to do:**
+
+1. **Keep the file as evidence.** If health also shows `audit_unsaved_events` above 0, [fix saving first](api.md#audit-events-that-cannot-be-saved): stopping the broker loses the events it holds. Then stop the broker, copy the database file, and store the copy where nobody can change it. With Docker Compose:
+
+   ```bash
+   docker compose stop broker
+   docker compose cp broker:/data/data.db ./audit-evidence.db
+   ```
+
+2. **Compare it with what you kept.** The broker writes the last event's `last_id` and `last_hash` to its log at every start and clean stop. Take such a line from a copy of the broker log on another machine, or from a backup, and look that event up in the audit log. If its hash is different or the event is gone, the log was rewritten or cut off. If it is the same, `bad_seals` is 0 and no problem is named at or before it, the log up to that event is as it was.
+3. **Find out who could write to the file.** It also holds your apps and revocations, so check those too: `awrit app list`, and repeat any revocation you are not sure of.
+4. **Start a new log.** The broker stays `degraded` as long as the damaged events are there, and there is no command to accept them. With the broker stopped and the copy safe, remove the events. Apps and revocations stay:
+
+   ```bash
+   docker compose run --rm --no-deps --entrypoint sqlite3 broker /data/data.db "DELETE FROM audit_events"
+   docker compose start broker
+   ```
+
+   Without Docker, run `sqlite3 <AA_DB_PATH> "DELETE FROM audit_events"` instead. The new log starts at `evt-000001`.
+
+**No alarm:** the warning `the part of the audit log an earlier version wrote has gaps` alone is not counted, and health stays `ok`. Early versions could lose an event when a save failed, and could use a number again after a restart. The broker cannot tell such a gap from an event somebody removed before you upgraded.
+
+A log that checks out is not proof that nobody changed it. See [what the chain does not show](concepts.md#what-the-chain-does-not-show).
 
 ---
 
@@ -857,6 +907,7 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 | `agentwrit_active_agents` | Current number of registered agents |
 | `agentwrit_audit_events_loaded` | Audit events loaded from SQLite at startup (set once) |
 | `agentwrit_audit_unsaved_events` | Audit events that could not be saved yet. Above 0 means the trail is not being saved |
+| `agentwrit_audit_integrity_problems` | Problems found in the saved audit log at startup. Above 0 means events were changed or are missing |
 
 ### Histograms
 

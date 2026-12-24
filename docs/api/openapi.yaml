@@ -649,7 +649,8 @@ paths:
       description: >
         Returns broker status including version, uptime, database connectivity,
         and audit event counts. No authentication required. The response is 200
-        with status "degraded" while audit events cannot be saved.
+        with status "degraded" while audit events cannot be saved, or when the
+        saved audit log did not check out at startup.
       operationId: getHealth
       responses:
         "200":
@@ -1396,12 +1397,12 @@ components:
 
     HealthResponse:
       type: object
-      required: [status, version, uptime, db_connected, audit_events_count, audit_unsaved_events]
+      required: [status, version, uptime, db_connected, audit_events_count, audit_unsaved_events, audit_integrity_problems]
       properties:
         status:
           type: string
           enum: [ok, degraded]
-          description: '"degraded" while audit events cannot be saved, otherwise "ok"'
+          description: '"degraded" while audit_unsaved_events or audit_integrity_problems is above 0, otherwise "ok"'
         version:
           type: string
           description: Broker version (e.g. "2.0.0")
@@ -1411,6 +1412,9 @@ components:
         audit_unsaved_events:
           type: integer
           description: Audit events held in memory because saving them failed
+        audit_integrity_problems:
+          type: integer
+          description: Problems found in the saved audit log when the broker started
         db_connected:
           type: boolean
           description: Whether the database is connected
