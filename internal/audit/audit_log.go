@@ -218,7 +218,10 @@ func entryNumber(id string) int {
 	if !entryIDForm.MatchString(id) {
 		return 0
 	}
-	n, _ := strconv.Atoi(strings.TrimPrefix(id, "evt-")) // the form allows only what fits
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "evt-"))
+	if err != nil { // more than an int holds on a 32-bit system
+		return 0
+	}
 	return n
 }
 

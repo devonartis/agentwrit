@@ -751,7 +751,7 @@ sqlite3 audit-evidence.db "SELECT e.id, e.timestamp, s.id AS seal FROM audit_eve
   WHERE s.event_type = 'audit_log_sealed' ORDER BY length(e.id), e.id"
 ```
 
-If it lists events from the time you ran v1.0.0, that is the likely cause. It is not proof: somebody who can change the file can add such events too. If it lists nothing, or you never went back, treat the log as changed.
+If it lists nothing, or you never went back, treat the log as changed. If it lists events from the time you ran v1.0.0, compute the seal's hash again without the listed events that use the old rule. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) has the rules for both hashes. If the result is the `sha256` in the seal's `detail`, no event that was sealed has been changed or removed. That does not show who added the events you left out: v1.0.0, or somebody who can change the file. If it is a different hash, treat the log as changed.
 
 **What to do:**
 

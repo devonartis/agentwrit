@@ -1967,7 +1967,13 @@ except Exception as e:
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
-**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute the hash of each event as described in [Concepts](concepts.md#component-5-tamper-evident-audit-logging) and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
+**Hash chain verification:** Each event has a `hash` and `prev_hash` field. The broker checks them at every start and reports what does not fit in `GET /v1/health`. To check them yourself, follow the rules in [Concepts](concepts.md#component-5-tamper-evident-audit-logging):
+
+- Recompute the hash of each event and compare it with the recorded `hash`. Compare each `prev_hash` with the `hash` of the event before it. The first event's `prev_hash` is all zeros.
+- Events saved by earlier versions use the old rule, and their own hashes are not enough. Also check the `audit_log_sealed` event, which covers every event before it.
+- A few of those older events hold bytes that are not text. Their hash cannot be recomputed from what the API returns, so only the seal covers them.
+
+A log that passes is not proof that nobody changed it. See [what the chain does not show](concepts.md#what-the-chain-does-not-show).
 
 **If audit query fails:**
 
