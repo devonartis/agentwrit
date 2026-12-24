@@ -156,8 +156,8 @@ Ready to see it in action? Start here:
 **[Your First Five Minutes →](getting-started-user.md)**
 Run a local setup with Docker, walk through the registration flow, and get your first agent token.
 
-**[Demos (on hold) →](demos.md)**
-The healthcare and support-ticket demos are on hold until the Python SDK is reworked.
+**[Demos →](demos.md)**
+See AgentWrit in two applications, a healthcare assistant and a support-ticket pipeline, both running against a broker with LLM-driven agents.
 
 Or jump to the topic that matches your interest:
 
