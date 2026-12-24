@@ -216,7 +216,8 @@ paths:
         key proof in the DPoP header signed with that key, checked before the
         body is read; a missing or invalid proof gets 401 with error_code
         invalid_key_proof. The new token's cnf.jkt names the receiving agent's
-        registered key.
+        registered key. A receiving agent that is not registered, or belongs to
+        another app, gets 404 not_found.
       operationId: delegateToken
       security:
         - dpopAuth: []
@@ -242,6 +243,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /v1/revoke:
     post:
@@ -258,6 +261,9 @@ paths:
           the app and is required. An app the broker does not know answers 404; a removed app is
           accepted
         - level=chain: revoke the root agent's own token and every token handed down from it
+
+        A mistyped target also answers 200: the cancel is saved for any target, and only
+        app_id is checked. Cancelling the same target again answers 200 too.
       operationId: revokeTokens
       security:
         - bearerAuth: ["admin:revoke:*"]
@@ -1019,7 +1025,7 @@ components:
       properties:
         revoked:
           type: boolean
-          description: Whether revocation was successful
+          description: Always true. The cancel was saved; it does not say that the target exists
         level:
           type: string
           description: Revocation level applied
@@ -1031,7 +1037,7 @@ components:
           description: The app whose task was revoked (level=task only)
         count:
           type: integer
-          description: Number of tokens revoked
+          description: Always 1. One cancel was saved; it is not a number of tokens
 
     # =========================================================================
     # Audit

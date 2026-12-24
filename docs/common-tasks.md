@@ -1485,6 +1485,8 @@ echo "Token revoked: $JTI"
 }
 ```
 
+This answer means that the cancel was saved, not that the target exists: see [Check that a cancel hit the right agent](#check-that-a-cancel-hit-the-right-agent). `count` is always 1.
+
 **Bash/curl example (agent-level revocation):**
 
 ```bash
@@ -1594,7 +1596,7 @@ try:
         level="token",
         target="a1b2c3d4e5f6..."
     )
-    print(f"✓ Revoked {result['count']} token(s) at level '{result['level']}'")
+    print(f"✓ Cancel saved at level '{result['level']}' for {result['target']}")
 except ValueError as e:
     print(f"✗ Revocation failed: {e}")
 
@@ -1606,7 +1608,7 @@ try:
         level="agent",
         target="spiffe://agentwrit.local/agent/orch/task/instance"
     )
-    print(f"✓ Revoked {result['count']} token(s) for agent")
+    print(f"✓ Cancel saved for agent {result['target']}")
 except ValueError as e:
     print(f"✗ Revocation failed: {e}")
 
@@ -1619,7 +1621,7 @@ try:
         target="task-001",
         app_id="app-my-pipeline-a1b2c3"
     )
-    print(f"✓ Revoked {result['count']} token(s) for task")
+    print(f"✓ Cancel saved for task {result['target']} of app {result['app_id']}")
 except ValueError as e:
     print(f"✗ Revocation failed: {e}")
 
@@ -1631,7 +1633,7 @@ try:
         level="chain",
         target="spiffe://agentwrit.local/agent/orch/task/root"
     )
-    print(f"✓ Revoked {result['count']} token(s) in delegation chain")
+    print(f"✓ Cancel saved for the chain that starts at {result['target']}")
 except ValueError as e:
     print(f"✗ Revocation failed: {e}")
 ```
@@ -1664,14 +1666,52 @@ flowchart TD
     class R1,R2,R3,R4 action
 ```
 
+#### Check that a cancel hit the right agent
+
+**A mistyped name also gets "success".** The broker saves a cancel for any name and answers 200, even if no such token, agent or task exists. The agent you meant then keeps working. The only name it checks is the app of a task cancel.
+
+Before you cancel, look the name up and copy it from the answer:
+
+```bash
+# The agent (levels agent and chain): must show one row, with this exact ID
+awrit audit events --event-type agent_registered --agent-id "spiffe://agentwrit.local/agent/orch/task/instance"
+
+# The task: shows its agents; "app_id=" at the end of each detail names the app
+awrit audit events --event-type agent_registered --task-id "task-001" --json
+
+# The token: "jti=" for the first token, "new_jti=" for each renewed one
+awrit audit events --event-type token_issued --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --json
+awrit audit events --event-type token_renewed --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --limit 1000 --json
+```
+
+No events means that the name is wrong, or that this broker's audit trail does not go back that far. For a handed-on token, look for `jti=` in its `delegation_created` event. If it is not there, read it from the token itself.
+
+After the cancel, check two things. For `--since`, use a time just before the cancel, in UTC:
+
+```bash
+# 1. The name you cancelled ("target="): must be exactly the one you looked up
+awrit audit events --event-type token_revoked --since 2026-12-23T19:40:00Z --json
+
+# 2. The agent's renewals: none may be dated after the cancel
+awrit audit events --event-type token_renewed --since 2026-12-23T19:40:00Z --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --json
+```
+
+The exact name is what counts: the broker matches it letter for letter. For an agent's own token, it must be the newest JTI, because renewing replaces the older ones. For a handed-on token, it is that token's own JTI. A renewal dated more than a moment after the cancel means that the cancel missed. Seeing no renewal is not proof by itself, because the agent may not have tried yet, and a handed-on token is never renewed.
+
+Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. Refusals at outside services are not recorded at all.
+
+If the name was wrong, cancel again with the right one.
+
 **If revocation fails:**
 
 | Status | Meaning | Action |
 |--------|---------|--------|
-| 400 | Invalid target or level | Verify target format matches the level (JTI for token, SPIFFE ID for agent/chain, task_id for task). Level `task` also needs `app_id`; the other levels refuse it |
+| 400 | Level or target missing, or an unknown level | Send both. Level `task` also needs `app_id`; the other levels refuse it. The broker does not check the target's format: a task name sent with level `agent` answers 200 and stops nobody |
 | 401 | Admin token invalid | Re-authenticate and get a fresh admin token |
-| 404 | The app named for a task revocation does not exist. Nothing was revoked | Check the ID with `awrit app list` |
-| 409 | Already revoked | The target was previously revoked; operation is idempotent (safe to retry) |
+| 404 | The app named for a task revocation does not exist. Nothing was revoked. Other unknown names answer 200 | Check the ID with `awrit app list` |
+| 503 | The cancel could not be saved, so it ends when the broker restarts | Send it again until you get 200 |
+
+Cancelling the same target twice is safe: it answers 200 again.
 
 ---
 
@@ -2191,10 +2231,13 @@ In a security incident, immediately revoke compromised tokens or all tokens for 
 
 ```bash
 #!/bin/bash
-set -e
+set -eo pipefail   # stop at the first call that fails
 
 BROKER="http://localhost:8080"
 ADMIN_SECRET="my-secure-admin-secret-here"
+APP_ID="affected-app"          # the app's ID, from: awrit app list
+TASK_ID="task-compromised"
+RESTRICT_APP="no"              # "yes" only if the whole app is suspect: it limits all its tasks
 
 # EMERGENCY: Authenticate as admin
 ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
@@ -2205,30 +2248,31 @@ ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
 echo "[INCIDENT] Revoking all tokens for compromised task..."
 
 # Step 1: Revoke all tokens for the affected task
-APP_ID="affected-app"
-TASK_ID="task-compromised"
-curl -s -X POST "$BROKER/v1/revoke" \
+curl -s --fail-with-body -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d "{\"level\": \"task\", \"app_id\": \"$APP_ID\", \"target\": \"$TASK_ID\"}" | python3 -m json.tool
 
-echo "[INCIDENT] Revoked all tokens for $TASK_ID"
+echo "[INCIDENT] Cancel saved for task $TASK_ID of app $APP_ID"
 
-# Step 2: Restrict app scope ceiling to minimal permissions
-curl -s -X PUT "$BROKER/v1/admin/apps/$APP_ID" \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -d '{
-    "scopes": ["read:data:*"]
-  }' | python3 -m json.tool
+# Step 2 (optional): Restrict the app's scope ceiling. This limits all its tasks, not only the bad one
+if [ "$RESTRICT_APP" = "yes" ]; then
+  curl -s --fail-with-body -X PUT "$BROKER/v1/admin/apps/$APP_ID" \
+    -H "Content-Type: application/json" \
+    -H "Authorization: Bearer $ADMIN_TOKEN" \
+    -d '{
+      "scopes": ["read:data:*"]
+    }' | python3 -m json.tool
 
-echo "[INCIDENT] Restricted app $APP_ID to read-only scope"
+  echo "[INCIDENT] Restricted app $APP_ID to read-only scope. Restore it when safe."
+fi
 
 # Step 3: Query audit trail for evidence
-curl -s "http://localhost:8080/v1/audit/events?task_id=$TASK_ID&limit=20" \
+curl -s --fail-with-body "$BROKER/v1/audit/events?task_id=$TASK_ID&limit=20" \
   -H "Authorization: Bearer $ADMIN_TOKEN" | python3 -m json.tool
 
-echo "[INCIDENT] Revocation plan executed. Investigate and restore scope when safe."
+echo "[INCIDENT] Check the events above: agent_registered must show this task's agents with app_id=$APP_ID."
+echo "[INCIDENT] No events means the task name is wrong and nothing was stopped."
 ```
 
 **Python emergency response script:**
@@ -2267,8 +2311,7 @@ def emergency_incident_response(broker, admin_secret, compromised_task_id, affec
             json={"level": "task", "app_id": affected_app_id, "target": compromised_task_id}
         )
         revoke_resp.raise_for_status()
-        revocation_count = revoke_resp.json()["count"]
-        print(f"[✓] Revoked {revocation_count} token(s) for task {compromised_task_id}")
+        print(f"[✓] Cancel saved for task {compromised_task_id} of app {affected_app_id}")
     except requests.exceptions.RequestException as e:
         print(f"[✗] Revocation failed: {e}")
         return False
@@ -2307,16 +2350,17 @@ def emergency_incident_response(broker, admin_secret, compromised_task_id, affec
         print(f"[✓] Audit trail retrieved: {len(events)} event(s) in past hour")
 
         for event in events:
-            print(f"    {event['timestamp']} {event['event_type']}: {event['agent_id']}")
+            print(f"    {event['timestamp']} {event['event_type']}: {event.get('agent_id', '')}")
+        if not events:
+            print("[!] No events for this task in the past hour. Check the task name: a wrong one is accepted too")
     except requests.exceptions.RequestException as e:
         print(f"[✗] Audit trail query failed: {e}")
         return False
 
     print(f"[{datetime.utcnow().isoformat()}] EMERGENCY RESPONSE COMPLETE")
-    print("[!] Tokens for the compromised task have been revoked.")
+    print("[!] Check that the cancel hit the right agents before you rely on it.")
     if restrict_app:
-        print(f"[!] App {affected_app_id} is now read-only.")
-    print("[!] Investigate and restore normal scope settings once the incident is resolved.")
+        print(f"[!] App {affected_app_id} is now read-only. Restore its scope once the incident is resolved.")
 
     return True
 
@@ -2335,12 +2379,13 @@ sys.exit(0 if success else 1)
 
 1. ✓ Authenticate with admin credentials
 2. ✓ Revoke all tokens for the compromised task
-3. ✓ Restrict affected app scope to minimal permissions
-4. ✓ Query audit trail to identify affected agents and users
-5. ✓ Document the timeline and scope of compromise
-6. ✓ Notify relevant teams
-7. ⧗ Wait for investigation to complete
-8. ⧗ Restore normal scope settings once safe
+3. ✓ [Check that the cancel hit the right agents](#check-that-a-cancel-hit-the-right-agent): a mistyped task name also gets "success"
+4. ✓ Only if the whole app is suspect: restrict its scope to minimal permissions. This limits all its tasks, not only the bad one
+5. ✓ Query audit trail to identify affected agents and users
+6. ✓ Document the timeline and scope of compromise
+7. ✓ Notify relevant teams
+8. ⧗ Wait for investigation to complete
+9. ⧗ If you restricted the app, restore its normal scope settings once safe
 
 ---
 
