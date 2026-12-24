@@ -1,0 +1,21 @@
+# One meaning for every audit entry, and a seal over the older ones: evidence
+
+**Who:** an operator who upgrades, an application and its agents, and an auditor with a program of their own.
+**What:** two earlier versions write a log, the operator upgrades, goes back and upgrades again. The auditor recomputes every entry's fingerprint. At the end an older entry is changed in the database file.
+**Why:** the log is what people rely on after an incident. If an entry could be made to read differently without anyone noticing, the wrong person could be blamed, or nobody.
+**How to run:** `uv run --no-project tests/audit-hash-fields/live.py container` (or `binary`), after building `./bin/broker`, `./bin/awrit` and `./bin/edsign`. The test builds the two earlier versions itself, so it needs the full git history.
+**Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it.
+
+| Run | Result | File |
+|---|---|---|
+| Container | 35 of 35 passed | [container.md](container.md) |
+
+| Story | What it shows | Persona | Verdict (container) |
+|---|---|---|---|
+| H1 | A new database works and gets no seal | Operator, app, agents, auditor | PASS |
+| H2 | An upgrade changes no older entry and adds one seal, once | Operator, auditor | PASS |
+| H3 | Every new entry can be checked from outside and read in one way only | App, agents, auditor | PASS |
+| H4 | Going back to the last release and forward again works and raises no false alarm | Operator, auditor | PASS |
+| H5 | An older entry changed in the file is found, although its own fingerprint still fits | Auditor | PASS |
+
+**Not shown live:** a seal that cannot be saved, and a broker that stops before it is saved. Unit tests cover both. The broker itself does not report a changed log yet; in H5 the auditor's program finds it.
