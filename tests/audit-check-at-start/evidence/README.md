@@ -9,8 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 143 of 143 passed | [container.md](container.md) |
+| Bare binary | 143 of 143 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | K1 | A new database works, health is ok | Operator, app, agents, monitoring | PASS |
 | K2 | A restart on an untouched log raises no alarm and adds nothing | Operator, auditor | PASS |

@@ -9,7 +9,7 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 47 of 47 passed | [container.md](container.md) |
-| Bare binary | 47 of 47 passed, before the broker checked the log itself: two rows of H6 now expect its report too | [binary.md](binary.md) |
+| Bare binary | 47 of 47 passed | [binary.md](binary.md) |
 
 | Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
