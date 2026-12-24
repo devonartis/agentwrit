@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed — commits from a sandbox (2026-12-24)
+
+- The commit hook that adds the co-author line made its temp file in a system folder that sandboxed tools cannot write to, so their commits failed. It now uses `TMPDIR`. This concerns contributors only; the broker is unchanged.
+
 ### Documentation — the docs promise only what the broker does (2026-12-23)
 
 - **Checking tokens.** The docs no longer say that the broker publishes its public key or that it notifies other services of a revocation. A service checks a token with `POST /v1/token/validate` and compares the scopes itself, and `aud` with the value of `AA_AUDIENCE` if you set one.
