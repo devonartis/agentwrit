@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -364,6 +365,9 @@ func TestOutsideCheck_CannotBeChecked(t *testing.T) {
 		{"a number as text", entry(`,"agent_id":1`)},
 		{"half a character", entry(`,"agent_id":"\ud800"`)},
 		{"a name twice", entry(`,"detail":"another"`)},
+		{"a name in capitals", entry(`,"Agent_ID":"x"`)},
+		{"an empty name", entry(`,"":"x"`)},
+		{"a name with a line feed at the end", entry(`,"zone\n":""`)},
 		{"nested too deep", []byte(strings.Repeat("[", 200_000))},
 	}
 	for _, tt := range tests {
@@ -436,5 +440,220 @@ func TestOutsideCheck_TextFromTheLogCannotFakeTheOutput(t *testing.T) {
 				t.Errorf("%.20q: %d summary lines", text, summaries)
 			}
 		}
+	}
+}
+
+// withSeal adds the seal somebody else would write: it needs no key.
+func withSeal(t *testing.T, log []AuditEvent) []AuditEvent {
+	t.Helper()
+	last := log[len(log)-1]
+	e := AuditEvent{ID: entryID(entryNumber(last.ID) + 1), Timestamp: last.Timestamp, EventType: EventLogSealed,
+		Detail: "old_entries=0 old_gaps=0" + sealOver(t, log), Outcome: "success", PrevHash: last.Hash}
+	e.Hash = computeHash(e)
+	return append(append([]AuditEvent(nil), log...), e)
+}
+
+func lineOf(e AuditEvent) string { return e.ID + "=" + e.Hash }
+
+// A name with a line feed in it could stand for a field and its value, and the
+// hash would still fit.
+func TestOutsideCheck_FieldNameThatHidesAField(t *testing.T) {
+	al, _ := start(appendOld(nil, "a"))
+	record(al, 3)
+	log := al.Events()
+	for _, hide := range []string{"agent_id", "id"} {
+		var doc map[string]any
+		if err := json.Unmarshal(exported(t, append(log[:len(log):len(log)], AuditEvent{})), &doc); err != nil {
+			t.Fatal(err)
+		}
+		last := AuditEvent{ID: entryID(entryNumber(log[len(log)-1].ID) + 1), Timestamp: hashTime, EventType: "x", AgentID: "a",
+			Detail: "d", Outcome: "denied", PrevHash: log[len(log)-1].Hash}
+		last.Hash = computeHash(last)
+		fields := map[string]any{"id": last.ID, "timestamp": last.Timestamp, "event_type": "x", "agent_id": "a", "detail": "d",
+			"outcome": "denied", "prev_hash": last.PrevHash, "hash": last.Hash}
+		next := map[string]string{"agent_id": "detail", "id": "outcome"}[hide]
+		value := fields[hide].(string)
+		joined := fmt.Sprintf("%s:%d:%s\n%s", hide, len(value), value, next)
+		fields[joined] = fields[next]
+		fields[hide], fields[next] = "", ""
+		events := doc["events"].([]any)
+		events[len(events)-1] = fields
+		content, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, args := range [][]string{nil, {"--seen", lineOf(last)}} {
+			if exit, stdout, stderr := runScript(t, content, args...); exit != 2 || !strings.Contains(stderr, "field name") {
+				t.Errorf("%s hidden, %v: exit %d, want 2\n%s%s", hide, args, exit, stdout, stderr)
+			}
+		}
+	}
+}
+
+// The script refuses other names, so a new field must keep to this form.
+func TestOutsideCheck_AcceptsTheBrokersFieldNames(t *testing.T) {
+	form := regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[AuditEvent]()) {
+		if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); !form.MatchString(name) {
+			t.Errorf("the script would refuse a log with the field %q", name)
+		}
+	}
+}
+
+// U+FFFD in an entry says that its hash may not fit for a harmless reason. It
+// must not excuse a change, whatever seal somebody adds later.
+func TestOutsideCheck_LaterSealIsNoExcuse(t *testing.T) {
+	log := mixedLog(t)
+	kept := lineOf(log[len(log)-1])
+	edit := func(i int) []AuditEvent {
+		out := append([]AuditEvent(nil), log...)
+		out[i].AgentID, out[i].Detail = "somebody else", "\ufffd"
+		return withSeal(t, out)
+	}
+	newer := edit(len(log) - 3)
+	for _, args := range [][]string{nil, {"--seen", kept}} {
+		if exit, stdout, stderr := runScript(t, exported(t, newer), args...); exit != 1 || !strings.Contains(stdout, "PROBLEM: "+newer[len(log)-3].ID+": ") {
+			t.Errorf("%v: exit %d, want 1 and the entry\n%s%s", args, exit, stdout, stderr)
+		}
+	}
+
+	// Nothing the broker wrote follows the last entry, so only the kept line helps.
+	exit, stdout, stderr := runScript(t, exported(t, edit(len(log)-1)), "--seen", kept)
+	if exit != 2 || strings.Contains(stdout, "last: ") {
+		t.Errorf("kept entry changed: exit %d, want 2\n%s%s", exit, stdout, stderr)
+	}
+
+	// The old rule does not say where a field ends, so this one's own hash fits.
+	old := appendOld(log, "a|b")
+	kept = lineOf(old[len(old)-1])
+	old[len(old)-1].OrchID, old[len(old)-1].Detail = "orch|a", "b"
+	if old[len(old)-1].Hash != oldHash(old[len(old)-1]) {
+		t.Fatal("the changed entry should fit its hash")
+	}
+	exit, stdout, stderr = runScript(t, exported(t, withSeal(t, old)), "--seen", kept)
+	if exit != 2 {
+		t.Errorf("kept old entry divided differently: exit %d, want 2\n%s%s", exit, stdout, stderr)
+	}
+}
+
+// Honest logs, checked at the end with every line somebody can have kept on the
+// way: the script's own after each start, and the ones in the broker's log.
+func TestOutsideCheck_HonestLogsWithEveryKeptLine(t *testing.T) {
+	type history struct {
+		log     []AuditEvent
+		script  []string // "last:" lines, only from checks that found no problems
+		broker  []string // last saved entry at a start and at a stop
+		refused int      // broker lines that name an entry a later seal covers
+	}
+	run := func(t *testing.T, h *history) {
+		t.Helper()
+		if n := len(h.log); n > 0 {
+			h.broker = append(h.broker, lineOf(h.log[n-1]))
+		}
+		al, g := start(h.log)
+		check := func() {
+			exit, stdout, stderr := runScript(t, exported(t, al.Events()))
+			if exit != 0 {
+				t.Fatalf("exit %d\n%s%s", exit, stdout, stderr)
+			}
+			if _, line, ok := strings.Cut(stdout, "\nlast: "); ok { // an empty log has none
+				h.script = append(h.script, strings.TrimSpace(line))
+			}
+		}
+		check()
+		record(al, 2)
+		check()
+		h.log = g.saved
+		h.broker = append(h.broker, lineOf(h.log[len(h.log)-1]))
+	}
+	tests := []struct {
+		name string
+		play func(*testing.T, *history)
+	}{
+		{"new log", func(t *testing.T, h *history) { run(t, h); run(t, h) }},
+		{"upgrade", func(t *testing.T, h *history) {
+			h.log = appendOld(nil, "a", "bad\xffbyte", "b")
+			h.refused = 1
+			run(t, h)
+			run(t, h)
+		}},
+		{"upgrade, the last old entry cannot be read", func(t *testing.T, h *history) {
+			h.log = appendOld(nil, "a", "bad\xffbyte")
+			h.refused = 1
+			run(t, h)
+		}},
+		{"upgrade, back and forward twice", func(t *testing.T, h *history) {
+			h.log = appendOld(nil, "a", "bad\xffbyte", "b")
+			h.refused = 3
+			for range 2 {
+				run(t, h)
+				h.log = appendOld(h.log, "bad\xfe", "a|b", "bad\xff")
+			}
+			run(t, h)
+		}},
+		{"old log with gaps", func(t *testing.T, h *history) {
+			h.log = without(without(appendOld(nil, "bad\xff", "lost", "bad\xfe", "x", "lost", "y"), 4), 1)
+			h.refused = 1
+			run(t, h)
+			run(t, h)
+		}},
+		{"v1.0.0 writes into its own gap before the upgrade", func(t *testing.T, h *history) {
+			log := without(appendOld(nil, "a", "lost", "b"), 1)
+			late := appendOld(nil, "a", "bad\xff")[1]
+			late.PrevHash = log[1].Hash
+			late.Hash = oldHash(late)
+			h.log = []AuditEvent{log[0], late, log[1]}
+			h.refused = 1
+			run(t, h)
+			run(t, h)
+		}},
+		{"the seal cannot be saved at first", func(t *testing.T, h *history) {
+			old := appendOld(nil, "a", "bad\xffbyte", "b")
+			g := &gateStore{saved: append([]AuditEvent(nil), old...), down: true}
+			al := NewAuditLogWithEvents(g, old)
+			al.Check()
+			record(al, 3)
+			g.down = false
+			al.Flush(t.Context())
+			h.log = g.saved
+			h.broker, h.refused = []string{lineOf(old[2])}, 1
+			run(t, h)
+		}},
+		{"the seal is never saved, the next start writes it", func(t *testing.T, h *history) {
+			old := appendOld(nil, "a", "bad\xffbyte", "b")
+			al := NewAuditLogWithEvents(&gateStore{saved: old, down: true}, old)
+			al.Check()
+			record(al, 3)
+			h.log = old
+			h.broker, h.refused = []string{lineOf(old[2])}, 2 // the same line twice
+			run(t, h)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := &history{}
+			tt.play(t, h)
+			wantNoProblems(t, h.log)
+			doc := exported(t, h.log)
+			for _, line := range h.script {
+				if exit, stdout, stderr := runScript(t, doc, "--seen", line); exit != 0 {
+					t.Errorf("%s from an earlier check: exit %d, want 0\n%s%s", line, exit, stdout, stderr)
+				}
+			}
+			// The broker names the last entry before it writes the seal, so that one
+			// line cannot vouch for old entries. It must say so and never raise an alarm.
+			refused := 0
+			for _, line := range h.broker {
+				exit, stdout, stderr := runScript(t, doc, "--seen", line)
+				if exit == 2 && strings.Contains(stderr, "covered only by a seal") {
+					refused++
+				} else if exit != 0 {
+					t.Errorf("%s from the broker's log: exit %d\n%s%s", line, exit, stdout, stderr)
+				}
+			}
+			if refused != h.refused {
+				t.Errorf("%d lines of the broker's log refused, want %d", refused, h.refused)
+			}
+		})
 	}
 }

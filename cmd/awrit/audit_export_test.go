@@ -130,6 +130,7 @@ func TestAuditExport_FailureHalfwayIsNeverACompleteFile(t *testing.T) {
 			_, _ = w.Write([]byte(body))
 		}
 	}
+	asked := 0 // the position of the page the broken answer is for
 	tests := []struct {
 		name   string
 		answer func(http.ResponseWriter)
@@ -143,6 +144,9 @@ func TestAuditExport_FailureHalfwayIsNeverACompleteFile(t *testing.T) {
 		{"empty answer", answer(200, `{}`)},
 		{"fewer entries than there are", answer(200, `{"events":[{}],"total":2501,"offset":1000,"limit":1000}`)},
 		{"the log became shorter", answer(200, pageOf(2000, 1000, 1000))},
+		{"a total below zero", func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"events":[],"total":-1,"offset":` + strconv.Itoa(asked) + `,"limit":1000}`))
+		}},
 		{"another page than asked for", answer(200, pageOf(9000, 5000, 1000))},
 	}
 	for _, tt := range tests {
@@ -151,6 +155,7 @@ func TestAuditExport_FailureHalfwayIsNeverACompleteFile(t *testing.T) {
 				b := newPagedBroker(t, 2500)
 				b.broken = func(n int, w http.ResponseWriter) bool {
 					if n == page {
+						asked = (page - 1) * 1000
 						tt.answer(w)
 					}
 					return n == page

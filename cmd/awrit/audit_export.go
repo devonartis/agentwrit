@@ -108,7 +108,7 @@ func (c *client) auditPage(offset int) (*auditPage, error) {
 	if err := json.Unmarshal(data, &page); err != nil {
 		return nil, fmt.Errorf("decode response: %w", err)
 	}
-	if page.Total == nil || page.Offset == nil || *page.Offset != offset {
+	if page.Total == nil || *page.Total < 0 || page.Offset == nil || *page.Offset != offset {
 		return nil, fmt.Errorf("the answer is not the page of audit events at position %d", offset)
 	}
 	return &page, nil

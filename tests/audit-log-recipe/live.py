@@ -383,6 +383,7 @@ def stories():
     check("the last release: the app and its agents work", WORKS, agents_work(app))
     stop()
     check("this version starts on that log", True, start(THIS))
+    before_seal = last_in_broker_log("start")
     odd_text(with_bad_byte=True)
     check("this version: the app and its agents work", WORKS, agents_work(app))
     check("operator: the export exits with", 0, export()[0])
@@ -524,6 +525,37 @@ def stories():
         shown.append(f"# {name}\n" + output.splitlines()[-1])
     show("\n\n".join(shown))
 
+    table("E9 [ACCEPTANCE]: the file is changed after the export", "Somebody who can change the file on its way; the auditor, who kept the last line of E2",
+          "The broker never sees such a change, so only the auditor can find it.")
+    shown = []
+    at_entry = next(i for i, e in enumerate(log) if e["event_type"] == "agent_registered" and step1(e) == e["hash"])
+
+    def handed_over(name, entries, want, *args):
+        (AUDITOR / "changed.json").write_text(json.dumps({"events": entries, "total": len(entries), "offset": 0, "limit": len(entries)}))
+        code, output = run_script(*args, "changed.json")
+        check(f"{name}: the script exits with", want, code)
+        shown.append(f"# {name}\n" + "\n".join(ln for ln in output.splitlines() if ln.startswith(("PROBLEM", "CANNOT"))))
+
+    changed = [dict(e) for e in log]
+    changed[at_entry] |= {"agent_id": "somebody else", "detail": "\ufffd"}
+    late_seal = {"id": "evt-000099", "timestamp": log[-1]["timestamp"], "event_type": "audit_log_sealed", "outcome": "success",
+                 "detail": "old_entries=0 old_gaps=0 sha256=" + step4(changed), "prev_hash": log[-1]["hash"]}
+    late_seal["hash"] = step1(late_seal)
+    handed_over("a new entry changed so that it looks like an early one that cannot be read, and a seal added", changed + [late_seal], 1)
+    handed_over("the same, checked with `--seen` and the kept line", changed + [late_seal], 1, "--seen", seen)
+
+    hidden = [dict(e) for e in log]
+    e = hidden[at_entry]
+    agent, detail = e.pop("agent_id"), e.pop("detail")
+    e[f"agent_id:{len(agent.encode())}:{agent}\ndetail"], e["detail"] = detail, ""
+    handed_over("the agent's name moved into the name of another field", hidden, 2)
+
+    handed_over("the last three entries left out, as in a search with `--until`", log[:-3], 0)
+    handed_over("the same, checked with `--seen` and the kept line", log[:-3], 1, "--seen", seen)
+    handed_over("nothing changed, checked with `--seen` and the kept line", log, 0, "--seen", seen)
+    handed_over("nothing changed, but the kept line is the broker's from before it wrote the seal", log, 2, "--seen", before_seal)
+    show("\n\n".join(s for s in shown if "\n" in s.rstrip()))
+
 
 def main():
     commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
@@ -532,7 +564,7 @@ def main():
     say("**What:** three versions of the broker write one log. The operator exports it and the auditor checks the file. Then somebody changes the database file in different ways, and the auditor checks again.  ")
     say("**Why:** before this, our own instructions gave the wrong answer: an honest log looked forged. After a few false alarms nobody looks any more, and a real forgery passes.  ")
     say(f"**How to run:** `uv run --no-project tests/audit-log-recipe/live.py {MODE}`  ")
-    say("**Expected:** no problems on every honest log. Every change is found: eleven by the script alone, two more with the line the auditor kept. A file that is not a whole log is refused, not judged. Every row PASS.  ")
+    say("**Expected:** no problems on every honest log. Every change is found: by the script alone, or with the line the auditor kept where the docs say that it is needed. A file that is not a whole log is refused, not judged. Every row PASS.  ")
     say("In the tables, 200 is the broker's code for yes. The script exits with 0 for no problems, 1 for problems, 2 for a file it cannot check. A fingerprint is the entry's `hash`.  ")
     say(f"Run {time.strftime('%Y-%m-%d %H:%M')} at commit {commit}. Earlier versions: " + ", ".join(
         k if k == v else f"{k} ({v})" for k, v in EARLIER.items()) + ".")

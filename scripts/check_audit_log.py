@@ -24,6 +24,7 @@ import sys
 
 HASH = re.compile("[0-9a-f]{64}")
 BROKER_ID = re.compile("evt-[0-9]{6,18}")
+NAME = re.compile("[a-z][a-z0-9_]*")
 NUMBERS = ("deleg_depth", "bytes_transferred")
 # The order in which earlier versions joined the fields.
 OLD_FIELDS = ("prev_hash", "id", "timestamp", "event_type", "agent_id", "task_id", "orch_id", "detail",
@@ -69,6 +70,10 @@ def load(path):
         if not isinstance(e, dict) or any(name not in e for name in ALWAYS):
             raise CannotCheck("this is not an exported audit log: an entry has fields missing")
         for name, value in e.items():
+            # A name goes into the hashed text without its length, so a name with a line feed
+            # in it could hide another field.
+            if not NAME.fullmatch(name):
+                raise CannotCheck("this is not an exported audit log: an entry has a field name that no broker writes")
             known = int if name in NUMBERS else str if name in OLD_FIELDS or name == "hash" else type(value)
             if type(value) is not known or known not in (str, int):
                 raise CannotCheck("this is not an exported audit log: a field holds the wrong kind of value")
@@ -99,11 +104,12 @@ def old_hash(e):
 class Result:
     def __init__(self):
         self.problems, self.notes = [], []
-        self.old = self.gaps = self.breaks = self.changed = 0
+        self.old = self.gaps = self.breaks = self.changed = self.uncovered = 0
         self.unsealed = 0  # old entries that no seal covers so far
+        self.unsealed_at_seen = 0  # the same, at the entry given with --seen
 
 
-def check(entries):
+def check(entries, seen=None):
     """Go through the log in the order of the file, which is the order the broker checks it in: by number,
     and first of all an entry with an id the broker does not write or a number far too high. Sorting here
     would hide an entry that is out of place."""
@@ -142,6 +148,13 @@ def check(entries):
                 r.problems.append(f"{where}: does not follow the entry before it. One was removed, changed or replaced, "
                                   "or this file is a filtered search")
 
+        if is_new and e["event_type"] not in ("audit_log_sealed", "audit_log_check_failed"):
+            # A broker seals the entries of earlier versions before it writes anything else. A
+            # seal that comes later proves nothing: it needs no key.
+            r.problems += [f"{i}: its own hash does not fit, and there is no seal for it before {where}. Treat it as changed"
+                           for i in unreadable]
+            r.uncovered += len(unreadable)
+            unreadable = []
         if is_new and e["event_type"] == "audit_log_sealed":
             if e["detail"].endswith(" sha256=" + before.hexdigest()):
                 r.unsealed = 0
@@ -154,12 +167,14 @@ def check(entries):
         if is_new and e["event_type"] == "audit_log_check_failed" and any_unreadable:
             # The broker reads the bytes that this file cannot show.
             counted = re.match("changed=([0-9]{1,18}) ", e["detail"])
-            if counted and int(counted[1]) > r.changed:
+            if counted and int(counted[1]) > r.changed + r.uncovered:
                 r.problems.append(f"{where}: here the broker reported more changed entries than this file shows. "
                                   "One that holds a byte that is not text was changed")
                 any_unreadable = False  # say it once
         before.update(f"{fresh} {e['hash']}\n".encode())
         prev = e["hash"]
+        if (e["id"], e["hash"]) == seen:
+            r.unsealed_at_seen = r.unsealed + len(unreadable)
 
     for i in unreadable:
         if r.unsealed:
@@ -195,7 +210,7 @@ def main():
     try:
         entries = load(args.file)
         try:
-            r = check(entries)
+            r = check(entries, args.seen)
         except UnicodeEncodeError:  # half of a surrogate pair, which JSON can hold and the API never sends
             raise CannotCheck("this is not an exported audit log: a text holds an incomplete character")
         if r.problems or r.unsealed:
@@ -212,6 +227,10 @@ def main():
         if r.unsealed and not r.problems:
             raise CannotCheck(f"{r.unsealed} entries of an earlier version are not covered by a seal, so a removed one cannot be told from "
                               "one that version lost. Either this is a filtered search, or the broker has not been upgraded yet")
+        if r.unsealed_at_seen and not r.problems:
+            raise CannotCheck(f"{r.unsealed_at_seen} entries of an earlier version, up to the one you saw, are covered only by a seal "
+                              "written after it, and that seal could be anybody's. Use a line you kept later: from a check, "
+                              "or from a later start or stop in the broker's log")
     except CannotCheck as e:
         print("CANNOT CHECK:", e, file=sys.stderr)
         return 2

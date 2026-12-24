@@ -1983,7 +1983,7 @@ Anyone can check that the audit log is complete and unchanged, without access to
    python3 check_audit_log.py --seen evt-001204=3f0c... audit.json
    ```
 
-   Only this finds a log that was rewritten with every later hash computed again, or cut off at the end. Without `--seen` such a log has no problems. The broker writes the same id and hash to its own log at every start and clean stop, so a copy of that line on another machine works too.
+   Only this finds a log that was rewritten with every later hash computed again, or cut off at the end. Without `--seen` such a log has no problems. The broker writes the same id and hash to its own log at every start and clean stop, so a copy of that line on another machine works too. One such line is too early: at the first start after an upgrade the broker writes it before the `audit_log_sealed` event. The script then exits with 2 and says so; use a later line.
 
 | Exit code | Meaning |
 |---|---|
@@ -1991,9 +1991,9 @@ Anyone can check that the audit log is complete and unchanged, without access to
 | 1 | Problems. Each has a line that starts with `PROBLEM:`. See [what to do](troubleshooting.md#the-saved-audit-log-does-not-check-out) |
 | 2 | The file cannot be checked, and nothing is said about the log. The reason is on standard error |
 
-**Only the whole log can be checked.** In a filtered search (`awrit audit events --agent-id ...`) most events do not follow the one before them, so it looks like a log with events removed. The script often recognizes this and exits with 2, but a search with `--since` looks exactly like a log whose beginning was removed, and exits with 1.
+**Only the whole log can be checked.** In a filtered search (`awrit audit events --agent-id ...`) most events do not follow the one before them, so it looks like a log with events removed. The script often recognizes this and exits with 2, but a search with `--since` looks exactly like a log whose beginning was removed, and exits with 1. A search with `--until`, or a file with the last events taken out and `total` corrected, looks like a whole, shorter log and passes with 0. `--seen` finds this if the kept event is no longer in the file. So does the broker's log: the event in the newest `saved audit log` line from before the export must be in the file.
 
-**Lines that start with `note:` are not problems.** An event from an early version can have a gap before it, because those versions lost an event when a save failed. An event that holds a byte that is not text cannot be checked by its own hash; the seal covers it.
+**Lines that start with `note:` are not problems.** An event from an early version can have a gap before it, because those versions lost an event when a save failed. An event that holds a byte that is not text cannot be checked by its own hash; the seal covers it. The script accepts this only if the broker wrote that seal before any other new event.
 
 **What a result of 0 does not show** is listed under [what the chain does not show](concepts.md#what-the-chain-does-not-show). It says nothing about changes made before the log was sealed, or about a broker that is itself taken over.
 
@@ -2001,12 +2001,15 @@ A log of a million events needs about 2.5 GB of memory to check.
 
 **To write your own check,** go through the events in the order of the file. Do not sort them. It is the order in which the broker checks them: by number, and in front of all others any event whose `id` is not one the broker writes, or whose number is more than 1,000,000,000 above the number before it. The steps below find such an event; it needs no rule of its own.
 
-1. **Compute the event's new hash.** Take the text `agentwrit-audit-v2` and a line feed. Add one line `<name>:<length>:<value>` and a line feed for each field of the event except `hash`, sorted by name. Leave out fields that are empty or 0. The length is the number of bytes in UTF-8. The hash is the SHA-256 of that text in lowercase hex.
+1. **Compute the event's new hash.** First refuse the file if a field name is anything but small letters, digits and `_`, starting with a letter: another name could hide a field. Take the text `agentwrit-audit-v2` and a line feed. Add one line `<name>:<length>:<value>` and a line feed for each field of the event except `hash`, sorted by name. Leave out fields that are empty or 0. The length is the number of bytes in UTF-8. The hash is the SHA-256 of that text in lowercase hex.
 2. **If it is not the event's `hash`, compute the old one.** Join these 13 values with `|`: `prev_hash`, `id`, `timestamp`, `event_type`, `agent_id`, `task_id`, `orch_id`, `detail`, `resource`, `outcome`, `deleg_depth`, `deleg_chain_hash`, `bytes_transferred`. A missing text is empty, a missing number is 0. This rule counts only if `prev_hash` is 64 lowercase hex digits. If neither hash fits, the event was changed.
 3. **Compare `prev_hash` with the `hash` of the event before it,** or with 64 zeros for the first one. If they differ, an event was removed or replaced. For an event under the old rule it can also be a gap an early version left.
 4. **Check each `audit_log_sealed` event under the new rule.** Its detail ends with `sha256=<hash>`. That is the SHA-256 of one line for each event before it: the event's new hash from step 1, a space, its saved `hash`, and a line feed. If it does not fit, an event before the seal was changed, removed or added. [Going back to v1.0.0](troubleshooting.md#the-saved-audit-log-does-not-check-out) can also be the cause. Every event under the old rule needs a seal after it that fits.
+5. **If you kept the `id` and `hash` of an event,** look for it. The seal that covers the events under the old rule up to that event must not come after it. Seals need no key, so a later one can be anybody's.
 
-An event with the character `U+FFFD` that fits neither rule, and has a seal after it that fits, may be an early one that holds a byte that is not text. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) explains this and gives an example to test your program with.
+An event with the character `U+FFFD` that fits neither rule may be an early one that holds a byte that is not text. Accept it only if a seal after it fits and no event under the new rule comes in between, except `audit_log_check_failed` and other seals: the broker seals such events before it writes anything else. Otherwise the event was changed. Treat it like an event under the old rule in step 5.
+
+Without a kept `id` and `hash` the end of the log stays open: somebody can change the last event this way and add a seal, also after removing the events that followed it. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) explains these events and gives an example to test your program with.
 
 ---
 

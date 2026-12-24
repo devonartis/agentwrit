@@ -4,11 +4,11 @@
 **What:** three versions of the broker write one log. The operator exports it and the auditor checks the file. Then somebody changes the database file in different ways, and the auditor checks again.
 **Why:** before this, our own instructions gave the wrong answer: an honest log looked forged. After a few false alarms nobody looks any more, and a real forgery passes.
 **How to run:** `uv run --no-project tests/audit-log-recipe/live.py container` (or `binary`), after building `./bin/broker`, `./bin/awrit` and `./bin/edsign`. The test builds the earlier versions itself, so it needs the full git history.
-**Expected:** no problems on every honest log. Every change is found: eleven by the script alone, two more with the line the auditor kept. A file that is not a whole log is refused, not judged.
+**Expected:** no problems on every honest log. Every change is found: by the script alone, or with the line the auditor kept where the docs say that it is needed. A file that is not a whole log is refused, not judged.
 
 | Run | Result | File |
 |---|---|---|
-| Container | 58 of 58 passed | [container.md](container.md) |
+| Container | 65 of 65 passed | [container.md](container.md) |
 
 | Story | What it shows | Persona | Verdict (container) |
 |---|---|---|---|
@@ -17,8 +17,9 @@
 | E3 | The words in the docs alone give the right fingerprints for a new entry, an old one and the seal | Auditor | PASS |
 | E4 | Eleven changes to the file are each found from the export alone; two ids stored as bytes that read the same are no change; text in the log cannot fake a result | Operator, auditor | PASS |
 | E5 | A complete rewrite and a cut end are found with the line kept from the last check, and only with it | Auditor | PASS |
-| E6 | An export of 2,503 entries while agents work is complete, with one sign-in | Operator, app, agents, auditor | PASS |
+| E6 | An export of more than 2,000 entries while agents work is complete, with one sign-in | Operator, app, agents, auditor | PASS |
 | E7 | An export that breaks in the middle says so, and what is left is refused | Operator, auditor | PASS |
 | E8 | A filtered search, one page and a table are refused, not judged | Operator, auditor | PASS |
+| E9 | A file changed after the export is found or refused, and missing entries at the end are found with the kept line | Auditor | PASS |
 
 **Not shown live:** an export that takes longer than the operator's token lasts. A unit test covers it.
