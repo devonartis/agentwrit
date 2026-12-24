@@ -16,6 +16,7 @@ import (
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/authz/keyprooftest"
+	"github.com/devonartis/agentwrit/internal/revoke"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -78,6 +79,12 @@ func TestRenew_NamesOldAndNewToken(t *testing.T) {
 	}
 }
 
+// notSaved is a revoker whose database does not take the cancel.
+type notSaved struct{}
+
+func (notSaved) IsRevoked(*token.TknClaims) bool { return false }
+func (notSaved) RevokeByJTI(string) error        { return revoke.ErrNotSaved }
+
 func TestRenew_RefusalNamesTheToken(t *testing.T) {
 	const path = "/v1/token/renew"
 	for _, tc := range []struct {
@@ -86,6 +93,7 @@ func TestRenew_RefusalNamesTheToken(t *testing.T) {
 		noProof   bool
 		bearer    bool // key-bound token sent as Bearer
 		renewed   bool // the token was already replaced
+		revoker   token.Revoker
 		wantEvent string
 		wantText  string // existing wording, unchanged, right before the serial number
 		sep       string
@@ -93,6 +101,19 @@ func TestRenew_RefusalNamesTheToken(t *testing.T) {
 		{name: "operator token",
 			req:       func(kpAgent) token.IssueReq { return token.IssueReq{Sub: "admin", Scope: []string{"admin:revoke:*"}} },
 			wantEvent: audit.EventTokenRenewalFailed, wantText: "only agent tokens can be renewed", sep: " "},
+		{name: "app token",
+			req: func(kpAgent) token.IssueReq {
+				return token.IssueReq{Sub: "app:app-secret-keeper-0a1b2c", Scope: []string{"app:agents:*"}}
+			},
+			wantEvent: audit.EventTokenRenewalFailed, wantText: "only agent tokens can be renewed", sep: " "},
+		{name: "session at its end",
+			req: func(a kpAgent) token.IssueReq {
+				return token.IssueReq{Sub: a.id, StartSession: true, TTL: 3600, Cnf: bound(a)}
+			},
+			wantEvent: audit.EventTokenRenewalFailed, wantText: "session limit reached sid=", sep: " "},
+		{name: "cancel not saved",
+			req:     func(a kpAgent) token.IssueReq { return token.IssueReq{Sub: a.id, StartSession: true, Cnf: bound(a)} },
+			revoker: notSaved{}, wantEvent: audit.EventTokenRenewalFailed, wantText: "cancellation of the old token was not saved", sep: " "},
 		{name: "reserved permission", // the word secret must not hide what follows it
 			req: func(a kpAgent) token.IssueReq {
 				return token.IssueReq{Sub: a.id, Scope: []string{"admin:secret:*"}, StartSession: true, Cnf: bound(a)}
@@ -119,40 +140,47 @@ func TestRenew_RefusalNamesTheToken(t *testing.T) {
 			req:     func(a kpAgent) token.IssueReq { return token.IssueReq{Sub: a.id, StartSession: true, Cnf: bound(a)} },
 			renewed: true, wantEvent: audit.EventTokenRevokedAccess, wantText: "revoked token used | path=" + path, sep: " | "},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b := newKPBroker(t, true)
-			a := b.agent(t, "a")
-			tok := b.token(t, tc.req(a))
-			jti := b.jti(t, tok)
-			if tc.renewed {
-				if rec := b.call(path, tok, a.priv, ""); rec.Code != http.StatusOK {
-					t.Fatalf("first renewal: %d %s", rec.Code, rec.Body.String())
+		// Apps pick these names, also ones holding a word the log masks.
+		for _, names := range []string{"orch-1/task-1", "reset-password/rotate-secrets", "private_key/token_value"} {
+			t.Run(tc.name+" "+names, func(t *testing.T) {
+				b := newKPBroker(t, true)
+				if tc.revoker != nil {
+					b.tkn.SetRevoker(tc.revoker)
 				}
-			}
-			r := httptest.NewRequest(http.MethodPost, path, nil)
-			r.Header.Set("Authorization", schemeFor(tok)+tok)
-			if tc.bearer {
-				r.Header.Set("Authorization", "Bearer "+tok)
-			}
-			if !tc.noProof {
-				r.Header.Set(authz.ProofHeader, keyprooftest.New(a.priv, http.MethodPost, kpHost+path, tok, time.Now()))
-			}
-			rec := httptest.NewRecorder()
-			b.h.ServeHTTP(rec, r)
-			if rec.Code == http.StatusOK {
-				t.Fatalf("renewed: %s", rec.Body.String())
-			}
-			if strings.Contains(rec.Body.String(), jti) {
-				t.Errorf("the answer names the token: %s", rec.Body.String())
-			}
-			e := b.lastEvent(t, tok)
-			if e.EventType != tc.wantEvent || e.Outcome != "denied" {
-				t.Errorf("entry %s/%s, want %s/denied", e.EventType, e.Outcome, tc.wantEvent)
-			}
-			if !strings.Contains(e.Detail, tc.wantText) || !strings.HasSuffix(e.Detail, tc.sep+"jti="+jti) {
-				t.Errorf("detail %q, want %q and to end in %q", e.Detail, tc.wantText, tc.sep+"jti="+jti)
-			}
-		})
+				a := b.agent(t, "a")
+				a.id = "spiffe://test.local/agent/" + names + "/a"
+				tok := b.token(t, tc.req(a))
+				jti := b.jti(t, tok)
+				if tc.renewed {
+					if rec := b.call(path, tok, a.priv, ""); rec.Code != http.StatusOK {
+						t.Fatalf("first renewal: %d %s", rec.Code, rec.Body.String())
+					}
+				}
+				r := httptest.NewRequest(http.MethodPost, path, nil)
+				r.Header.Set("Authorization", schemeFor(tok)+tok)
+				if tc.bearer {
+					r.Header.Set("Authorization", "Bearer "+tok)
+				}
+				if !tc.noProof {
+					r.Header.Set(authz.ProofHeader, keyprooftest.New(a.priv, http.MethodPost, kpHost+path, tok, time.Now()))
+				}
+				rec := httptest.NewRecorder()
+				b.h.ServeHTTP(rec, r)
+				if rec.Code == http.StatusOK {
+					t.Fatalf("renewed: %s", rec.Body.String())
+				}
+				if strings.Contains(rec.Body.String(), jti) {
+					t.Errorf("the answer names the token: %s", rec.Body.String())
+				}
+				e := b.lastEvent(t, tok)
+				if e.EventType != tc.wantEvent || e.Outcome != "denied" {
+					t.Errorf("entry %s/%s, want %s/denied", e.EventType, e.Outcome, tc.wantEvent)
+				}
+				if !strings.Contains(e.Detail, tc.wantText) || !strings.HasSuffix(e.Detail, tc.sep+"jti="+jti) {
+					t.Errorf("detail %q, want %q and to end in %q", e.Detail, tc.wantText, tc.sep+"jti="+jti)
+				}
+			})
+		}
 	}
 }
 

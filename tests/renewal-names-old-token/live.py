@@ -159,8 +159,8 @@ class Agent:
     def __init__(self, app_token, ttl=120):
         self.key = WORK / f"{secrets.token_hex(4)}.key"
         _, lt = call(BROKER + "/v1/app/launch-tokens",
-                     {"agent_name": "worker", "allowed_scope": ["read:data:*"], "max_ttl": ttl, "orch_id": "ops",
-                      "task_id": f"report-{RUN}"}, {"Authorization": f"Bearer {app_token}"})
+                     {"agent_name": "worker", "allowed_scope": ["read:data:*"], "max_ttl": ttl, "orch_id": "reset-password",
+                      "task_id": f"rotate-secrets-{RUN}"}, {"Authorization": f"Bearer {app_token}"})
         _, ch = call(BROKER + "/v1/challenge", method="GET")
         sig = json.loads(subprocess.check_output(["./bin/edsign", "-key", str(self.key), ch["nonce"]]))
         self.status, reg = call(BROKER + "/v1/register", {"launch_token": lt.get("launch_token", ""), "nonce": ch["nonce"],
@@ -221,7 +221,7 @@ def stories():
     table("T1 [PRECONDITION]: two agents at work on one task", "Operator, an app and its agents, an outside service",
           "Nothing below means anything unless everyone really works first.")
     check("the broker is healthy", 200, call(BROKER + "/v1/health", method="GET")[0])
-    reg = awrit("app", "register", "--name", f"reports-{RUN}", "--scopes", "read:data:*")
+    reg = awrit("app", "register", "--name", f"secret-reports-{RUN}", "--scopes", "read:data:*")
     status, auth = call(BROKER + "/v1/app/auth", {"client_id": reg["client_id"], "client_secret": reg["client_secret"]})
     check("the app signs in", 200, status)
     app_token = auth.get("access_token", "")
@@ -259,22 +259,26 @@ def stories():
     short = Agent(app_token, ttl=SESSION)  # its first token already lasts until the session ends
     now, stranger = ann.token, bob
     dpop = lambda token, signer: {"Authorization": f"DPoP {token}", "DPoP": signer.proof("POST", RENEW, token)}
+    app_id = f"app:{reg['app_id']}"  # how the log names an app
     tries = [
         ("no signature", ann, now, {"Authorization": f"DPoP {now}"}, 401, "key_proof_failed"),
         ("a stranger's signature", ann, now, dpop(now, stranger), 401, "key_proof_failed"),
         ("a token that was already replaced", ann, replaced, dpop(replaced, ann), 401, "token_revoked_access"),
         ("presented the wrong way", ann, now, {"Authorization": f"Bearer {now}"}, 401, "token_auth_failed"),
         ("a token lent by another agent", ann, lent["access_token"], dpop(lent["access_token"], ann), 403, "token_renewal_failed"),
+        ("the app's own token", app_id, app_token, {"Authorization": f"Bearer {app_token}"}, 403, "token_renewal_failed"),
         ("a session at its end", short, short.token, dpop(short.token, short), 403, "token_renewal_failed"),
     ]
     refusals = []
     for label, agent, token, headers, want_status, want_event in tries:
-        before = {e["id"] for e in log("--agent-id", agent.id)}
+        owner = getattr(agent, "id", agent)
+        before = {e["id"] for e in log("--agent-id", owner)}
         status, _ = call(RENEW, headers=headers)
-        new = [e for e in log("--agent-id", agent.id) if e["id"] not in before]
+        new = [e for e in log("--agent-id", owner) if e["id"] not in before]
         check(f"{label}: refused, and recorded once as", [want_status, [want_event]], [status, [e["event_type"] for e in new]])
         check(f"{label}: the log names the token that was tried", True,
               [re.findall(r"\bjti=(\S+)", e["detail"]) for e in new] == [[serial(token)]])
+        check(f"{label}: parts of the entry that are hidden", 0, sum("REDACTED" in e["detail"] for e in new))
         refusals += new
     show(f"{e['event_type']} [{e['outcome']}] {e['detail']}" for e in refusals)
 
@@ -312,6 +316,7 @@ def main():
     say(f"# A renewal names the token it replaced: live test, {MODE} mode\n")
     say("**Who:** an operator, an application with two agents, and an outside data service.  ")
     say("**What:** an agent swaps its token for a new one every few minutes. Every token has a serial number, which identifies it but does not work as one. The log now says which token each new one replaced, and which token was tried when a renewal is refused.  ")
+    say("The app, its task and the group it runs in have names such as `secret-reports` and `rotate-secrets`. The log hides text after such words, and must not hide a token's serial number because of a name.  ")
     say("**Why:** without this link, an operator who finds a token's serial number after a theft cannot tell which of an agent's many tokens it was, or what was done before and after with the others.  ")
     say(f"**How to run:** `uv run --no-project tests/renewal-names-old-token/live.py {MODE}`  ")
     say("**Expected:** using `awrit audit events` only, the operator gets from each agent's sign-up to the token it holds now, places every serial number the outside service noted, and sees which token each refused renewal used. Every row PASS.  ")

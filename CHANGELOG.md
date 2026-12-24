@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security — a renewal names the token it replaced (2026-12-23)
 
 - The `token_renewed` audit event now ends with `old_jti=`, the ID of the token that was replaced. Together with `jti=` in `token_issued` and `new_jti=`, an operator can follow an agent from registration through every renewal with `awrit audit events` alone. Before this, the log showed which session a renewal belonged to but not which token it replaced.
-- A refused renewal now names the token that was tried: `jti=` at the end of `token_renewal_failed`, `key_proof_failed`, `token_revoked_access`, and `token_auth_failed` for a wrong authorization scheme or audience. The last three name it on every route, not only at renewal.
+- A refused renewal now names the token that was tried: `jti=` in `token_renewal_failed`, `key_proof_failed`, `token_revoked_access`, and `token_auth_failed` for a wrong authorization scheme or audience. The last three name it on every route, not only at renewal.
 - A token whose signature, format or lifetime check fails is still not named, because its ID is only what the caller says.
-- The log holds token IDs, never tokens. Event names, the existing text and the order of the existing fields are unchanged, and so are all answers to callers. Anything that matches the whole `detail` text exactly needs to expect the new ending.
+- **Changed text:** `token_renewal_failed` now has ` | ` instead of `: ` between the owner and the reason (`token renewal failed for agent=<id> | <reason> jti=<token ID>`). Before this, the reason was masked when the app, task or orchestrator name held a word such as `secret` or `password`.
+- The log holds token IDs, never tokens. Event names, the other existing text and the order of the existing fields are unchanged, and so are all answers to callers. Anything that matches a whole `detail` text exactly needs to expect the added IDs.
 - Events already saved are not changed, so renewals made before upgrading do not name the old token.
 
 ### Security — cancelling a task names the app (2026-12-23)

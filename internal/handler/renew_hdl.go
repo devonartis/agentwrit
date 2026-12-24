@@ -53,7 +53,10 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Extract claims from context (set by ValMw) for audit trail. Every refusal
 	// below names the token that was tried (jti=), so an operator can tell which
 	// of a session's tokens was used (P2-6). ValMw has checked the signature, so
-	// the jti is the broker's own and not the caller's word.
+	// the jti is the broker's own and not the caller's word. The owner is
+	// followed by " | " and not ": ": the audit log reads "name: value" as a
+	// possible secret, and would hide the reason and the jti when an app, task
+	// or orchestrator name holds a word such as "secret".
 	claims := authz.ClaimsFromContext(r.Context())
 
 	// Renewal is for agents only (P0-4). Operators and apps sign in again
@@ -67,7 +70,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if claims == nil || !isAgentSub(claims.Sub) {
 		if h.auditLog != nil && claims != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal refused for owner=%s: only agent tokens can be renewed jti=%s", claims.Sub, claims.Jti),
+				fmt.Sprintf("token renewal refused for owner=%s | only agent tokens can be renewed jti=%s", claims.Sub, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: not an agent token")
@@ -84,7 +87,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if reserved, found := authz.FirstReservedScope(claims.Scope); found {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal refused for owner=%s: holds reserved permission %q jti=%s", claims.Sub, reserved, claims.Jti),
+				fmt.Sprintf("token renewal refused for owner=%s | holds reserved permission %q jti=%s", claims.Sub, reserved, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: reserved permission")
@@ -99,7 +102,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(claims.DelegChain) > 0 {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal refused for owner=%s: delegated tokens cannot be renewed jti=%s", claims.Sub, claims.Jti),
+				fmt.Sprintf("token renewal refused for owner=%s | delegated tokens cannot be renewed jti=%s", claims.Sub, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: delegated token")
@@ -116,7 +119,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if claims.Cnf == nil {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal failed for agent=%s: token issued before key binding jti=%s", claims.Sub, claims.Jti),
+				fmt.Sprintf("token renewal failed for agent=%s | token issued before key binding jti=%s", claims.Sub, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: token issued before key binding")
@@ -154,7 +157,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				reason += " sid=" + claims.Sid
 			}
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal failed for agent=%s: %s jti=%s", claims.Sub, reason, claims.Jti),
+				fmt.Sprintf("token renewal failed for agent=%s | %s jti=%s", claims.Sub, reason, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal failed", "err="+err.Error())
