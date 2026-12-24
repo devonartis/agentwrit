@@ -735,7 +735,9 @@ func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 
 // QueryAuditEvents is used by tests only; GET /v1/audit/events reads the audit
 // log in memory. A route must not use it as it is: a long search would hold the
-// one database connection, and removing an app would fail while it runs.
+// one database connection, and removing an app would fail while it runs. It also
+// compares agent and task only with the entry's own fields, so it misses what
+// [audit.AuditLog.Query] finds by a name in the detail.
 //
 // It returns audit events matching the given [audit.QueryFilters]
 // and the total count of matching rows before pagination. Supports filtering by

@@ -102,8 +102,8 @@ Query the broker's audit trail. Events record all meaningful actions: token issu
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent. `app:<app-id>` shows an app's refused launch token requests and its agents' refused sign-ups. It does not show `launch_token_reused` or `app_auth_failed`, whose agent ID is empty: use `--event-type` for those. |
-| `--task-id` | string | (empty) | Filter by task ID. Shows all events for a specific delegated task. |
+| `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent, including access it handed to another agent. `app:<app-id>` shows an app's refused launch token requests and its agents' refused sign-ups. It does not show `launch_token_reused` or `app_auth_failed`, whose agent ID is empty: use `--event-type` for those. |
+| `--task-id` | string | (empty) | Filter by task ID. Shows all events for a specific task. If the task was cancelled, that includes later tries at the broker with access its agents had been handed or had handed on. |
 | `--event-type` | string | (empty) | Filter by event type (e.g., `token_issued`, `token_revoked`, `scope_narrowed`, `agent_denied`). |
 | `--since` | string | (empty) | Events after this time in RFC3339 format (e.g., `2026-02-27T10:30:00Z`). |
 | `--until` | string | (empty) | Events before this time in RFC3339 format. |
@@ -173,6 +173,16 @@ awrit audit events --event-type app_update_denied
 Audit a specific agent (with JSON output for parsing):
 ```bash
 awrit audit events --agent-id spiffe://example.com/agent/crawler --json
+```
+
+See what an agent handed on, to whom and for how long (the full detail needs `--json`):
+```bash
+awrit audit events --event-type delegation_created --agent-id spiffe://example.com/agent/crawler --json
+```
+
+See who kept trying at the broker after a task was cancelled (tries an outside service refused are not in the log):
+```bash
+awrit audit events --event-type token_revoked_access --task-id task-001 --json
 ```
 
 Paginate through 1000 events in batches of 100:
@@ -810,7 +820,7 @@ An agent replaces its token with every renewal, so one piece of work uses many t
    ```bash
    awrit audit events --limit 1000 --json | jq -r '.events[] | select(.event_type == "token_issued" or .event_type == "token_renewed") | select(.detail | contains("<jti>")) | [.timestamp, .event_type, .agent_id] | @tsv'
    ```
-   Only these two events are searched, because in others the ID can be something a caller typed. One request returns the oldest 1000 matches, so on a busy broker add `--since` with a time before the token was issued. No result can also mean an operator or app token, whose sign-in does not record an ID, or a token handed on by another agent. A handed-on token starts at `delegation_created`, not at `token_issued`, and is never renewed. If those events hold `jti=`, search them for the ID in the same way; if not, find the agent by task and time.
+   Only these two events are searched, because in others the ID can be something a caller typed. One request returns the oldest 1000 matches, so on a busy broker add `--since` with a time before the token was issued. No result can also mean an operator or app token, whose sign-in does not record an ID, or a token handed on by another agent. A handed-on token starts at `delegation_created`, not at `token_issued`, and is never renewed. Its `delegation_created` event ends with `jti=`, its own ID, and `giver_jti=`, the ID of the token it was made from. To search by it, use the same command with `delegation_created` as the event type and `test(" jti=<jti> giver_jti=[0-9a-f]+$")` in place of `contains("<jti>")`. Hand-offs saved by earlier versions hold no token ID: find the agent by task and time.
 
 2. **List that agent's tokens in order:**
    ```bash

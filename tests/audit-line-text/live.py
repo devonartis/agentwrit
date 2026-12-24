@@ -242,9 +242,10 @@ def stories():
     for kind, want in (
         ("launch_token_issued", f"launch token issued for agent=worker scope=[read:data:*] max_ttl=300 created_by=app:{app_id} app_id={app_id}"),
         ("agent_registered", f"Agent registered with scope [read:data:x] app_id={app_id}"),
-        ("delegation_created", f"delegation from {a['agent_id']} to {b['agent_id']} scope=[read:data:x] depth=1"),
+        ("delegation_created", f"delegation from {a['agent_id']} to {b['agent_id']} scope=[read:data:x] depth=1 "
+                               f"requested_ttl=60 ttl=60 giver_task=text-{RUN} receiver_task=text-{RUN}"),
     ):
-        check(f"{kind} text", want, one(new, kind)["detail"])
+        check(f"{kind} text", want, one(new, kind)["detail"].split(" jti=")[0])  # token IDs differ on every run
 
     table("S2 [ACCEPTANCE]: a permission name that looks like a result", "An app and its agent; operator reading the log",
           "A refusal that reads like a success sends the person investigating the wrong way.")

@@ -1684,7 +1684,7 @@ awrit audit events --event-type token_issued --agent-id "spiffe://agentwrit.loca
 awrit audit events --event-type token_renewed --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --limit 1000 --json
 ```
 
-No events means that the name is wrong, or that this broker's audit trail does not go back that far. For a handed-on token, look for `jti=` in its `delegation_created` event. If it is not there, read it from the token itself.
+No events means that the name is wrong, or that this broker's audit trail does not go back that far. For a handed-on token, take `jti=` from its `delegation_created` event, which a search by the giver or the receiver finds. Hand-offs saved by earlier versions do not have it: read it from the token itself.
 
 After the cancel, check two things. For `--since`, use a time just before the cancel, in UTC:
 
@@ -1698,7 +1698,7 @@ awrit audit events --event-type token_renewed --since 2026-12-23T19:40:00Z --age
 
 The exact name is what counts: the broker matches it letter for letter. For an agent's own token, it must be the newest JTI, because renewing replaces the older ones. For a handed-on token, it is that token's own JTI. A renewal dated more than a moment after the cancel means that the cancel missed. Seeing no renewal is not proof by itself, because the agent may not have tried yet, and a handed-on token is never renewed.
 
-Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. When an outside service has a token checked and it is refused because it was cancelled, nothing is recorded.
+Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. The `jti=` in the event's detail is the token that was refused; events saved by earlier versions do not have it. When an outside service has a token checked and it is refused because it was cancelled, nothing is recorded.
 
 If the name was wrong, cancel again with the right one.
 
@@ -1937,8 +1937,8 @@ except Exception as e:
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `agent_id` | string | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app |
-| `task_id` | string | Filter by task ID |
+| `agent_id` | string | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app; an agent's ID also finds the hand-offs it gave |
+| `task_id` | string | Filter by task ID; for a cancelled task, also finds later tries at the broker with access that passed through its agents |
 | `event_type` | string | Filter by event type (e.g., `token_issued`, `token_revoked`, `delegation_created`) |
 | `outcome` | string | Filter by outcome: `success` or `denied` |
 | `since` | string | Start time (RFC 3339 format, e.g., `2026-02-15T00:00:00Z`) |
@@ -1954,7 +1954,7 @@ except Exception as e:
 | `token_renewed` | Token renewed by agent (detail names the replaced token, `old_jti`, and the new one, `new_jti`) |
 | `token_revoked` | Token revoked by operator |
 | `token_validated` | Token validated (may be frequent; filter carefully) |
-| `delegation_created` | Token delegated from one agent to another |
+| `delegation_created` | Token delegated from one agent to another; the detail has both agents, their tasks, the permissions, the seconds asked for and given, and the ID of the new token (`jti=`) and of the giver's (`giver_jti=`) |
 | `agent_registered` | New agent registered with broker |
 | `registration_policy_violation` | An agent's sign-up was refused (outcome `denied`; `agent_id` is `app:<app_id>`, the app that invited it) |
 | `launch_token_issued` | Launch token created by an app |
