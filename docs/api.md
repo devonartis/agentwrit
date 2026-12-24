@@ -564,7 +564,7 @@ Each `DelegRecord`:
 | 403 | `forbidden` | The caller is not an agent (operator or app token). Detail: `"only agents can delegate"`. No token is issued; the attempt is audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | `delegate_to` is the caller itself or an agent already in the caller's delegation chain. Detail: `"an agent cannot delegate to itself or back along its chain"`. Audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | The receiving agent, or its task, has been revoked, so the new token would never work. The caller's side can be the cause only if the caller, its task, its app, or an agent earlier in its delegation chain or that agent's task was revoked while this request was running; before that it gets 401. Detail: `"the receiving agent, its task or the access being handed on has been revoked"`. Only for an agent of the caller's app. No token is issued. Audited as `scope_violation`, outcome `denied`. |
-| 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. |
+| 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. Audited as `token_auth_failed` under the giver, outcome `denied`. |
 | 403 | `scope_violation` | Requested scope exceeds delegator's scope, includes an `admin:` or `app:` scope, or depth limit (5) exceeded |
 | 404 | `not_found` | Delegate agent not registered, or not an agent of the caller's app (also a caller registered before a broker restart). Audited as `scope_violation`, outcome `denied`, with the real reason. |
 | 500 | `internal_error` | Delegation failed (including a receiving agent whose stored key is not a usable Ed25519 key) |
@@ -770,8 +770,8 @@ Query the hash-chained audit trail with filters and pagination.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `agent_id` | string | -- | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app |
-| `task_id` | string | -- | Filter by task ID |
+| `agent_id` | string | -- | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app. An agent's ID also finds the `delegation_created` events in which it is the giver |
+| `task_id` | string | -- | Filter by task ID. Also finds the `token_revoked_access` events that name this task in `canceled_tasks` |
 | `event_type` | string | -- | Filter by event type |
 | `outcome` | string | -- | Filter by outcome (e.g. `success`, `denied`) |
 | `since` | string | -- | RFC3339 timestamp lower bound |
@@ -815,8 +815,9 @@ The 29 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 
 | Event Type | Description |
 |---|---|
-| `token_auth_failed` | Bad signature, expired, or malformed JWT presented. A valid token sent with the wrong authorization scheme or for the wrong audience is recorded here too, and only then does the detail name the token (`jti=…`) |
-| `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator, and the token itself (`jti=…`). The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
+| `token_auth_failed` | Bad signature, expired, or malformed JWT presented, or a delegation whose giver's token ran out during the request. A valid token sent with the wrong authorization scheme or for the wrong audience is recorded here too, and only then does the detail name the token (`jti=…`) |
+| `delegation_created` | An agent handed access to another. One event per hand-off, filed under the receiver (`agent_id`) and the task that started the chain (`task_id`); a search by the giver finds it too. Detail: `delegation from <giver> to <receiver> scope=[…] depth=N requested_ttl=S ttl=S giver_task=T receiver_task=T jti=J giver_jti=J`. `requested_ttl` is the number of seconds asked for (0: none was asked for, so the default applied), `ttl` the number given. `ttl` is lower when the giver's token ended sooner or the broker's limit is lower. `jti` is the ID of the new token: revoke at level `token` with it to stop just that token. `giver_jti` is the ID of the token it was made from. Events saved by earlier versions end at `depth=N` and are found by the giver as well |
+| `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator, and the token itself (`jti=…`). When a cancelled task covers the token, the detail ends with `canceled_tasks=[…]`, every such task. For access that was handed on, that can be another task than `task_id`; a search for either finds the event. Events saved by earlier versions have neither the token's ID nor this list. The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |

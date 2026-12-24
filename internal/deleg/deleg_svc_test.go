@@ -15,6 +15,7 @@ import (
 
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/identity"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
@@ -45,8 +46,13 @@ func registerAgent(t *testing.T, st *store.SqlStore, agentID string) ed25519.Pub
 
 func saveAgentKey(t *testing.T, st *store.SqlStore, agentID string, key []byte) {
 	t.Helper()
-	err := st.SaveAgent(store.AgentRecord{
+	_, task, _, err := identity.ParseSpiffeId(agentID)
+	if err != nil {
+		t.Fatalf("agent ID: %v", err)
+	}
+	err = st.SaveAgent(store.AgentRecord{
 		AgentID:      agentID,
+		TaskID:       task,
 		PublicKey:    key,
 		Scope:        []string{"read:data:*"},
 		RegisteredAt: time.Now(),
@@ -691,7 +697,7 @@ func TestDelegate_Lifetime(t *testing.T) {
 		}
 		found := 0
 		for _, e := range al.Events() {
-			if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == giver {
+			if e.EventType == audit.EventTokenAuthFailed && e.Outcome == "denied" && e.AgentID == giver {
 				found++
 				if e.DelegDepth != 1 {
 					t.Errorf("audit entry depth = %d, want 1", e.DelegDepth)
@@ -699,7 +705,7 @@ func TestDelegate_Lifetime(t *testing.T) {
 			}
 		}
 		if found != 1 {
-			t.Errorf("want one scope_violation/denied entry for the giver, got %d", found)
+			t.Errorf("want one token_auth_failed/denied entry for the giver, got %d", found)
 		}
 	})
 }
