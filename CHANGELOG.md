@@ -11,14 +11,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - When an app was removed or narrowed while one of its agents was signing up, the agent was refused, but the audit log also said `agent_registered` and `token_issued` with outcome `success`. The broker also kept a record of the agent and counted the token in `agentwrit_tokens_issued_total`. No token was handed out.
 - A refused sign-up now leaves one `registration_policy_violation` that names the app, and nothing that says it succeeded.
-- A sign-up that the broker has already accepted when the change arrives counts as made just before it, and is logged as a success. Its `agent_registered` and `token_issued` events can then come shortly after `app_deregistered` or `app_updated` in the log. If the app was removed, the removal stops that agent like all its others. If the app was narrowed, the agent keeps its scope like the app's other running agents; to stop it, revoke it by its ID.
+- A sign-up that the broker has already accepted when the change arrives counts as made just before it, and is logged as a success. Its `agent_registered` and `token_issued` events can then come shortly after `app_deregistered` or `app_updated` in the log. If the app was removed, the removal stops that agent like all its others. If the app was narrowed, the agent is held to the new limit at its next renewal or hand-off, like the app's other running agents; to stop it at once, revoke it by its ID.
 - What callers send, the answers to refused sign-ups, and the events of a successful one are unchanged. Events saved before upgrading are not changed.
+
+### Security — a lowered app limit also binds agents already running (2026-12-23)
+
+- **When an agent renews its token or hands access on, the broker now checks the app's limit as it is at that moment.** Before this, only new agents were held to a limit lowered with `awrit app update`.
+- **Permissions:** a token that holds more than the app's current scope ceiling is not renewed (403 `scope_violation`, "the token's scope exceeds the app's current limit; register again"). An agent can hand on only what is inside the ceiling (403 `scope_violation`, "delegated scope exceeds the app's current limit"). The agent registers again within the new limit.
+- **Lifetime:** a renewed or handed-on token is shortened to the app's current `token_ttl`, not refused. It stays that short until the agent registers again. Plan renewals from `expires_in`.
+- Tokens already issued are not revoked and work until their own end. To stop an agent at once, use `awrit revoke`. If the limit is raised again before a token ends, that token renews again.
+- **New answer:** renew and delegate answer 503 "the app's current limit could not be checked; retry" when the broker cannot read the app's record. Nothing has changed then; send the request again with a fresh key proof. `POST /v1/delegate` did not answer 503 before.
+- Each refusal leaves one audit entry with the app, the agent, the token's ID and the reason. A refused renewal is `token_renewal_failed`. A refused hand-off is `delegation_attenuation_violation` when the scope is above the limit, and `scope_violation` when the app was removed or its record could not be read. Only an entry for scope above the limit also has what was asked for (`requested=`) and the limit (`app_limit=`). `awrit audit events` finds each entry by the agent and by `--agent-id app:<app-id>`.
+- Agent tokens issued before the `app_id` claim name no app, so their renewal is not checked. They end at their session end at the latest.
+
+### Security — an audit event's hash covers each field separately, and older events are sealed (2026-12-23)
+
+- **If you recompute audit hashes yourself, add the new rule.** New events are hashed as one `name:length:value` line for each field, sorted by name, so an event can be read in only one way. Before this, the fields were joined with `|`, a character that values may contain. The exact text, an example to test with and the old rule are in `docs/concepts.md`, Component 5.
+- Events already saved are not changed and keep their old hash. Events do not say which rule they use: try the new one, then the old one.
+- **One new event after upgrading.** At its first start on a log from an earlier version the broker writes `audit_log_sealed`, which holds a hash over everything before it. Check it along with the older events: their own hashes are not enough. A new database gets no such event, and a second start adds none.
+- The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
+- Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
+- **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
+- **Going back to an older broker works, except to v1.0.0 on a log with gaps.** The older broker writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
+- **v1.0.0 on a log with gaps:** it numbers new events by counting the saved ones. Some then get numbers in front of the seal, so the seal stops fitting on a log nobody touched, and events whose number is already taken are not saved. The next upgrade adds a new seal that fits, and the one that does not fit stays in the log. `docs/concepts.md` says how to tell this from a change.
+- `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.
+
+### Security — the audit log shows the whole hand-off (2026-12-23)
+
+- A `delegation_created` event now also says how long access was asked for (`requested_ttl=`), how long was given (`ttl=`), and the task of the giver and of the receiver (`giver_task=`, `receiver_task=`). Before this, only the caller saw that a request had been shortened.
+- It also has the ID of the new token (`jti=`) and of the token it was made from (`giver_jti=`), so a handed-on token can be traced and cancelled by its ID (`awrit revoke --level token`). The tokens themselves are never in the log.
+- Searching the log by agent (`awrit audit events --agent-id`, `agent_id=`) now finds the hand-offs that agent gave as well as those it received. This also works for hand-offs already in the log.
+- When a revoked token is used and a cancelled task covers it, the `token_revoked_access` event names every such task (`canceled_tasks=[…]`), and searching by that task (`--task-id`, `task_id=`) finds it. Before this, a try with handed-on access was found only under the task that started the chain. Tries already in the log do not have the list.
+- A hand-off refused because the giver's token had run out is recorded as `token_auth_failed`, like any other expired token, no longer as `scope_violation`. The caller still gets the same 403.
+- The new text is added at the end of `detail`. There is still one event per hand-off and per try, filed under the same agent and task as before, and callers of the broker see no change. A script that compares a whole `detail` text, or that counts events by agent or task, needs to expect the additions.
 
 ### Security — refusals are recorded, with a name (2026-12-23)
 
 - **App registrations and changes that the broker refuses are now in the audit log.** `awrit app register` leaves `app_registration_denied` and `awrit app update` leaves `app_update_denied`, with the operator, the app and the reason. Before this, a refused try, such as giving an app an operator permission, left no trace.
 - **A refused agent sign-up names the app that invited the agent.** `registration_policy_violation` now has `agent_id` `app:<app_id>`, and its detail always ends with `app_id=`. `agent_id` was empty before, and two of the refusals did not name the app anywhere.
-- More sign-up refusals are recorded the same way when the launch token is good: a missing field, and a nonce, key or signature that is not accepted.
+- More sign-up refusals are recorded the same way when the launch token is good: a missing field, and a nonce, key or signature that is not accepted. A used launch token sent with a field missing is now recorded as `launch_token_reused`.
 - `POST /v1/app/launch-tokens` now also records `launch_token_denied` for a malformed body and for an app that has no record or cannot be looked up.
 - `awrit audit events --agent-id app:<app-id>` shows these refusals for one app.
 - **Not recorded, on purpose:** sign-ups that are malformed JSON, or whose launch token the broker does not know or expired unused.
@@ -28,10 +59,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The `token_renewed` audit event now ends with `old_jti=`, the ID of the token that was replaced. Together with `jti=` in `token_issued` and `new_jti=`, an operator can follow an agent from registration through every renewal with `awrit audit events` alone. Before this, the log showed which session a renewal belonged to but not which token it replaced.
 - A refused renewal now names the token that was tried: `jti=` in `token_renewal_failed`, `key_proof_failed`, `token_revoked_access`, and `token_auth_failed` for a wrong authorization scheme or audience. The last three name it on every route, not only at renewal.
-- A token whose signature, format or lifetime check fails is still not named, because its ID is only what the caller says.
+- A token that fails the signature or format check is still not named, because its ID is only what the caller says. An expired token is not named either.
 - **Changed text:** `token_renewal_failed` now has ` | ` instead of `: ` between the owner and the reason (`token renewal failed for agent=<id> | <reason> jti=<token ID>`). Before this, the reason was masked when the app, task or orchestrator name held a word such as `secret` or `password`.
 - The log holds token IDs, never tokens. Event names, the other existing text and the order of the existing fields are unchanged, and so are all answers to callers. Anything that matches a whole `detail` text exactly needs to expect the added IDs.
 - Events already saved are not changed, so renewals made before upgrading do not name the old token.
+
+### Tests — the revoked-token stories prove the revocation again (2026-12-23)
+
+- Three stories in `tests/revoked-token/` (S1, S7, S9) still expected answers from before agent tokens needed a key proof. They now show the token working with a valid proof, revoke it, and check that the revocation is what stops it.
+- `live.sh` has `up` and `down`, and `down` removes only what the test made. The broker and `awrit` are unchanged.
 
 ### Documentation — what limits a token, and what a cancel answers (2026-12-23)
 

@@ -93,7 +93,7 @@ func TestRenewCarriesCnf(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Issue: %v", err)
 	}
-	renewed, err := svc.Renew(issued.AccessToken)
+	renewed, err := svc.Renew(issued.AccessToken, 0)
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}
@@ -117,7 +117,7 @@ func TestAppIdClaim(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Issue: %v", err)
 			}
-			renewed, err := svc.Renew(issued.AccessToken)
+			renewed, err := svc.Renew(issued.AccessToken, 0)
 			if err != nil {
 				t.Fatalf("Renew: %v", err)
 			}

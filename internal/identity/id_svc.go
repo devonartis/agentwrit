@@ -280,9 +280,10 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// A change that comes later than this counts as made after the registration.
 	// A removal still stops the token: it names the app, and
 	// app.AppSvc.DeregisterApp revokes app:<id> after marking the app inactive.
-	// A narrowed app's agent keeps its scope, like the app's other running
-	// agents. No lock closes that gap: a removal would then have to wait for
-	// every registration in progress and its log writes.
+	// A narrowed app's agent keeps its token until that ends, like the app's
+	// other running agents; app.CurrentLimit holds it to the new limit when it
+	// renews or delegates. No lock closes that gap: a removal would then have to
+	// wait for every registration in progress and its log writes.
 	app, err := s.checkApp(ltRec, req.RequestedScope)
 	if err != nil {
 		return nil, err

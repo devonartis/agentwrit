@@ -117,14 +117,33 @@ def saved_log():
     return rows
 
 
+def fingerprint(r):
+    """The hash rule in docs/concepts.md, for a database row or an entry from the API."""
+    text = "agentwrit-audit-v2\n"
+    for name in sorted(r):
+        value = str(r[name] or "")
+        if name != "hash" and value:
+            text += f"{name}:{len(value.encode())}:{value}\n"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def old_fingerprint(r):
+    """The rule of earlier versions. Only entries saved by the earlier broker may use it."""
+    text = "|".join(str(r.get(k) or "") for k in ("prev_hash", "id", "timestamp", "event_type", "agent_id",
+                                                  "task_id", "orch_id", "detail", "resource", "outcome"))
+    text += f"|{r.get('deleg_depth') or 0}|{r.get('deleg_chain_hash') or ''}|{r.get('bytes_transferred') or 0}"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def right(r):
+    return r["hash"] == fingerprint(r) or bool(OLD) and r["hash"] == old_fingerprint(r)
+
+
 def breaks(rows):
     """The auditor's own check: numbers in a row, each entry linked to the one before, fingerprints right."""
     bad, prev = 0, "0" * 64
     for i, r in enumerate(rows, 1):
-        text = "|".join(str(r[k] or "") for k in ("prev_hash", "id", "timestamp", "event_type", "agent_id",
-                                                  "task_id", "orch_id", "detail", "resource", "outcome"))
-        text += f"|{r['deleg_depth'] or 0}|{r['deleg_chain_hash'] or ''}|{r['bytes_transferred'] or 0}"
-        ok = r["id"] == f"evt-{i:06d}" and r["prev_hash"] == prev and r["hash"] == hashlib.sha256(text.encode()).hexdigest()
+        ok = r["id"] == f"evt-{i:06d}" and r["prev_hash"] == prev and right(r)
         bad += not ok
         prev = r["hash"]
     return bad
@@ -207,10 +226,7 @@ def api_breaks(all_events):
     """The same fingerprint check, on what the API returns rather than on the database."""
     bad = 0
     for r in all_events:
-        text = "|".join(str(r.get(k) or "") for k in ("prev_hash", "id", "timestamp", "event_type", "agent_id",
-                                                      "task_id", "orch_id", "detail", "resource", "outcome"))
-        text += f"|{r.get('deleg_depth') or 0}|{r.get('deleg_chain_hash') or ''}|{r.get('bytes_transferred') or 0}"
-        bad += r["hash"] != hashlib.sha256(text.encode()).hexdigest()
+        bad += not right(r)
     return bad
 
 
@@ -242,9 +258,10 @@ def stories():
     for kind, want in (
         ("launch_token_issued", f"launch token issued for agent=worker scope=[read:data:*] max_ttl=300 created_by=app:{app_id} app_id={app_id}"),
         ("agent_registered", f"Agent registered with scope [read:data:x] app_id={app_id}"),
-        ("delegation_created", f"delegation from {a['agent_id']} to {b['agent_id']} scope=[read:data:x] depth=1"),
+        ("delegation_created", f"delegation from {a['agent_id']} to {b['agent_id']} scope=[read:data:x] depth=1 "
+                               f"requested_ttl=60 ttl=60 giver_task=text-{RUN} receiver_task=text-{RUN}"),
     ):
-        check(f"{kind} text", want, one(new, kind)["detail"])
+        check(f"{kind} text", want, one(new, kind)["detail"].split(" jti=")[0])  # token IDs differ on every run
 
     table("S2 [ACCEPTANCE]: a permission name that looks like a result", "An app and its agent; operator reading the log",
           "A refusal that reads like a success sends the person investigating the wrong way.")
