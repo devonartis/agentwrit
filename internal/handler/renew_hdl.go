@@ -50,7 +50,10 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Extract claims from context (set by ValMw) for audit trail
+	// Extract claims from context (set by ValMw) for audit trail. Every refusal
+	// below names the token that was tried (jti=), so an operator can tell which
+	// of a session's tokens was used (P2-6). ValMw has checked the signature, so
+	// the jti is the broker's own and not the caller's word.
 	claims := authz.ClaimsFromContext(r.Context())
 
 	// Renewal is for agents only (P0-4). Operators and apps sign in again
@@ -64,7 +67,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if claims == nil || !isAgentSub(claims.Sub) {
 		if h.auditLog != nil && claims != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal refused for owner=%s: only agent tokens can be renewed", claims.Sub),
+				fmt.Sprintf("token renewal refused for owner=%s: only agent tokens can be renewed jti=%s", claims.Sub, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: not an agent token")
@@ -81,7 +84,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if reserved, found := authz.FirstReservedScope(claims.Scope); found {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal refused for owner=%s: holds reserved permission %q", claims.Sub, reserved),
+				fmt.Sprintf("token renewal refused for owner=%s: holds reserved permission %q jti=%s", claims.Sub, reserved, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: reserved permission")
@@ -96,7 +99,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(claims.DelegChain) > 0 {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal refused for owner=%s: delegated tokens cannot be renewed", claims.Sub),
+				fmt.Sprintf("token renewal refused for owner=%s: delegated tokens cannot be renewed jti=%s", claims.Sub, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: delegated token")
@@ -113,7 +116,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if claims.Cnf == nil {
 		if h.auditLog != nil {
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal failed for agent=%s: token issued before key binding", claims.Sub),
+				fmt.Sprintf("token renewal failed for agent=%s: token issued before key binding jti=%s", claims.Sub, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal refused: token issued before key binding")
@@ -151,7 +154,7 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				reason += " sid=" + claims.Sid
 			}
 			h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
-				fmt.Sprintf("token renewal failed for agent=%s: %s", claims.Sub, reason),
+				fmt.Sprintf("token renewal failed for agent=%s: %s jti=%s", claims.Sub, reason, claims.Jti),
 				audit.WithOutcome("denied"))
 		}
 		obs.Warn("RENEW", "hdl", "token renewal failed", "err="+err.Error())
@@ -179,9 +182,12 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if h.auditLog != nil {
 		// sid lets the operator follow one agent session through its
-		// renewals in the audit trail (P0-3).
+		// renewals in the audit trail (P0-3). old_jti says which token was
+		// replaced, so the renewals link up one by one back to token_issued
+		// (P2-6). It comes last on purpose: scripts take the first "jti=" in a
+		// detail, and that must stay the new token.
 		h.auditLog.Record(audit.EventTokenRenewed, claims.Sub, claims.TaskId, claims.OrchId,
-			fmt.Sprintf("token renewed for agent=%s new_jti=%s sid=%s", claims.Sub, resp.Claims.Jti, resp.Claims.Sid),
+			fmt.Sprintf("token renewed for agent=%s new_jti=%s sid=%s old_jti=%s", claims.Sub, resp.Claims.Jti, resp.Claims.Sid, claims.Jti),
 			audit.WithOutcome("success"))
 	}
 

@@ -785,6 +785,32 @@ ADMIN_SECRET=$2a$12$...bcrypt.hash.here...
 4. **(Optional) Check if the agent can still authenticate:**
    Attempt to use the agent. It should receive a 401 Unauthorized on the next request, and the audit log should show `token_revoked_access`.
 
+### Follow One Agent Through Its Renewals
+
+**Scenario:** A token ID (`jti`) turned up in a service's log. Find out which agent it belonged to and what came before and after it.
+
+An agent replaces its token with every renewal, so one piece of work uses many tokens. The audit log links them. A token ID is not the token and cannot be used as one.
+
+**Steps:**
+
+1. **Find the agent.** Put the token ID in place of `<jti>`:
+   ```bash
+   awrit audit events --limit 1000 --json | jq -r '.events[] | select(.detail | contains("<jti>")) | [.timestamp, .event_type, .agent_id] | @tsv'
+   ```
+
+2. **List that agent's tokens in order:**
+   ```bash
+   awrit audit events --agent-id "<agent-id>" --limit 1000 --json | jq -r '.events[] | select(.event_type == "token_issued" or .event_type == "token_renewed") | [.timestamp, .detail] | @tsv'
+   ```
+   `token_issued` gives the first token as `jti=`. Each `token_renewed` gives the replaced token as `old_jti=` and the new one as `new_jti=`.
+
+3. **Look for refused attempts.** Each one ends with `jti=`, the token that was tried:
+   ```bash
+   awrit audit events --agent-id "<agent-id>" --outcome denied --limit 1000 --json | jq -r '.events[] | [.timestamp, .event_type, .detail] | @tsv'
+   ```
+
+Use `--json`: the table cuts the detail at 60 characters. One request returns at most 1000 events; page through more with `--offset`, or narrow with `--since` and `--until`.
+
 ### Token Lifecycle Monitoring
 
 **Scenario:** Understand token issuance and revocation patterns for compliance or troubleshooting.

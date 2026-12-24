@@ -1911,14 +1911,14 @@ except Exception as e:
 | Type | Meaning |
 |------|---------|
 | `token_issued` | Token issued to agent |
-| `token_renewed` | Token renewed by agent |
+| `token_renewed` | Token renewed by agent (detail names the replaced token, `old_jti`, and the new one, `new_jti`) |
 | `token_revoked` | Token revoked by operator |
 | `token_validated` | Token validated (may be frequent; filter carefully) |
 | `delegation_created` | Token delegated from one agent to another |
 | `agent_registered` | New agent registered with broker |
 | `launch_token_issued` | Launch token created by operator |
 | `launch_token_reused` | A used launch token was presented again (outcome `denied`; detail names the app); a likely leaked launch token |
-| `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route and the reason). Repeated entries for one agent can mean its token was copied |
+| `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
 **Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute `SHA256(prev_hash | id | timestamp | event_type | agent_id | task_id | orch_id | detail)` for each event and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.

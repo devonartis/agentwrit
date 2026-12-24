@@ -100,10 +100,10 @@ Token Renewal:
 
 | File | What it does |
 |------|-------------|
-| `internal/token/tkn_svc.go:199` | `Issue()` — token creation with TTL clamping |
-| `internal/token/tkn_svc.go:281` | `Verify()` — 6-step verification pipeline |
-| `internal/token/tkn_svc.go:377` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
-| `internal/token/tkn_svc.go:136` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
+| `internal/token/tkn_svc.go:200` | `Issue()` — token creation with TTL clamping |
+| `internal/token/tkn_svc.go:282` | `Verify()` — 6-step verification pipeline |
+| `internal/token/tkn_svc.go:378` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
+| `internal/token/tkn_svc.go:137` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
 | `internal/token/tkn_claims.go:61` | `Validate()` — claim-level checks (exp, nbf, iss, sub, jti) |
 | `internal/token/revoker.go` | `Revoker` interface — breaks circular dependency |
 | `internal/cfg/cfg.go:63` | `MaxTTL` field — `AA_MAX_TTL` env var (default 86400) |

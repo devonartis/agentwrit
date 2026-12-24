@@ -256,7 +256,7 @@ func checkRefusalAudit(t *testing.T, al *fakeAudit, path, word, jkt string, proo
 	if e.eventType != audit.EventKeyProofFailed || e.agentID != kpSub || e.ev.Outcome != "denied" || e.ev.Resource != path {
 		t.Errorf("entry %+v, want key_proof_failed / %s / denied / %s", e, kpSub, path)
 	}
-	if want := "key proof refused | route=" + path + " | reason=" + word; e.detail != want {
+	if want := "key proof refused | route=" + path + " | reason=" + word + " | jti=token-jti-0001"; e.detail != want {
 		t.Errorf("detail %q, want %q", e.detail, want)
 	}
 	forbidden := []string{kpToken, jkt}
