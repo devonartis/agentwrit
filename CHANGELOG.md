@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The docs no longer advise keeping the admin secret in a file next to your project. Fill the environment variable from your secret store.
 - `awrit` signs in for each command and does not renew its token. The daily export example now covers the whole day before.
 - After a 503, a call that needs a key proof needs a fresh one.
+- **Restarts and failover.** The [FAQ](docs/faq.md) no longer says that agents keep working during a restart: nothing can validate a token while the broker is down, and access cannot be handed to or from an agent that registered before the restart. `SECURITY.md` no longer suggests failover behind a load balancer.
+- Releasing a token twice answers 401. The docs called release idempotent.
+- **With the audit check and the sign-up fixes below.** The README, the diagram page, architecture, scenarios and troubleshooting say that the broker checks the audit log at every start. The revocation table in [Concepts](docs/concepts.md) says that a cancelled task takes no new sign-ups.
 - The Bash examples for single revocations stop when a call fails. The Python example finds the revocation entry again.
 - The broker and `awrit` are unchanged.
 
@@ -256,7 +259,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Docs — README points at blueprint v1.4; Python SDK and demos on hold (2026-12-17)
 
 - The README now links the Ephemeral Agent Credentialing v1.4 pattern (Technical Edition, same 8 components) and its v1.4 Executive Edition, instead of v1.3.
-- The Python SDK and its demos (including MedAssist AI) are on hold while they are reworked for key proofs, and the README no longer links to them. The published SDK 0.3.0 can still register agents, but the broker refuses its renew, release and delegate calls (see the entry below). Use the REST API meanwhile; the README links the getting-started walkthrough, how to build a key proof, and a Python example that signs the proof.
+- The Python SDK and its demos (including MedAssist AI) are on hold while they are reworked for key proofs, and the README no longer links to them. The published SDK 0.3.0 can still register agents, but the broker refuses its renew, release and delegate calls (see the entry below). *(No longer true, 2026-12-23: a launch token now needs `orch_id` and `task_id`, which 0.3.0 does not send, so it cannot register an agent either.)* Use the REST API meanwhile; the README links the getting-started walkthrough, how to build a key proof, and a Python example that signs the proof.
 - The README's top note no longer says the SDK is stable and in daily use.
 
 ### Security (breaking) — renewing, releasing or handing on an agent token needs the agent's own key (2026-12-16)

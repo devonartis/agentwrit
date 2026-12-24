@@ -331,7 +331,7 @@ events = requests.get(f"{BROKER}/v1/audit/events",
 | Individual agent accountability | Unique SPIFFE ID per consultation (Component 1) |
 | Revocability | Agent, task, or chain-level revocation (Component 4) |
 | Complete audit trail | Broker events by task_id (Component 5), plus the records service's own log of each read |
-| Tamper evidence | SHA-256 hash chain: a changed or removed event no longer fits. Also keep the last event's `id` and `hash` outside the broker's server, to find a log that was cut or recomputed (Component 5) |
+| Tamper evidence | SHA-256 hash chain: a changed or removed event no longer fits, and the broker reports it at its next start. Also keep the last event's `id` and `hash` outside the broker's server, to find a log that was cut or recomputed (Component 5) |
 | Monitoring | Prometheus metrics + health endpoint (Component 8) |
 
 ---

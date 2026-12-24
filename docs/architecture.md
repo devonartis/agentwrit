@@ -117,7 +117,7 @@ Each service is initialized in `cmd/broker/main.go` with explicit constructor in
 | `authz` | `token`, `revoke`, `audit` | Token verification, revocation checks, scope violation audit |
 | `deleg` | `token`, `store`, `audit`, `keystore` | JWT issuance, chain persistence, audit, signing key |
 | `revoke` | `store` | Revocation persistence |
-| `audit` | `store` | Event persistence (on startup the saved events are loaded and the hash chain goes on from the last one) |
+| `audit` | `store` | Event persistence (on startup the saved events are loaded and checked, and the hash chain goes on from the last one) |
 | `store` | — | Foundation — no dependencies |
 | `keystore` | — | Foundation — loads/generates Ed25519 key from disk |
 | `cfg` | — | Foundation — parses `AA_*` env vars and config files |

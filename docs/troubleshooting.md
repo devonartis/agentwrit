@@ -679,7 +679,7 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 3. **Preserve the key file.** Do not delete or rotate the signing key unless you intentionally want all existing tokens to become invalid.
 
-4. **Audit events survive restarts** when `AA_DB_PATH` is configured. The broker reloads all audit events from SQLite on startup and continues the hash chain from the last one. Verify with `curl http://localhost:8080/v1/health` — the `audit_events_count` field should reflect previously recorded events.
+4. **Audit events survive restarts** when `AA_DB_PATH` is configured. The broker reloads all audit events from SQLite on startup, [checks them](#the-saved-audit-log-does-not-check-out) and continues the hash chain from the last one. Verify with `curl http://localhost:8080/v1/health` — the `audit_events_count` field should reflect previously recorded events.
 
 ---
 

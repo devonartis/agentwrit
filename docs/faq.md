@@ -90,7 +90,7 @@ The restart story is better than it might appear:
 - **Audit trail and revocation lists are persisted** to SQLite and reloaded on startup. The exception: audit events the broker could not save to the database (health reports `degraded`) are lost if it stops before saving works again.
 - **What's lost on restart:** challenge nonces (30-second TTL — ephemeral by design), in-memory agent registration records, and unconsumed launch tokens.
 
-So agents with valid tokens keep working during a broker restart. They just can't register *new* agents until the broker comes back. HA / clustering is future work.
+While the broker is down, your services cannot validate tokens and no agent can register. Once it is back, a token issued before the restart validates again and its agent can renew it. Access cannot be handed to or from an agent that registered before the restart (404 `delegate agent not found`); that agent has to register again with a new launch token. HA / clustering is future work.
 
 **Related docs:**
 - [Architecture — Key Design Decisions](architecture.md#key-design-decisions) — persistent signing key, hybrid persistence

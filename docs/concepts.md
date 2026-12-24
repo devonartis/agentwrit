@@ -79,7 +79,7 @@ flowchart TB
         C3["C3: Zero-Trust Enforcement<br/>Per-request validation, no implicit trust"]
         C4["C4: Automatic Expiration & Revocation<br/>Time-based + 4-level revocation"]
         C5["C5: Tamper-Evident Audit Logging<br/>Hash-chained trail"]
-        C6["C6: Agent-to-Agent Mutual Auth<br/>3-step cryptographic handshake"]
+        C6["C6: Agent-to-Agent Mutual Auth<br/>Go package, not in the running broker"]
         C7["C7: Delegation Chain Verification<br/>Scope attenuation + chain in the signed token"]
     end
 
@@ -273,7 +273,7 @@ flowchart TB
 |-------|-------------|--------|
 | **Token** | Single credential stolen or leaked | The token's JTI |
 | **Agent** | Agent instance compromised (prompt injection, exploit); also stops what it handed on | The agent's SPIFFE ID |
-| **Task** | Entire task is suspect (data poisoning, wrong inputs); also stops what its agents were handed and what they handed on. Another app's task of the same name keeps working | The app ID and the task_id |
+| **Task** | Entire task is suspect (data poisoning, wrong inputs); also stops what its agents were handed and what they handed on, and no new agent of that app can register on the task. Another app's task of the same name keeps working | The app ID and the task_id |
 | **Chain** | Delegation chain exploited (privilege escalation); stops the root's own token and everything handed down from it | The root delegator's agent ID |
 
 **What AgentWrit implements:**
@@ -514,7 +514,7 @@ Understanding what AgentWrit defends against -- and what it does not -- is essen
 | **Compromised agents** | The agent's permissions limit what it can reach. Unique identity per instance prevents cross-agent access. Revocation enables immediate invalidation. |
 | **Lateral movement** | Scope boundaries prevent accessing resources outside the token's permissions. Zero-trust validation on every request. |
 | **Agent impersonation** | Registering proves that the agent holds its key, and the identity is signed into its token. The broker, and services that check with it, then ask for a proof made with that key. Agents that call each other directly must check each other's tokens: the broker has no agent-to-agent handshake. |
-| **Delegation exploitation** | Scope attenuation is one-way (narrow only). Chain signing prevents forgery. Depth limit (5) prevents unbounded chains. |
+| **Delegation exploitation** | Scope attenuation is one-way (narrow only). The delegation chain is inside the signed token, so its holder cannot edit it. Depth limit (5) prevents unbounded chains. |
 | **Malicious insiders** | A tamper-evident audit trail creates accountability. Scope enforcement limits what even authorized users can issue. |
 | **Rogue/misbehaving agents** | Credentials expire regardless of agent behavior. An operator can revoke them earlier; the broker does not look for unusual behavior. |
 

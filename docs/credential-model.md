@@ -319,7 +319,7 @@ stateDiagram-v2
 |--------|----------|-------------|
 | **Validate** | `POST /v1/token/validate` | External apps submit this token to check if it's valid before granting resource access. Public endpoint — no auth required on the endpoint itself |
 | **Renew** | `POST /v1/token/renew` (with key proof) | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid`, `session_exp`, `cnf`, `app_id` and the original TTL, shortened to the app's current `token_ttl` and so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 when the scope is above the app's current ceiling (not revoked). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then). Needs a proof signed with the agent's key |
-| **Release** | `POST /v1/token/release` (with key proof) | Agent self-revokes. Task is done, surrender the credential. Idempotent. Needs a proof signed with the agent's key |
+| **Release** | `POST /v1/token/release` (with key proof) | Agent self-revokes. Task is done, surrender the credential. A second release answers 401. Needs a proof signed with the agent's key |
 | **Delegate** | `POST /v1/delegate` (with key proof) | Create a token with the same or narrower scope, inside the app's current ceiling, for another registered agent (see Credential 6). Needs a proof signed with the agent's key |
 
 **How it dies:** Expiry, self-release, admin revocation (at 4 levels), removal of its app, or superseded by renewal (old token revoked before new one issued).
