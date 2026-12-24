@@ -1937,7 +1937,7 @@ except Exception as e:
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `agent_id` | string | Filter by agent SPIFFE ID |
+| `agent_id` | string | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app |
 | `task_id` | string | Filter by task ID |
 | `event_type` | string | Filter by event type (e.g., `token_issued`, `token_revoked`, `delegation_created`) |
 | `outcome` | string | Filter by outcome: `success` or `denied` |
@@ -1956,7 +1956,10 @@ except Exception as e:
 | `token_validated` | Token validated (may be frequent; filter carefully) |
 | `delegation_created` | Token delegated from one agent to another |
 | `agent_registered` | New agent registered with broker |
-| `launch_token_issued` | Launch token created by operator |
+| `registration_policy_violation` | An agent's sign-up was refused (outcome `denied`; `agent_id` is `app:<app_id>`, the app that invited it) |
+| `launch_token_issued` | Launch token created by an app |
+| `launch_token_denied` | An app's request for a launch token was refused |
+| `app_registration_denied`, `app_update_denied` | The operator's new app, or change to an app, was refused; the detail gives the reason |
 | `launch_token_reused` | A used launch token was presented again (outcome `denied`; detail names the app); a likely leaked launch token |
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
