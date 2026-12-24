@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/no-sign-up-on-cancelled-task/live.py container`  
 **Expected:** every agent of the cancelled task is turned away and told the reason, the other application notices nothing, and the log shows who was turned away. Every row with an expected value PASS.  
 In the tables, 200 is the broker's code for yes, 401 for refused and 403 for not allowed.  
-Run 2026-12-23 21:32 at commit dd28ef0.
+Run 2026-12-23 22:33 at commit e8415da.
 
 ## C1 [PRECONDITION]: two apps that picked the same task name
 
@@ -76,16 +76,16 @@ Run 2026-12-23 21:32 at commit dd28ef0.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| tasks cancelled, with 40 agents each | (any) | 5 | |
-| agents that got in just before | (any) | 51 | |
-| agents refused with the sentence above | (any) | 149 | |
+| tasks cancelled, with 40 agents each | (any) | 7 | |
+| agents that got in just before | (any) | 62 | |
+| agents refused with the sentence above | (any) | 218 | |
 | of those, refused after their invitation was used up | (any) | 0 | |
 | both sides have at least 50 agents | enough | enough | PASS |
 | agents that got any other answer | 0 | 0 | PASS |
-| agents that got in, refused by the outside service | 51 | 51 | PASS |
-| log: agent_registered, token_issued and refusals | [51, 51, 149] | [51, 51, 149] | PASS |
+| agents that got in, refused by the outside service | 62 | 62 | PASS |
+| log: agent_registered, token_issued and refusals | [62, 62, 218] | [62, 62, 218] | PASS |
 | log: the successes name exactly the agents that got in | True | True | PASS |
-| counters: sign-ups that worked, that failed, tokens made | [51, 149, 51] | [51, 149, 51] | PASS |
+| counters: sign-ups that worked, that failed, tokens made | [62, 218, 62] | [62, 218, 62] | PASS |
 
 ## C7 [ACCEPTANCE]: a whole app is cancelled, or removed
 
@@ -105,17 +105,17 @@ Run 2026-12-23 21:32 at commit dd28ef0.
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | searching for the cancelled task finds billing's refused sign-ups (C2 twice, C3, C5) | 4 | 4 | PASS |
-| each says denied and gives the reason and the app | [['denied', "the launch token's task or the app that created it has been revoked app_id=app-billing-5f3400-b0cd0e"]] | [['denied', "the launch token's task or the app that created it has been revoked app_id=app-billing-5f3400-b0cd0e"]] | PASS |
+| each says denied and gives the reason and the app | [['denied', "the launch token's task or the app that created it has been revoked app_id=app-billing-f2ab1d-59f450"]] | [['denied', "the launch token's task or the app that created it has been revoked app_id=app-billing-f2ab1d-59f450"]] | PASS |
 | auditor: breaks in the saved log | 0 | 0 | PASS |
 | secrets handled in this run, more than 100 | True | True | PASS |
 | of those, found in the saved log | 0 | 0 | PASS |
-| agents that slipped in during C6, still refused by the outside service | 51 | 51 | PASS |
+| agents that slipped in during C6, still refused by the outside service | 62 | 62 | PASS |
 
 The cancel and the first refusal, as the operator reads them:
 
 ```
-token_revoked [success] by invoices-5f3400, task (none): revoked at level=task target=invoices-5f3400 app_id=app-billing-5f3400-b0cd0e
-registration_policy_violation [denied] by app:app-billing-5f3400-b0cd0e, task invoices-5f3400: the launch token's task or the app that created it has been revoked app_id=app-billing-5f3400-b0cd0e
+token_revoked [success] by invoices-f2ab1d, task (none): revoked at level=task target=invoices-f2ab1d app_id=app-billing-f2ab1d-59f450
+registration_policy_violation [denied] by app:app-billing-f2ab1d-59f450, task invoices-f2ab1d: the launch token's task or the app that created it has been revoked app_id=app-billing-f2ab1d-59f450
 ```
 
 **Result: 35 of 35 passed.**

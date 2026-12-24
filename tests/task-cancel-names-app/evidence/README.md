@@ -9,7 +9,7 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 86 of 86 passed | [container.md](container.md) |
-| Bare binary | 86 of 86 passed (run before sign-up on a cancelled task was refused; N7 then expected a 200) | [binary.md](binary.md) |
+| Bare binary | 86 of 86 passed | [binary.md](binary.md) |
 
 | Story | What it shows | Persona | Verdict (both modes) |
 |---|---|---|---|
