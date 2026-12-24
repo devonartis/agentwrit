@@ -8,7 +8,7 @@
 
 | Run | Result | File |
 |---|---|---|
-| Container | 39 of 39 passed | [container.md](container.md) |
+| Container | 42 of 42 passed | [container.md](container.md) |
 | Bare binary | not run yet | |
 
 | Story | What it shows | Persona | Verdict (container) |
@@ -16,7 +16,7 @@
 | L1 | The app and its agents work | Operator, app, agents, outside service | PASS |
 | L2 | One entry says who, what, for which tasks, how long was asked for and given | Agents, operator, outside service | PASS |
 | L3 | The entry is found by the giver and by the receiver | Operator | PASS |
-| L4 | The same for a second step, with no time asked for | Agents, operator, outside service | PASS |
+| L4 | The same for a second step, with no time asked for; the token is cancelled by the ID in the entry | Agents, operator, outside service | PASS |
 | L5 | A search for the cancelled task finds a later try with lent access | Operator, agents, outside service | PASS |
 | L6 | A caller cannot put its try under a task it makes up | Agent, operator | PASS |
 | L7 | All of it holds after a restart | Operator, agent | PASS |

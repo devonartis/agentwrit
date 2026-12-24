@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/delegation-log-entries/live.py container`  
 **Expected:** one entry for each hand-off, complete and found from either agent. A search for the cancelled task finds every later try, also after a restart. Every row PASS.  
 In the tables, 200 and 204 are the broker's codes for yes and 401 its code for refused. Times (`ttl`) are in seconds; 86400 is one day.  
-Run 2026-12-23 19:47 at commit bf99a28.
+Run 2026-12-23 19:54 at commit 9800de2.
 
 ## L1 [PRECONDITION]: everyone works
 
@@ -32,12 +32,12 @@ Run 2026-12-23 19:47 at commit bf99a28.
 | the helper gets less than the day asked for | True | True | PASS |
 | outside service serves the helper with it | served | served | PASS |
 | entries for one hand-off | 1 | 1 | PASS |
-| the entry | delegation from spiffe://agentwrit.local/agent/ops/lead-cd58fa/ff4c07ee934877b7 to spiffe://agentwrit.local/agent/ops/helper-cd58fa/a2b520c91f553111 scope=[read:data:report] depth=1 requested_ttl=86400 ttl=300 giver_task=lead-cd58fa receiver_task=helper-cd58fa | delegation from spiffe://agentwrit.local/agent/ops/lead-cd58fa/ff4c07ee934877b7 to spiffe://agentwrit.local/agent/ops/helper-cd58fa/a2b520c91f553111 scope=[read:data:report] depth=1 requested_ttl=86400 ttl=300 giver_task=lead-cd58fa receiver_task=helper-cd58fa | PASS |
+| the entry | delegation from spiffe://agentwrit.local/agent/ops/lead-842dc7/d0fb5b81e8a602e6 to spiffe://agentwrit.local/agent/ops/helper-842dc7/9deba79936034435 scope=[read:data:report] depth=1 requested_ttl=86400 ttl=300 giver_task=lead-842dc7 receiver_task=helper-842dc7 jti=8c553a1911e5caee2d6131c361613a3a giver_jti=9db2df53d41804973ab1822bbf1ed264 | delegation from spiffe://agentwrit.local/agent/ops/lead-842dc7/d0fb5b81e8a602e6 to spiffe://agentwrit.local/agent/ops/helper-842dc7/9deba79936034435 scope=[read:data:report] depth=1 requested_ttl=86400 ttl=300 giver_task=lead-842dc7 receiver_task=helper-842dc7 jti=8c553a1911e5caee2d6131c361613a3a giver_jti=9db2df53d41804973ab1822bbf1ed264 | PASS |
 | its result | success | success | PASS |
 
 ```
-evt-000051 delegation_created [success] agent=spiffe://agentwrit.local/agent/ops/helper-cd58fa/a2b520c91f553111 task=lead-cd58fa
-    delegation from spiffe://agentwrit.local/agent/ops/lead-cd58fa/ff4c07ee934877b7 to spiffe://agentwrit.local/agent/ops/helper-cd58fa/a2b520c91f553111 scope=[read:data:report] depth=1 requested_ttl=86400 ttl=300 giver_task=lead-cd58fa receiver_task=helper-cd58fa
+evt-000013 delegation_created [success] agent=spiffe://agentwrit.local/agent/ops/helper-842dc7/9deba79936034435 task=lead-842dc7
+    delegation from spiffe://agentwrit.local/agent/ops/lead-842dc7/d0fb5b81e8a602e6 to spiffe://agentwrit.local/agent/ops/helper-842dc7/9deba79936034435 scope=[read:data:report] depth=1 requested_ttl=86400 ttl=300 giver_task=lead-842dc7 receiver_task=helper-842dc7 jti=8c553a1911e5caee2d6131c361613a3a giver_jti=9db2df53d41804973ab1822bbf1ed264
 ```
 
 ## L3 [ACCEPTANCE]: found from either side
@@ -47,8 +47,8 @@ evt-000051 delegation_created [success] agent=spiffe://agentwrit.local/agent/ops
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| search by the lead, who gave | ['evt-000051'] | ['evt-000051'] | PASS |
-| search by the helper, who received | ['evt-000051'] | ['evt-000051'] | PASS |
+| search by the lead, who gave | ['evt-000013'] | ['evt-000013'] | PASS |
+| search by the helper, who received | ['evt-000013'] | ['evt-000013'] | PASS |
 | search by the clerk, who had no part in it | [] | [] | PASS |
 
 ## L4 [ACCEPTANCE]: handed on once more, without naming a time
@@ -61,12 +61,15 @@ evt-000051 delegation_created [success] agent=spiffe://agentwrit.local/agent/ops
 | the helper hands it on to the clerk | 200 | 200 | PASS |
 | outside service serves the clerk with it | served | served | PASS |
 | entries for it | 1 | 1 | PASS |
-| the entry | delegation from spiffe://agentwrit.local/agent/ops/helper-cd58fa/a2b520c91f553111 to spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780 scope=[read:data:report] depth=2 requested_ttl=0 ttl=60 giver_task=helper-cd58fa receiver_task=clerk-cd58fa | delegation from spiffe://agentwrit.local/agent/ops/helper-cd58fa/a2b520c91f553111 to spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780 scope=[read:data:report] depth=2 requested_ttl=0 ttl=60 giver_task=helper-cd58fa receiver_task=clerk-cd58fa | PASS |
-| search by the helper finds what it received and what it gave | ['evt-000051', 'evt-000056'] | ['evt-000051', 'evt-000056'] | PASS |
+| the entry | delegation from spiffe://agentwrit.local/agent/ops/helper-842dc7/9deba79936034435 to spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f scope=[read:data:report] depth=2 requested_ttl=0 ttl=60 giver_task=helper-842dc7 receiver_task=clerk-842dc7 jti=1ec64bda1b9d344e6733ee998018fd63 giver_jti=8c553a1911e5caee2d6131c361613a3a | delegation from spiffe://agentwrit.local/agent/ops/helper-842dc7/9deba79936034435 to spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f scope=[read:data:report] depth=2 requested_ttl=0 ttl=60 giver_task=helper-842dc7 receiver_task=clerk-842dc7 jti=1ec64bda1b9d344e6733ee998018fd63 giver_jti=8c553a1911e5caee2d6131c361613a3a | PASS |
+| search by the helper finds what it received and what it gave | ['evt-000013', 'evt-000018'] | ['evt-000013', 'evt-000018'] | PASS |
+| the operator cancels just that token, by the ID in the entry | True | True | PASS |
+| outside service refuses the clerk with it | refused | refused | PASS |
+| outside service still serves the helper | served | served | PASS |
 
 ```
-evt-000056 delegation_created [success] agent=spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780 task=lead-cd58fa
-    delegation from spiffe://agentwrit.local/agent/ops/helper-cd58fa/a2b520c91f553111 to spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780 scope=[read:data:report] depth=2 requested_ttl=0 ttl=60 giver_task=helper-cd58fa receiver_task=clerk-cd58fa
+evt-000018 delegation_created [success] agent=spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f task=lead-842dc7
+    delegation from spiffe://agentwrit.local/agent/ops/helper-842dc7/9deba79936034435 to spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f scope=[read:data:report] depth=2 requested_ttl=0 ttl=60 giver_task=helper-842dc7 receiver_task=clerk-842dc7 jti=1ec64bda1b9d344e6733ee998018fd63 giver_jti=8c553a1911e5caee2d6131c361613a3a
 ```
 
 ## L5 [ACCEPTANCE]: who kept trying after the task was cancelled
@@ -81,15 +84,15 @@ evt-000056 delegation_created [success] agent=spiffe://agentwrit.local/agent/ops
 | outside service refuses the helper | refused | refused | PASS |
 | outside service refuses the clerk | refused | refused | PASS |
 | the clerk tries to renew: refused | 401 | 401 | PASS |
-| search by the cancelled task finds the try, once | ['spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780'] | ['spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780'] | PASS |
-| the entry names the cancelled task | revoked token used \| path=/v1/token/renew \| canceled_tasks=[helper-cd58fa] | revoked token used \| path=/v1/token/renew \| canceled_tasks=[helper-cd58fa] | PASS |
-| search by the task that started the chain finds the same entry | ['evt-000062'] | ['evt-000062'] | PASS |
-| search by the clerk finds the same entry | ['evt-000062'] | ['evt-000062'] | PASS |
+| search by the cancelled task finds the try, once | ['spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f'] | ['spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f'] | PASS |
+| the entry names the cancelled task | revoked token used \| path=/v1/token/renew \| canceled_tasks=[helper-842dc7] | revoked token used \| path=/v1/token/renew \| canceled_tasks=[helper-842dc7] | PASS |
+| search by the task that started the chain finds the same entry | ['evt-000026'] | ['evt-000026'] | PASS |
+| search by the clerk finds the same entry | ['evt-000026'] | ['evt-000026'] | PASS |
 | search by the clerk's task, which was not cancelled | [] | [] | PASS |
 
 ```
-evt-000062 token_revoked_access [denied] agent=spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780 task=lead-cd58fa
-    revoked token used | path=/v1/token/renew | canceled_tasks=[helper-cd58fa]
+evt-000026 token_revoked_access [denied] agent=spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f task=lead-842dc7
+    revoked token used | path=/v1/token/renew | canceled_tasks=[helper-842dc7]
 ```
 
 ## L6 [ACCEPTANCE]: a task made up by the caller
@@ -101,12 +104,12 @@ evt-000062 token_revoked_access [denied] agent=spiffe://agentwrit.local/agent/op
 |---|---|---|---|
 | the lead gives its token back | 204 | 204 | PASS |
 | the lead calls an address that spells out a cancelled task: refused | 401 | 401 | PASS |
-| the try is recorded once, with the made-up words in quotes | ['revoked token used \| path="/v1/admin/apps/x \| canceled_tasks=[payroll-cd58fa]"'] | ['revoked token used \| path="/v1/admin/apps/x \| canceled_tasks=[payroll-cd58fa]"'] | PASS |
+| the try is recorded once, with the made-up words in quotes | ['revoked token used \| path="/v1/admin/apps/x \| canceled_tasks=[payroll-842dc7]"'] | ['revoked token used \| path="/v1/admin/apps/x \| canceled_tasks=[payroll-842dc7]"'] | PASS |
 | search by the made-up task | [] | [] | PASS |
 
 ```
-evt-000068 token_revoked_access [denied] agent=spiffe://agentwrit.local/agent/ops/lead-cd58fa/ff4c07ee934877b7 task=lead-cd58fa
-    revoked token used | path="/v1/admin/apps/x | canceled_tasks=[payroll-cd58fa]"
+evt-000032 token_revoked_access [denied] agent=spiffe://agentwrit.local/agent/ops/lead-842dc7/d0fb5b81e8a602e6 task=lead-842dc7
+    revoked token used | path="/v1/admin/apps/x | canceled_tasks=[payroll-842dc7]"
 ```
 
 ## L7 [ACCEPTANCE]: after a broker restart
@@ -116,11 +119,11 @@ evt-000068 token_revoked_access [denied] agent=spiffe://agentwrit.local/agent/op
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| search by the lead: what it gave | ['evt-000051'] | ['evt-000051'] | PASS |
-| search by the cancelled task | ['evt-000062'] | ['evt-000062'] | PASS |
+| search by the lead: what it gave | ['evt-000013'] | ['evt-000013'] | PASS |
+| search by the cancelled task | ['evt-000026'] | ['evt-000026'] | PASS |
 | search by the made-up task | [] | [] | PASS |
 | the clerk tries again: refused | 401 | 401 | PASS |
-| search by the cancelled task finds both tries | ['spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780', 'spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780'] | ['spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780', 'spiffe://agentwrit.local/agent/ops/clerk-cd58fa/b53d8bb3af44d780'] | PASS |
+| search by the cancelled task finds both tries | ['spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f', 'spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f'] | ['spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f', 'spiffe://agentwrit.local/agent/ops/clerk-842dc7/b1dda575c38a001f'] | PASS |
 | tokens in the log | 0 | 0 | PASS |
 
-**Result: 39 of 39 passed.**
+**Result: 42 of 42 passed.**
