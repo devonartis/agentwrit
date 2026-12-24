@@ -1,15 +1,29 @@
 #!/usr/bin/env bash
 # FIX-1 live stories, one story per run:
 #     bash tests/revoked-token/live.sh <container|bare> <story>
-# where <story> is pc2, s1 ... s10. Output is appended to the story's evidence file.
-# Needs a broker already running at $BROKER_URL (bare s9 starts its own). Tokens are never printed.
+# where <story> is up, pc2, s1 ... s10, down. Output is appended to the story's evidence file.
+# up starts this mode's broker. down stops it and removes what this mode's run made: the test's own
+# Docker project (container only) and the work folder with its secrets. Tokens are never printed.
+# S1, S7 and S9 check themselves: each prints PASS or FAIL lines and the run exits 1 on a FAIL.
+# RT_EVIDENCE_DIR=<folder> writes the evidence somewhere else.
 set -u
 MODE="$1"; STORY="$2"
-export BROKER_URL="${BROKER_URL:-http://127.0.0.1:8793}" RT_WORK="${TMPDIR}/fix1-live-$MODE"
+case "$MODE" in container|bare) ;; *) echo "mode is container or bare, not $MODE"; exit 2;; esac
+export RT_WORK="${TMPDIR:-/tmp}/fix1-live-$MODE"
 source tests/revoked-token/env.sh >/dev/null
-# The test stack has its own project and port, so a restart (S9) never touches the default stack.
-export COMPOSE_PROJECT_NAME=fix1rt AA_HOST_PORT="${BROKER_URL##*:}"
-EV="$RT_DIR/evidence"; mkdir -p "$EV"
+case "$STORY" in
+  up)
+    if [ "$MODE" = container ]; then docker compose up -d --build broker && rt_wait
+    else rt_vps_start AA_PORT="${BROKER_URL##*:}"; fi
+    exit;;
+  down)
+    if [ "$MODE" = container ]; then docker compose down -v --rmi local || exit 1
+    elif rt_vps_running; then rt_vps_stop; echo "bare broker stopped"
+    else echo "no bare broker of this test is running"; fi
+    rt_work_remove; exit;;
+esac
+EV="${RT_EVIDENCE_DIR:-$RT_DIR/evidence}"; mkdir -p "$EV"
+: > "$RT_WORK/failed"
 NOTHING="Token is not active (already released, revoked or expired) — nothing to release."
 if [ -s "$RT_WORK/app.json" ]; then
   export P02_CLIENT_ID="$(jq -r .client_id "$RT_WORK/app.json")" P02_CLIENT_SECRET="$(jq -r .client_secret "$RT_WORK/app.json")"
@@ -19,7 +33,30 @@ keep() { ( umask 077; printf '%s\n' "$@" >> "$RT_WORK/secrets" ); }
 show() { local a out=""; for a in "$@"; do [[ $a == eyJ* ]] && a="<token>"; out+=" $a"; done; echo "\$$out"; }
 run() { show "$@"; "$@"; echo "[exit $?]"; }
 jtiof() { rt_claim "$1" jti; }
-valid() { echo "validate -> $(curl -s -X POST "$BROKER_URL/v1/token/validate" -d "$(jq -nc --arg t "$1" '{token:$t}')" | jq -c '{valid,error}')"; }
+valid() { echo "validate -> $(rt_validate "$1" | jq -c '{valid,error}')"; }
+# check WHAT WANT GOT - one verdict line; a FAIL makes the whole run exit 1.
+check() {
+  [ "$2" = "$3" ] && { echo "PASS  $1: $3"; return; }
+  echo "FAIL  $1: expected $2, got $3"; echo "$1" >> "$RT_WORK/failed"
+}
+# has TEXT FILE - yes or no.
+has() { grep -qiF -- "$1" "$2" && echo yes || echo no; }
+# service WHEN WANT TOKEN [KEY] - an outside service receives the pass and the agent's proof.
+service() { check "outside service, $1" "$2" "$(rt_validate "$3" "${4:-}" | jq -r 'if .valid then "accepted" else "refused: \(.error)" end')"; }
+# proved PATH - the agent calls the broker with its pass and a fresh proof of its key.
+proved() { echo "\$ POST $1 <token> <proof of the agent's key>"; rt_call_proved "$1" "$TOKEN" "$KEY"; }
+answer() { check "$1" "$2" "$(cat "$RT_WORK/status") $(jq -r '.detail // "no detail"' "$RT_WORK/body" 2>/dev/null)"; }
+# release_by_awrit TOKEN - the operator's command; output and exit code are kept for the checks.
+release_by_awrit() {
+  show ./bin/awrit token release --token "$1"
+  ./bin/awrit token release --token "$1" > "$RT_WORK/awrit" 2>&1; AWRIT_EXIT=$?
+  cat "$RT_WORK/awrit"; echo "[exit $AWRIT_EXIT]"
+}
+# named TASK PATH - the log names the owner of the cancelled pass and the pass itself, once, at that door.
+named() {
+  check "the log names the owner and the pass, once" "token_revoked_access agent=$ID task=$1 orch=rt-orch outcome=denied resource=$2 detail=revoked token used | path=$2 | jti=$(jtiof "$TOKEN")" "$(events "$ID")"
+}
+CANCELLED="refused: token is invalid or expired"
 agent() { rt_agent "$@"; keep "$TOKEN"; }
 held() { rt_held "$1"; keep "$TOKEN"; }
 revoke() { run ./bin/awrit revoke --level "$1" --target "$2" "${@:3}"; }
@@ -44,8 +81,18 @@ s1() {
   FILE=story-RT-S1-app-refused.md
   banner "RT-S1: an app holding a cancelled pass is refused [ACCEPTANCE]" "App (outside consumer) and Operator" \
     "The operator cancels an agent's pass; the app then tries to use it." \
-    "If a cancelled pass still works, cancelling does nothing." "Refused with 401, no new pass, validate says invalid without saying revoked."
-  body() { agent s1 rt-orch rt-s1; valid "$TOKEN"; revoke token "$(jtiof "$TOKEN")"; door /v1/token/renew "$TOKEN"; valid "$TOKEN"; }
+    "If a cancelled pass still works, cancelling does nothing." "With a valid proof of the agent's key: accepted before the cancel; after it, refused with 401, no new pass, never the word revoked, and the log names the owner."
+  body() {
+    agent s1 rt-orch rt-s1
+    service "before the cancel" accepted "$TOKEN" "$KEY"
+    revoke token "$(jtiof "$TOKEN")"
+    proved /v1/token/renew
+    answer "renew after the cancel" "401 token verification failed"
+    check "a new pass was given" no "$(has access_token "$RT_WORK/body")"
+    check "the answer says revoked" no "$(has revoked "$RT_WORK/body")"
+    service "after the cancel" "$CANCELLED" "$TOKEN" "$KEY"
+    named rt-s1 /v1/token/renew
+  }
 }
 s2() {
   FILE=story-RT-S2-thief-learns-nothing.md
@@ -129,9 +176,29 @@ s6() {
 s7() {
   FILE=story-RT-S7-operator-needs-key.md
   banner "RT-S7: the operator cannot release a live agent pass without its key [ACCEPTANCE]" "Operator" \
-    "The operator runs awrit token release on a live pass." \
-    "Saying \"nothing to release\" about a live pass would leave it in use." "An error naming invalid_key_proof; the pass stays valid."
-  body() { run rt_client agent "k-$MODE"; held "k-$MODE"; run ./bin/awrit token release --token "$TOKEN"; valid "$TOKEN"; }
+    "The operator runs awrit token release on a live pass, then cancels the pass and runs it again." \
+    "Saying \"nothing to release\" about a live pass would leave it in use." "Live pass: an error (invalid authorization scheme; without a proof, invalid_key_proof) and the pass still works. Cancelled pass: nothing to release, refused everywhere, and the log names the owner."
+  body() {
+    agent s7 rt-orch rt-s7
+    service "before the release" accepted "$TOKEN" "$KEY"
+    echo "--- the operator releases the live pass"
+    release_by_awrit "$TOKEN"
+    check "awrit exit code" 1 "$AWRIT_EXIT"
+    check "awrit names the refusal" yes "$(has '"detail":"invalid authorization scheme"' "$RT_WORK/awrit")"
+    check "awrit says nothing to release" no "$(has "$NOTHING" "$RT_WORK/awrit")"
+    echo "--- the same pass sent the agent's way, but without the key"
+    echo "\$ POST /v1/token/release <token as DPoP, no proof>"
+    rt_send /v1/token/release -H "Authorization: DPoP $TOKEN"
+    check "release without the key" "401 invalid_key_proof" "$(cat "$RT_WORK/status") $(jq -r .error_code "$RT_WORK/body")"
+    service "after both refusals" accepted "$TOKEN" "$KEY"
+    echo "--- the operator cancels the pass, then releases it"
+    revoke token "$(jtiof "$TOKEN")"
+    release_by_awrit "$TOKEN"
+    check "awrit exit code" 0 "$AWRIT_EXIT"
+    check "awrit says nothing to release" yes "$(has "$NOTHING" "$RT_WORK/awrit")"
+    service "after the cancel" "$CANCELLED" "$TOKEN" "$KEY"
+    named rt-s7 /v1/token/release
+  }
 }
 s8() {
   FILE=story-RT-S8-release-again.md
@@ -147,19 +214,32 @@ s8() {
 s9() {
   FILE=story-RT-S9-other-refusal-is-error.md
   banner "RT-S9: a refusal for another reason stays an error [ACCEPTANCE]" "Operator" \
-    "The broker is restarted expecting a different audience; the operator releases a live pass." \
-    "Calling that \"nothing to release\" would hide a live pass." "An error with token audience mismatch; after restoring the broker the pass is valid."
+    "The broker is restarted expecting a different audience. The agent releases its live pass with its key, and the operator releases a live app pass, which names no key. The broker is restored and the agent's pass cancelled." \
+    "Calling that \"nothing to release\" would hide a live pass." "Both refused with token audience mismatch, never nothing to release; after restoring the broker both passes work. After the cancel the same release gets the cancelled answer, and the log names the owner."
   body() {
     restart() {
       if [ "$MODE" = container ]; then AA_AUDIENCE="$1" docker compose up -d broker 2>&1 | tail -1; rt_wait
       else rt_vps_start AA_PORT="${BROKER_URL##*:}" AA_AUDIENCE="$1"; fi
     }
-    if [ "$MODE" = bare ]; then restart ""; rt_app rt-app-s9; rt_login; fi
     agent s9 rt-orch rt-s9
+    service "before the restart" accepted "$TOKEN" "$KEY"
     echo "--- broker restarted with AA_AUDIENCE=rt-aud-other"; restart rt-aud-other
-    run ./bin/awrit token release --token "$TOKEN"
-    echo "--- broker restored"; restart ""; valid "$TOKEN"
-    [ "$MODE" = bare ] && rt_vps_stop
+    proved /v1/token/release
+    answer "the agent releases its pass with its key" "401 token audience mismatch"
+    echo "--- the operator releases the app's live pass"
+    release_by_awrit "$APP_TOKEN"
+    check "awrit exit code" 1 "$AWRIT_EXIT"
+    check "awrit names the refusal" yes "$(has '"detail":"token audience mismatch"' "$RT_WORK/awrit")"
+    check "awrit says nothing to release" no "$(has "$NOTHING" "$RT_WORK/awrit")"
+    echo "--- broker restored"; restart ""
+    service "the agent's pass after the restore" accepted "$TOKEN" "$KEY"
+    service "the app's pass after the restore" accepted "$APP_TOKEN"
+    echo "--- the operator cancels the agent's pass; the agent tries the same release"
+    revoke token "$(jtiof "$TOKEN")"
+    proved /v1/token/release
+    answer "the same release after the cancel" "401 token verification failed"
+    service "after the cancel" "$CANCELLED" "$TOKEN" "$KEY"
+    named rt-s9 /v1/token/release
   }
 }
 s10() {
@@ -182,3 +262,4 @@ s10() {
   body 2>&1 | sed "s|$RT_WORK|\$RT_WORK|g"
   printf '```\n'
 } | tee -a "$EV/$FILE"
+[ ! -s "$RT_WORK/failed" ]

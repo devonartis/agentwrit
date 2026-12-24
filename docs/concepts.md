@@ -179,7 +179,7 @@ stateDiagram-v2
 - Scope format: `action:resource:identifier` with wildcard `*` support in the identifier position
 - Default TTL of 300 seconds (5 minutes), configurable via `AA_DEFAULT_TTL`
 - Scope attenuation enforced at registration, delegation, and app-authenticated launch token creation
-- Token renewal via `POST /v1/token/renew` (with key proof) issues fresh timestamps while preserving identity, scope, key binding and original TTL (clamped by MaxTTL)
+- Token renewal via `POST /v1/token/renew` (with key proof) issues fresh timestamps while preserving identity, scope, key binding and original TTL (clamped by MaxTTL and the app's current `token_ttl`); it is refused when the scope is above the app's current ceiling
 - Token release via `POST /v1/token/release` (with key proof) signals task completion (optional but recommended for audit clarity)
 
 #### What limits a token
@@ -296,10 +296,10 @@ flowchart TB
 flowchart LR
     subgraph chain["Hash Chain Structure"]
         direction LR
-        E0["Genesis Event<br/>prev_hash: 000...000<br/>hash: SHA256(0|id|ts|...)"]
-        E1["Event N<br/>prev_hash: hash of N-1<br/>hash: SHA256(prev|id|ts|...)"]
-        E2["Event N+1<br/>prev_hash: hash of N<br/>hash: SHA256(prev|id|ts|...)"]
-        E3["Event N+2<br/>prev_hash: hash of N+1<br/>hash: SHA256(prev|id|ts|...)"]
+        E0["Genesis Event<br/>prev_hash: 000...000<br/>hash: SHA-256 of its fields"]
+        E1["Event N<br/>prev_hash: hash of N-1<br/>hash: SHA-256 of its fields"]
+        E2["Event N+1<br/>prev_hash: hash of N<br/>hash: SHA-256 of its fields"]
+        E3["Event N+2<br/>prev_hash: hash of N+1<br/>hash: SHA-256 of its fields"]
     end
 
     E0 -->|"hash feeds into"| E1
@@ -307,12 +307,43 @@ flowchart LR
     E2 -->|"hash feeds into"| E3
 ```
 
-Each hash is computed over 13 fields: `prev_hash | event_id | timestamp | event_type | agent_id | task_id | orch_id | detail | resource | outcome | deleg_depth | deleg_chain_hash | bytes_transferred`. The genesis event uses 64 zeros as its previous hash. If an attacker modifies any event, every subsequent hash becomes invalid.
+**How an event's hash is computed.** It is the SHA-256, in lowercase hex, of this text:
+
+```
+agentwrit-audit-v2
+<name>:<length>:<value>
+<name>:<length>:<value>
+...
+```
+
+- One line for each field that `GET /v1/audit/events` returns for the event, except `hash`, sorted by field name. Every line ends with a line feed, the first and the last too.
+- `<length>` is the number of bytes of the value in UTF-8. Numbers are written in decimal.
+- A field that is empty, 0 or not in the JSON has no line.
+- `timestamp` is the text the API returns.
+- `prev_hash` is the `hash` of the event before it, or 64 zeros for the first event.
+
+The length says where each value ends, so two different events never produce the same text. Example: the event `id` `evt-000001`, `timestamp` `2026-12-23T19:00:00.5Z`, `event_type` `token_revoked`, `agent_id` `naïve | x`, `outcome` `success`, `deleg_depth` 2, `prev_hash` 64 zeros and nothing else has the hash `8e17b5b5623761e9edc83df7d881e970e3768106cc566edcf84905dcd413080d`.
+
+**Events saved by earlier versions** keep the hash they have. It is the SHA-256 of these 13 values joined with `|`: `prev_hash`, `id`, `timestamp`, `event_type`, `agent_id`, `task_id`, `orch_id`, `detail`, `resource`, `outcome`, `deleg_depth`, `deleg_chain_hash`, `bytes_transferred`, with 0 for a number that is not there. Events carry no mark saying which rule they use: try the new rule first, then the old one. The old rule counts only if `prev_hash` is 64 lowercase hex digits.
+
+Some early events hold bytes that are not valid UTF-8, for example from a request path. The API shows each such byte as `U+FFFD` (`�`), so the old hash of that event cannot be recomputed from what the API returns, and an event nobody touched looks changed. Check it through the seal instead: its line in the seal is made from what the API shows.
+
+**The seal.** An earlier event's own hash is not enough to check it. So at the first start after an upgrade the broker writes one event, `audit_log_sealed`, with the detail `old_entries=<n> old_gaps=<n> sha256=<hash>`. That hash is the SHA-256 of one line for each event before the seal, in order: the event's hash under the new rule, a space, the `hash` it was saved with, and a line feed. A change to any of those events, or a removed one, no longer fits the seal. `old_gaps` counts earlier events that do not link to the one before them. Early versions left an event out when it could not be saved, so a gap that was there before the upgrade is not proof that someone removed one. The seal says nothing about changes made before it was written. If you go back to an earlier version and upgrade again, the next start adds another seal.
+
+A seal that does not fit protects nothing. The next start then adds a new one, and the one that does not fit stays in the log. There are two possible reasons: someone changed the log, or you went back to v1.0.0 on a log with gaps. v1.0.0 numbers new events by counting the saved ones, so some can get free numbers in front of the seal. To tell the two apart, compute the seal's hash again without the events in front of it that use the old rule and have a `timestamp` later than the seal's. If it fits then, the events that were sealed are unchanged and all there, and only the events you left out were added. If it still does not fit, treat the log as changed.
+
+**What the chain does not show.** The hashes need no key, so anyone can check them, and anyone can compute them:
+
+- Someone who can write to the database file, changes an event and recomputes every hash after it leaves a log that checks out. The same goes for the seal.
+- Events cut off the end of the log leave no trace in it.
+- Someone who can write to the database file can also add an event at the end without a trace. The copy described below does not reveal that.
+
+To detect the first two, regularly keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. Later, check that the log still has that event with that hash.
 
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
 - Audit events persist to SQLite (configured via `AA_DB_PATH`); if no database path is set, events are stored in memory only
-- 29 event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited`
+- Event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited`, `audit_log_sealed`
 - Structured audit fields include: `resource` (resource being accessed), `outcome` (`success` or `denied`), `deleg_depth` (delegation chain depth), `deleg_chain_hash` (chain integrity hash), `bytes_transferred` (data size)
 - PII sanitization automatically redacts values associated with `secret`, `password`, `token_value`, and `private_key`; a list made only of well-formed permissions (`action:resource:identifier`) is stored as written, whatever a permission is named; inside any other value the caller chose it masks to the end of that value or list and keeps the rest of the entry, elsewhere a sensitive word before the first `=` or `: ` masks everything after it
 - Text a caller chose is quoted in `detail` unless it is plain, and unprintable characters are escaped (see [API Reference](api.md))

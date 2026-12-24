@@ -90,7 +90,7 @@ write:logs:agent-run-42
 | Endpoint | Purpose |
 |---|---|
 | `POST /v1/token/validate` | External services check this token to decide if the agent is authorized |
-| `POST /v1/token/renew` | Extend the session — same scope, same original TTL, old token revoked first. With key proof: a `DPoP` header signed with the agent's registered key |
+| `POST /v1/token/renew` | Extend the session — same scope, same original TTL, old token revoked first. The app's current limit applies: more scope than it allows is refused, a longer TTL is shortened. With key proof: a `DPoP` header signed with the agent's registered key |
 | `POST /v1/token/release` | Self-revoke when the task is done. With key proof |
 | `POST /v1/delegate` | Create a scope-attenuated token (equal or narrower) for another registered agent, bound to that agent's key. With key proof |
 

@@ -241,6 +241,23 @@ ScopeIsSubset check:    read:data:* not covered by read:data:customers → ✗ D
 Audit event:            delegation_attenuation_violation
 ```
 
+### When the Operator Lowers the Ceiling
+
+**Where:** `app.CurrentLimit`, called when an agent renews (`RenewHdl`) and when it delegates (`DelegSvc.Delegate`)
+
+**What's checked:** The app's scope ceiling as it is now, not as it was when the agent registered. A renewal needs the whole scope of the token to fit; a delegation only the scope being delegated.
+
+```
+App ceiling, lowered while the agent runs: [read:data:*]
+Agent's token:                             [read:data:*, write:data:*]
+Renew:                                     write:data:* not covered → ✗ 403, register again
+Delegate [write:data:*]:                   not covered → ✗ 403
+Delegate [read:data:customers]:            ✓ → ALLOWED
+Audit events:                              token_renewal_failed, delegation_attenuation_violation
+```
+
+The agent's own token is not revoked: it works until its own end, which is minutes away with the default lifetimes. To stop an agent at once, revoke it.
+
 ### Enforcement Point 4: Endpoint Access
 
 **Where:** `ValMw.RequireScope` and `ValMw.RequireAnyScope`

@@ -278,6 +278,16 @@ If the task was revoked, no agent can register on it again (403), so have the ap
 
 ---
 
+### 403 at /v1/token/renew or /v1/delegate: "exceeds the app's current limit"
+
+**Cause:** The operator lowered the app's scope ceiling after your agent registered. Renewal answers `"the token's scope exceeds the app's current limit; register again"` when the token holds more than the new ceiling. Delegation answers `"delegated scope exceeds the app's current limit"` when the scope you hand on is above it.
+
+**Fix:** Your token still works until its own end. Have the app create a launch token within the new ceiling and register again. To hand access on in the meantime, ask only for scope inside the ceiling. The operator sees what was asked for and what is allowed with `awrit audit events --agent-id app:<app-id>`.
+
+A 503 `"the app's current limit could not be checked; retry"` is different: the broker could not read the app's record. Nothing was changed, so send the request again with a fresh key proof.
+
+---
+
 ### 401 "invalid authorization scheme"
 
 **Cause:** An agent token (one with `cnf.jkt`) was sent as `Authorization: Bearer`, or an app or operator token was sent as `DPoP`. Agent tokens use `DPoP`; app and operator tokens use `Bearer`. `awrit token release` sends `Bearer`, so it gets this answer for a key-bound agent token. The audit trail records `token_auth_failed`, not `key_proof_failed`.

@@ -67,7 +67,7 @@ func TestBusyDatabase_RemoveAndCancelWorkFirstTry(t *testing.T) {
 	var renewFailed, lookupFailed, refused atomic.Int64
 	for _, tok := range toks {
 		loop(func(int) {
-			resp, err := b.tkn.Renew(tok)
+			resp, err := b.tkn.Renew(tok, 0)
 			if err != nil {
 				renewFailed.Add(1)
 				return

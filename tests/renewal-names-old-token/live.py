@@ -317,7 +317,7 @@ def main():
     say("**Who:** an operator, an application with two agents, and an outside data service.  ")
     say("**What:** an agent swaps its token for a new one every few minutes. Every token has a serial number, which identifies it but does not work as one. The log now says which token each new one replaced, and which token was tried when a renewal is refused.  ")
     say("The app, its task and the group it runs in have names such as `secret-reports` and `rotate-secrets`. The log hides text after such words, and must not hide a token's serial number because of a name.  ")
-    say("**Why:** without this link, an operator who finds a token's serial number after a theft cannot tell which of an agent's many tokens it was, or what was done before and after with the others.  ")
+    say("**Why:** without this, an operator who sees a refused renewal after a theft cannot tell which of an agent's many tokens was tried, and has to work out by hand which token came before which.  ")
     say(f"**How to run:** `uv run --no-project tests/renewal-names-old-token/live.py {MODE}`  ")
     say("**Expected:** using `awrit audit events` only, the operator gets from each agent's sign-up to the token it holds now, places every serial number the outside service noted, and sees which token each refused renewal used. Every row PASS.  ")
     say("In the tables, 200 is the broker's code for yes, 401 for refused and 403 for not allowed.  ")

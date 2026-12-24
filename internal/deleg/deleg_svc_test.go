@@ -9,12 +9,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/cfg"
+	"github.com/devonartis/agentwrit/internal/identity"
 	"github.com/devonartis/agentwrit/internal/store"
 	"github.com/devonartis/agentwrit/internal/token"
 )
@@ -27,6 +29,17 @@ func newTestDelegSvc(t *testing.T) (*DelegSvc, *token.TknSvc, *store.SqlStore) {
 	}
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, Issuer: "test-issuer", TrustDomain: "test.local"})
 	st := store.NewSqlStore()
+	if err := st.InitDB(filepath.Join(t.TempDir(), "test.db")); err != nil {
+		t.Fatalf("init db: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	// The apps that tests put agents in; delegation reads their current limit.
+	for _, id := range []string{"app-a", "app-b"} {
+		if err := st.SaveApp(store.AppRecord{AppID: id, Name: id, ClientID: id, ClientSecretHash: "h", Status: "active",
+			ScopeCeiling: []string{"read:data:*", "write:data:*"}, TokenTTL: 1800}); err != nil {
+			t.Fatalf("save app: %v", err)
+		}
+	}
 	delegSvc := NewDelegSvc(tknSvc, st, nil, priv)
 	return delegSvc, tknSvc, st
 }
@@ -45,8 +58,13 @@ func registerAgent(t *testing.T, st *store.SqlStore, agentID string) ed25519.Pub
 
 func saveAgentKey(t *testing.T, st *store.SqlStore, agentID string, key []byte) {
 	t.Helper()
-	err := st.SaveAgent(store.AgentRecord{
+	_, task, _, err := identity.ParseSpiffeId(agentID)
+	if err != nil {
+		t.Fatalf("agent ID: %v", err)
+	}
+	err = st.SaveAgent(store.AgentRecord{
 		AgentID:      agentID,
+		TaskID:       task,
 		PublicKey:    key,
 		Scope:        []string{"read:data:*"},
 		RegisteredAt: time.Now(),
@@ -691,7 +709,7 @@ func TestDelegate_Lifetime(t *testing.T) {
 		}
 		found := 0
 		for _, e := range al.Events() {
-			if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == giver {
+			if e.EventType == audit.EventTokenAuthFailed && e.Outcome == "denied" && e.AgentID == giver {
 				found++
 				if e.DelegDepth != 1 {
 					t.Errorf("audit entry depth = %d, want 1", e.DelegDepth)
@@ -699,7 +717,7 @@ func TestDelegate_Lifetime(t *testing.T) {
 			}
 		}
 		if found != 1 {
-			t.Errorf("want one scope_violation/denied entry for the giver, got %d", found)
+			t.Errorf("want one token_auth_failed/denied entry for the giver, got %d", found)
 		}
 	})
 }

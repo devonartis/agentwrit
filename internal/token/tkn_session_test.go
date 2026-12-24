@@ -169,6 +169,7 @@ func TestRenew_Session(t *testing.T) {
 		name        string
 		iat, exp    int64
 		sessExp     int64
+		appTTL      int
 		wantErr     error
 		wantRevoked bool
 		wantLifeMax int64
@@ -177,6 +178,9 @@ func TestRenew_Session(t *testing.T) {
 	}{
 		{name: "time left: same lifetime", iat: now - 10, exp: now + 50, sessExp: now + 3000, wantRevoked: true, wantLifeMax: 60, wantLifeMin: 60},
 		{name: "near the end: shortened to session_exp", iat: now - 50, exp: now + 10, sessExp: now + 30, wantRevoked: true, wantLifeMax: 30, wantLifeMin: 28, wantExpIsSE: true},
+		{name: "app limit shorter than the session: the app limit", iat: now - 50, exp: now + 10, sessExp: now + 30, appTTL: 20, wantRevoked: true, wantLifeMax: 20, wantLifeMin: 20},
+		{name: "session shorter than the app limit: the session end", iat: now - 50, exp: now + 10, sessExp: now + 30, appTTL: 40, wantRevoked: true, wantLifeMax: 30, wantLifeMin: 28, wantExpIsSE: true},
+		{name: "app limit longer than the token had: no more time", iat: now - 10, exp: now + 50, sessExp: now + 3000, appTTL: 1800, wantRevoked: true, wantLifeMax: 60, wantLifeMin: 60},
 		{name: "token already ends at session_exp: refused, not revoked", iat: now - 50, exp: now + 10, sessExp: now + 10, wantErr: ErrSessionLimitReached},
 		{name: "no session_exp (issued before the limit): refused, not revoked", iat: now - 10, exp: now + 50, sessExp: 0, wantErr: ErrNoSession},
 	}
@@ -191,7 +195,7 @@ func TestRenew_Session(t *testing.T) {
 			}
 			tok := signed(t, svc, tc.iat, tc.exp, tc.sessExp, sid)
 
-			resp, err := svc.Renew(tok)
+			resp, err := svc.Renew(tok, tc.appTTL)
 			if tc.wantErr != nil {
 				if !errors.Is(err, tc.wantErr) {
 					t.Fatalf("err = %v, want %v", err, tc.wantErr)
@@ -246,7 +250,7 @@ func TestRenew_SessionEndIgnoresChangedLimit(t *testing.T) {
 
 	c.MaxSessionTTL = 3600
 	after := NewTknSvc(priv, pub, c)
-	renewed, err := after.Renew(issued.AccessToken)
+	renewed, err := after.Renew(issued.AccessToken, 0)
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}

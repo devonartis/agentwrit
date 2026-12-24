@@ -40,13 +40,18 @@ const (
 	serviceURL = "https://service.test/data"
 )
 
-// revStore saves cancels to the real database unless fail is set.
+// revStore saves cancels to the real database unless fail is set. onSave runs
+// before each save, so a test can act while a renewal is under way.
 type revStore struct {
 	*store.SqlStore
-	fail bool
+	fail   bool
+	onSave func()
 }
 
 func (s *revStore) SaveRevocation(level, target string) error {
+	if s.onSave != nil {
+		s.onSave()
+	}
 	if s.fail {
 		return errors.New("disk busy")
 	}
@@ -61,6 +66,7 @@ type broker struct {
 	revs    *revoke.RevSvc
 	st      *store.SqlStore
 	saves   *revStore
+	log     *audit.AuditLog // renewals and hand-offs only
 	dbPath  string
 	signing ed25519.PrivateKey
 }
@@ -94,13 +100,14 @@ func startBroker(t *testing.T, dbPath string, signing ed25519.PrivateKey) *broke
 	}
 	proofs := authz.NewKeyProofChecker(st, nil, time.Now, public)
 	mw := authz.NewValMw(tkn, nil, "")
+	log := audit.NewAuditLog(nil)
 	mux := http.NewServeMux()
 	mux.Handle("POST /v1/token/validate", handler.NewValHdl(tkn, revs, proofs))
-	mux.Handle("POST /v1/token/renew", mw.Wrap(handler.NewRenewHdl(tkn, nil, proofs)))
-	mux.Handle("POST /v1/delegate", mw.Wrap(handler.NewDelegHdl(deleg.NewDelegSvc(tkn, st, nil, signing), proofs)))
+	mux.Handle("POST /v1/token/renew", mw.Wrap(handler.NewRenewHdl(tkn, st, log, proofs)))
+	mux.Handle("POST /v1/delegate", mw.Wrap(handler.NewDelegHdl(deleg.NewDelegSvc(tkn, st, log, signing), proofs)))
 	mux.Handle("POST /v1/revoke", mw.Wrap(mw.RequireScope("admin:revoke:*", handler.NewRevokeHdl(revs, nil, st))))
 	return &broker{
-		h: mux, tkn: tkn, revs: revs, st: st, saves: saves, dbPath: dbPath, signing: signing,
+		h: mux, tkn: tkn, revs: revs, st: st, saves: saves, log: log, dbPath: dbPath, signing: signing,
 		apps: app.NewAppSvc(st, tkn, revs, nil, "", 1800),
 		ids:  identity.NewIdSvc(st, tkn, "test.local", nil, ""),
 	}
@@ -144,7 +151,13 @@ func (b *broker) agent(t *testing.T, appID string) agent {
 // agentOn registers an agent of the app on the named task.
 func (b *broker) agentOn(t *testing.T, appID, task string) agent {
 	t.Helper()
-	a, err := b.signUp(t, appID, task)
+	return b.agentWith(t, appID, task, 300, "read:data:*")
+}
+
+// agentWith registers an agent that holds scope for maxTTL seconds.
+func (b *broker) agentWith(t *testing.T, appID, task string, maxTTL int, scope ...string) agent {
+	t.Helper()
+	a, err := b.signUpWith(t, appID, task, maxTTL, scope...)
 	if err != nil {
 		t.Fatalf("register agent: %v", err)
 	}
@@ -153,6 +166,12 @@ func (b *broker) agentOn(t *testing.T, appID, task string) agent {
 
 // signUp is agentOn for a registration that may be refused.
 func (b *broker) signUp(t *testing.T, appID, task string) (agent, error) {
+	t.Helper()
+	return b.signUpWith(t, appID, task, 300, "read:data:*")
+}
+
+// signUpWith is agentWith for a registration that may be refused.
+func (b *broker) signUpWith(t *testing.T, appID, task string, maxTTL int, scope ...string) (agent, error) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -166,12 +185,12 @@ func (b *broker) signUp(t *testing.T, appID, task string) (agent, error) {
 	lt := "lt-" + nonce
 	if err := b.st.SaveLaunchToken(store.LaunchTokenRecord{
 		Token: lt, AgentName: "a", OrchID: "orch", TaskID: task, AppID: appID,
-		AllowedScope: []string{"read:data:*"}, MaxTTL: 300, ExpiresAt: time.Now().Add(30 * time.Second),
+		AllowedScope: scope, MaxTTL: maxTTL, ExpiresAt: time.Now().Add(30 * time.Second),
 	}); err != nil {
 		t.Fatal(err)
 	}
 	resp, err := b.ids.Register(identity.RegisterReq{
-		LaunchToken: lt, Nonce: nonce, RequestedScope: []string{"read:data:*"},
+		LaunchToken: lt, Nonce: nonce, RequestedScope: scope,
 		PublicKey: base64.StdEncoding.EncodeToString(pub),
 		Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed)),
 	})

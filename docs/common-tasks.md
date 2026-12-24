@@ -394,6 +394,8 @@ Renew a token before it expires. The renewed token has fresh timestamps but main
 
 **Renewal stops at the session end.** Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default); the token's `session_exp` claim says when. Near the end a renewed token is shorter than usual (`expires_in` tells you how long). Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"`; your current token keeps working until then. To carry on, ask your app for a new launch token and register again, which starts a new session.
 
+**Renewal follows the app's current limit.** If the operator has lowered the app's permissions below what your token holds, renewal answers 403 `"the token's scope exceeds the app's current limit; register again"`. Your current token keeps working until its own end. Ask your app for a new launch token within the new limit and register again. If the operator has lowered the app's `token_ttl`, renewal works but `expires_in` is shorter, so always plan the next renewal from `expires_in`.
+
 **Renewal needs a key proof** signed with the agent's registered key (see [Build a Key Proof](#build-a-key-proof)). The renewed token names the same key. A missing or invalid proof answers 401 `invalid_key_proof` and leaves the token as it was.
 
 **Python example (simple renewal):**
@@ -754,7 +756,7 @@ else:
 
 ### Delegate a Token to Another Agent
 
-Delegation lets your agent issue a token to another registered agent with the same scope or less. Scopes can never expand — the delegate can receive your full scope, but never exceed it.
+Delegation lets your agent issue a token to another registered agent with the same scope or less. Scopes can never expand — the delegate can receive your full scope, but never exceed it. It must also be inside the app's limit as it is now: if the operator has lowered it, delegating more answers 403 even though your token still holds it.
 
 The delegated token also never outlives yours: if you ask for a longer `ttl` than your token has left, you get what is left, and `expires_in` tells you how long it really is. You cannot delegate to yourself or back to an agent that handed this access to you, and a delegated token cannot be renewed — when the work needs more time, delegate again from your own (renewed) token.
 
@@ -1687,7 +1689,7 @@ awrit audit events --event-type token_issued --agent-id "spiffe://agentwrit.loca
 awrit audit events --event-type token_renewed --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --limit 1000 --json
 ```
 
-No events means that the name is wrong, or that this broker's audit trail does not go back that far. For a handed-on token, look for `jti=` in its `delegation_created` event. If it is not there, read it from the token itself.
+No events means that the name is wrong, or that this broker's audit trail does not go back that far. For a handed-on token, take `jti=` from its `delegation_created` event, which a search by the giver or the receiver finds. Hand-offs saved by earlier versions do not have it: read it from the token itself.
 
 After the cancel, check two things. For `--since`, use a time just before the cancel, in UTC:
 
@@ -1701,7 +1703,7 @@ awrit audit events --event-type token_renewed --since 2026-12-23T19:40:00Z --age
 
 The exact name is what counts: the broker matches it letter for letter. For an agent's own token, it must be the newest JTI, because renewing replaces the older ones. For a handed-on token, it is that token's own JTI. A renewal dated more than a moment after the cancel means that the cancel missed. Seeing no renewal is not proof by itself, because the agent may not have tried yet, and a handed-on token is never renewed.
 
-Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. Refusals at outside services are not recorded at all.
+Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. The `jti=` in the event's detail is the token that was refused; events saved by earlier versions do not have it. When an outside service has a token checked and it is refused because it was cancelled, nothing is recorded.
 
 If the name was wrong, cancel again with the right one.
 
@@ -1911,6 +1913,8 @@ except requests.exceptions.RequestException as e:
     print(f"Query failed: {e}")
 
 # Example 6: Verify hash chain integrity
+# NOTE: this example does not compute the hash the broker saves, so it reports a
+# mismatch on a good log. The exact rule is in concepts.md, Component 5.
 def verify_hash_chain(events):
     """Verify that the audit trail hash chain is intact."""
     import hashlib
@@ -1940,8 +1944,8 @@ except Exception as e:
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `agent_id` | string | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app |
-| `task_id` | string | Filter by task ID |
+| `agent_id` | string | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app; an agent's ID also finds the hand-offs it gave |
+| `task_id` | string | Filter by task ID; for a cancelled task, also finds later tries at the broker with access that passed through its agents |
 | `event_type` | string | Filter by event type (e.g., `token_issued`, `token_revoked`, `delegation_created`) |
 | `outcome` | string | Filter by outcome: `success` or `denied` |
 | `since` | string | Start time (RFC 3339 format, e.g., `2026-02-15T00:00:00Z`) |
@@ -1957,7 +1961,7 @@ except Exception as e:
 | `token_renewed` | Token renewed by agent (detail names the replaced token, `old_jti`, and the new one, `new_jti`) |
 | `token_revoked` | Token revoked by operator |
 | `token_validated` | Token validated (may be frequent; filter carefully) |
-| `delegation_created` | Token delegated from one agent to another |
+| `delegation_created` | Token delegated from one agent to another; the detail has both agents, their tasks, the permissions, the seconds asked for and given, and the ID of the new token (`jti=`) and of the giver's (`giver_jti=`) |
 | `agent_registered` | New agent registered with broker |
 | `registration_policy_violation` | An agent's sign-up was refused (outcome `denied`; `agent_id` is `app:<app_id>`, the app that invited it) |
 | `launch_token_issued` | Launch token created by an app |
@@ -1967,7 +1971,7 @@ except Exception as e:
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
-**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute `SHA256(prev_hash | id | timestamp | event_type | agent_id | task_id | orch_id | detail)` for each event and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
+**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute the hash of each event as described in [Concepts](concepts.md#component-5-immutable-audit-logging) and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
 
 **If audit query fails:**
 
@@ -1999,6 +2003,8 @@ awrit app get my-app-id
 
 # Update an app's scopes
 awrit app update --id my-app-id --scopes "read:data:reports"
+# Agents already running are held to the new scopes at their next renewal or hand-off;
+# to stop one at once, use awrit revoke
 
 # Deregister an app: also stops its agents and everything they handed on
 awrit app remove --id my-app-id

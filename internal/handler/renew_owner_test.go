@@ -29,6 +29,8 @@ type countingRevoker struct{ calls int }
 func (c *countingRevoker) RevokeByJTI(_ string) error        { c.calls++; return nil }
 func (c *countingRevoker) IsRevoked(_ *token.TknClaims) bool { return false }
 
+func (c *countingRevoker) CanceledTasks(_ *token.TknClaims) []string { return nil }
+
 // TestRenew_OnlyAgents pins P0-4: POST /v1/token/renew renews agent tokens
 // (including delegated ones) and refuses every other owner with 403, without
 // revoking the presented token, and records the refusal in the audit log.
@@ -65,7 +67,7 @@ func TestRenew_OnlyAgents(t *testing.T) {
 			rev := &countingRevoker{}
 			tknSvc.SetRevoker(rev)
 			auditLog := audit.NewAuditLog(nil)
-			hdl := handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())
+			hdl := handler.NewRenewHdl(tknSvc, nil, auditLog, fixtureKeyProof())
 
 			// StartSession: only a token with a session can be renewed
 			// (P0-3); here it isolates the owner check under test. Cnf and
@@ -159,7 +161,7 @@ func TestRenew_ReservedScopeRefused(t *testing.T) {
 	rev := &countingRevoker{}
 	tknSvc.SetRevoker(rev)
 	auditLog := audit.NewAuditLog(nil)
-	hdl := handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())
+	hdl := handler.NewRenewHdl(tknSvc, nil, auditLog, fixtureKeyProof())
 
 	const sub = "spiffe://test.local/agent/orch-1/task-1/old"
 	issued, err := tknSvc.Issue(token.IssueReq{
@@ -211,7 +213,7 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 	}
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600})
 	tknSvc.SetRevoker(&countingRevoker{})
-	hdl := handler.NewRenewHdl(tknSvc, audit.NewAuditLog(nil), fixtureKeyProof())
+	hdl := handler.NewRenewHdl(tknSvc, nil, audit.NewAuditLog(nil), fixtureKeyProof())
 
 	const a = "spiffe://test.local/agent/orch-1/task-1/a"
 	issued, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, StartSession: true, Cnf: fixtureCnf()})
@@ -272,6 +274,9 @@ type lateRevoker struct{}
 
 func (lateRevoker) RevokeByJTI(_ string) error        { return token.ErrTokenRevoked }
 func (lateRevoker) IsRevoked(_ *token.TknClaims) bool { return false }
+func (lateRevoker) CanceledTasks(_ *token.TknClaims) []string {
+	return []string{"task-2"}
+}
 
 // earlyRevoker finds it when Renew checks the token again.
 type earlyRevoker struct{ lateRevoker }
@@ -297,7 +302,7 @@ func TestRenew_LosingCopyIsAnsweredLikeACanceledToken(t *testing.T) {
 	send := func(rev token.Revoker, checkFirst bool) (*httptest.ResponseRecorder, []audit.AuditEvent) {
 		tknSvc.SetRevoker(rev)
 		log := audit.NewAuditLog(nil)
-		var hdl http.Handler = handler.NewRenewHdl(tknSvc, log, fixtureKeyProof())
+		var hdl http.Handler = handler.NewRenewHdl(tknSvc, nil, log, fixtureKeyProof())
 		req := httptest.NewRequest("POST", "/v1/token/renew", nil)
 		req.Header.Set("Authorization", schemeFor(issued.AccessToken)+issued.AccessToken)
 		withProof(req, fixtureAgentPriv, issued.AccessToken)
@@ -313,6 +318,9 @@ func TestRenew_LosingCopyIsAnsweredLikeACanceledToken(t *testing.T) {
 	want, wantEvents := send(earlyRevoker{}, true)
 	if want.Code != http.StatusUnauthorized || len(wantEvents) != 1 {
 		t.Fatalf("canceled token: %d with %d audit entries, want 401 and 1", want.Code, len(wantEvents))
+	}
+	if d := wantEvents[0].Detail; d != "revoked token used | path=/v1/token/renew | jti="+issued.Claims.Jti+" | canceled_tasks=[task-2]" {
+		t.Errorf("detail = %q, want the token and the canceled task named", d)
 	}
 	for name, rev := range map[string]token.Revoker{"lost at the second check": earlyRevoker{}, "lost at the save": lateRevoker{}} {
 		t.Run(name, func(t *testing.T) {

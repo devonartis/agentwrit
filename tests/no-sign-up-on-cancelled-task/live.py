@@ -121,14 +121,21 @@ def saved_log():
     return rows
 
 
+def fingerprint(r):
+    """The hash rule in docs/concepts.md, for a database row."""
+    text = "agentwrit-audit-v2\n"
+    for name in sorted(r):
+        value = str(r[name] or "")
+        if name != "hash" and value:
+            text += f"{name}:{len(value.encode())}:{value}\n"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def breaks(rows):
     """The auditor's own check: numbers in a row, each entry linked to the one before, fingerprints right."""
     bad, prev = 0, "0" * 64
     for i, r in enumerate(rows, 1):
-        text = "|".join(str(r[k] or "") for k in ("prev_hash", "id", "timestamp", "event_type", "agent_id",
-                                                  "task_id", "orch_id", "detail", "resource", "outcome"))
-        text += f"|{r['deleg_depth'] or 0}|{r['deleg_chain_hash'] or ''}|{r['bytes_transferred'] or 0}"
-        bad += not (r["id"] == f"evt-{i:06d}" and r["prev_hash"] == prev and r["hash"] == hashlib.sha256(text.encode()).hexdigest())
+        bad += not (r["id"] == f"evt-{i:06d}" and r["prev_hash"] == prev and r["hash"] == fingerprint(r))
         prev = r["hash"]
     return bad
 

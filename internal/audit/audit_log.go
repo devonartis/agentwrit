@@ -7,7 +7,8 @@
 // increasing ID, timestamped in UTC, sanitized for sensitive keywords
 // (secret, password, private_key, token_value), and linked to the
 // previous event via a SHA-256 hash chain. The genesis event's PrevHash
-// is 64 zero characters.
+// is 64 zero characters. Entries saved by earlier releases used another hash
+// rule; see [AuditLog.SealOldEntries].
 //
 // Events can be queried by agent, task, event type, and time range using
 // [AuditLog.Query] with pagination support (offset + limit).
@@ -21,8 +22,6 @@ package audit
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -67,6 +66,9 @@ const (
 	EventAppUpdateDenied       = "app_update_denied" // the operator's change to an app was refused
 	EventAppDeregistered       = "app_deregistered"
 	EventAppRateLimited        = "app_rate_limited"
+
+	// EventLogSealed is written by the broker itself, see AuditLog.SealOldEntries.
+	EventLogSealed = "audit_log_sealed"
 )
 
 // AuditEvent is a single immutable entry in the audit trail. The Hash
@@ -111,7 +113,9 @@ func WithBytesTransferred(b int64) RecordOption {
 }
 
 // QueryFilters defines optional filters for [AuditLog.Query]. Zero-value
-// fields are ignored. Limit defaults to 100 and is capped at 1000.
+// fields are ignored. Limit defaults to 100 and is capped at 1000. AgentID also
+// finds the hand-offs that agent gave, and TaskID also finds uses of a revoked
+// token that a cancel of that task covers (named_in_detail.go).
 type QueryFilters struct {
 	AgentID   string
 	TaskID    string
@@ -158,7 +162,7 @@ const saveBatch = 100
 func NewAuditLog(store AuditStore) *AuditLog {
 	return &AuditLog{
 		events:   make([]AuditEvent, 0),
-		prevHash: "0000000000000000000000000000000000000000000000000000000000000000",
+		prevHash: genesisHash,
 		store:    store,
 	}
 }
@@ -185,7 +189,7 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 			al.counter = n
 		}
 	} else {
-		al.prevHash = "0000000000000000000000000000000000000000000000000000000000000000"
+		al.prevHash = genesisHash
 	}
 	return al
 }
@@ -194,12 +198,15 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 // automatically sanitized to redact known sensitive keywords. Caller-chosen
 // values in detail must already be formatted with [Value] or [Values];
 // unprintable characters in any text field are escaped here. The event's
-// Hash is computed as SHA-256(prevHash | id | timestamp | fields) to
-// maintain chain integrity.
+// Hash covers every other field, including the hash of the entry before it.
 func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opts ...RecordOption) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.record(eventType, agentID, taskID, orchID, detail, opts...)
+}
 
+// record is Record for a caller that holds mu.
+func (a *AuditLog) record(eventType, agentID, taskID, orchID, detail string, opts ...RecordOption) {
 	a.counter++
 	sanitized := sanitizePII(detail)
 
@@ -221,11 +228,11 @@ func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opt
 
 	// Before hashing, so what is saved is what the hash covers. Saved entries
 	// from earlier versions are loaded as they are and never rewritten.
-	for _, f := range []*string{&evt.AgentID, &evt.TaskID, &evt.OrchID, &evt.Detail, &evt.Resource} {
+	for _, f := range []*string{&evt.EventType, &evt.AgentID, &evt.TaskID, &evt.OrchID, &evt.Detail,
+		&evt.Resource, &evt.Outcome, &evt.DelegChainHash} {
 		*f = printable(*f)
 	}
 
-	// Hash chain: H(prev_hash + event_data)
 	evt.Hash = computeHash(evt)
 	a.prevHash = evt.Hash
 	a.events = append(a.events, evt)
@@ -308,16 +315,18 @@ func (a *AuditLog) saveWaiting(ctx context.Context) bool {
 // total count of matching events before pagination. Events are returned
 // in insertion order. If no events match, the slice is nil and total is 0.
 func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
+	agent := searchFor(filters.AgentID)
+
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	var matched []AuditEvent
 
 	for _, evt := range a.events {
-		if filters.AgentID != "" && evt.AgentID != filters.AgentID {
+		if filters.AgentID != "" && !agent.matches(evt) {
 			continue
 		}
-		if filters.TaskID != "" && evt.TaskID != filters.TaskID {
+		if filters.TaskID != "" && !aboutTask(evt, filters.TaskID) {
 			continue
 		}
 		if filters.EventType != "" && evt.EventType != filters.EventType {
@@ -368,13 +377,4 @@ func (a *AuditLog) Events() []AuditEvent {
 	result := make([]AuditEvent, len(a.events))
 	copy(result, a.events)
 	return result
-}
-
-func computeHash(evt AuditEvent) string {
-	data := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s|%d",
-		evt.PrevHash, evt.ID, evt.Timestamp.Format(time.RFC3339Nano),
-		evt.EventType, evt.AgentID, evt.TaskID, evt.OrchID, evt.Detail,
-		evt.Resource, evt.Outcome, evt.DelegDepth, evt.DelegChainHash, evt.BytesTransferred)
-	h := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(h[:])
 }

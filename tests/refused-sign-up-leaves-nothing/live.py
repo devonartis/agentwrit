@@ -37,7 +37,10 @@ ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "A
        "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": BROKER, "COMPOSE_PROJECT_NAME": PROJECT}
 COMPOSE = ["docker", "compose", "-p", PROJECT]
 SCOPE = "write:data:x"  # what every agent asks for; the operator takes it away
-APPS, AGENTS, AT_ONCE = 20, 60, 8  # apps per story, agents per app, and how many sign up at the same moment
+AGENTS, AT_ONCE = 60, 8  # agents per app, and how many sign up at the same moment
+APPS, ENOUGH, MOST_APPS = 20, 50, 60  # at least so many apps, on until this many agents got in and were refused, or give up
+LIFETIME = 1800  # seconds an agent's token is good: longer than the longest run, so none ends by itself
+STEP, FARTHEST = 0.01, 5.0  # seconds: how finely the moment is moved, and how far at most (invitations last 30)
 OUT, RESULTS, PROC = [], [], None
 SENT = [SECRET]  # everything secret this run handles; none of it may be in the log
 
@@ -117,14 +120,21 @@ def saved_log():
     return rows
 
 
+def fingerprint(r):
+    """The hash rule in docs/concepts.md, for a database row."""
+    text = "agentwrit-audit-v2\n"
+    for name in sorted(r):
+        value = str(r[name] or "")
+        if name != "hash" and value:
+            text += f"{name}:{len(value.encode())}:{value}\n"
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
 def breaks(rows):
     """The auditor's own check: numbers in a row, each entry linked to the one before, fingerprints right."""
     bad, prev = 0, "0" * 64
     for i, r in enumerate(rows, 1):
-        text = "|".join(str(r[k] or "") for k in ("prev_hash", "id", "timestamp", "event_type", "agent_id",
-                                                  "task_id", "orch_id", "detail", "resource", "outcome"))
-        text += f"|{r['deleg_depth'] or 0}|{r['deleg_chain_hash'] or ''}|{r['bytes_transferred'] or 0}"
-        bad += not (r["id"] == f"evt-{i:06d}" and r["prev_hash"] == prev and r["hash"] == hashlib.sha256(text.encode()).hexdigest())
+        bad += not (r["id"] == f"evt-{i:06d}" and r["prev_hash"] == prev and r["hash"] == fingerprint(r))
         prev = r["hash"]
     return bad
 
@@ -189,7 +199,7 @@ class App:
         SENT.extend([reg["client_secret"], self.token])
 
     def invite(self, scope):
-        _, lt = call(BROKER + "/v1/app/launch-tokens", {"agent_name": "worker", "allowed_scope": [scope], "max_ttl": 300,
+        _, lt = call(BROKER + "/v1/app/launch-tokens", {"agent_name": "worker", "allowed_scope": [scope], "max_ttl": LIFETIME,
                                                         "orch_id": "ops", "task_id": self.task},
                      {"Authorization": f"Bearer {self.token}"})
         SENT.append(lt["launch_token"])
@@ -234,6 +244,30 @@ def everyone(do, people):
 
 # ---- agents sign up while the operator acts -------------------------------
 
+class Moment:
+    """When to send the agents, in seconds after the operator's command starts; below zero, before it.
+
+    How long the command takes to act depends on the machine and on what else runs there, so every
+    app corrects the guess for the next one. While whole crowds land on one side the step doubles;
+    once one lands on the other side, the moment lies in between and the step halves.
+    """
+
+    def __init__(self, guess):
+        self.wait, self.step, self.side, self.passed = guess, STEP, 0, False
+
+    def learn(self, got_in, refused):
+        side = 1 if got_in > refused else -1  # too many got in: send the agents later
+        if got_in and refused:
+            self.step, self.passed = STEP, False
+        elif self.side:
+            self.passed = self.passed or side != self.side
+            self.step *= 0.5 if self.passed else 2
+            if self.step < STEP:  # not in between after all: the machine got faster or slower
+                self.step, self.passed = STEP, False
+        self.side = side
+        self.wait = max(-FARTHEST, min(FARTHEST, self.wait + side * self.step))
+
+
 class Sum:
     """What happened over all apps of one story."""
 
@@ -242,18 +276,23 @@ class Sum:
         self.registered = self.issued = self.denied = self.strangers = 0
         self.texts, self.answers, self.counted, self.sample = set(), set(), [0, 0, 0], []
 
+    def enough(self):
+        """Agents on both sides, and at least one app where the change came while its agents were signing up."""
+        return min(len(self.got_in), len(self.refused)) >= ENOUGH and bool(self.sample)
 
-def rush(name, operator_does, entry, seconds):
+
+def rush(name, operator_does, entry, moment):
     """New apps, one after another. Each has AGENTS agents signing up while the operator's command runs."""
     total = Sum()
-    for n in range(APPS):
-        app = App(f"{name}-{n}")
+    while len(total.apps) < APPS or (len(total.apps) < MOST_APPS and not total.enough()):
+        app = App(f"{name}-{len(total.apps)}")
         agents = everyone(lambda _: Agent(app), range(AGENTS))
         before = counters()
-        command = subprocess.Popen(["./bin/awrit", *operator_does(app), "--json"], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        # The command signs in before it acts. Most agents are sent around the moment it acts.
-        time.sleep(max(0.0, seconds - 0.04 - 0.01 * (n % 8)))
-        everyone(Agent.sign_up, agents)
+        with ThreadPoolExecutor(1) as crowd:
+            sent = crowd.submit(lambda: (time.sleep(max(0.0, moment.wait)), everyone(Agent.sign_up, agents)))
+            time.sleep(max(0.0, -moment.wait))
+            command = subprocess.Popen(["./bin/awrit", *operator_does(app), "--json"], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            sent.result()
         command.communicate(timeout=20)
         assert command.returncode == 0, "the operator's command failed"
 
@@ -261,6 +300,8 @@ def rush(name, operator_does, entry, seconds):
         counted = added(before)
         mine = [e for e in events("--task-id", app.task) if e["event_type"] != "launch_token_issued"]
         got_in, refused = [a for a in agents if a.status == 200], [a for a in agents if a.status in (401, 403)]
+        print(f"  app {len(total.apps) + 1}: agents sent at {moment.wait:+.2f} s, {len(got_in)} got in, {len(refused)} refused", flush=True)
+        moment.learn(len(got_in), len(refused))
         kinds = lambda t: [e for e in mine if e["event_type"] == t]
         denied = [e for e in kinds("registration_policy_violation") if e["agent_id"] == f"app:{app.id}"]
         known = {a.id for a in got_in}
@@ -292,7 +333,8 @@ def adds_up(t, answer, text):
     say(f"| of those, with an entry logged after the operator's change | (any) | {t.after} | |")
     say(f"| agents refused | (any) | {len(t.refused)} | |")
     say(f"| of those, refused after their invitation was used up | (any) | {t.late} | |")
-    check("at least 50 agents on each side", True, min(len(t.got_in), len(t.refused)) >= 50)
+    check(f"at least {ENOUGH} agents on each side", "enough", "enough" if t.enough() else
+          f"gave up after {len(t.apps)} apps: {len(t.got_in)} got in, {len(t.refused)} were refused. Either the change refuses nobody, or it never came while an app's agents were signing up")
     check("agents that got any other answer", 0, t.other)
     check("the answer to a refused agent", [answer], sorted(t.answers))
     check("log: agent_registered entries, one for each agent that got in", len(t.got_in), t.registered)
@@ -334,16 +376,17 @@ def stories():
     check("the entries, in order", ["agent_registered", "token_issued"], [e["event_type"] for e in mine])
     check("both name the agent and say success", [[first["agent_id"], "success"]] * 2, [[e["agent_id"], e["outcome"]] for e in mine])
     check("their text", [f"Agent registered with scope [{SCOPE}] app_id={steady.id}",
-                         f"Token issued, jti=<id>, ttl=300, sid=<id> app_id={steady.id}"], texts)
+                         f"Token issued, jti=<id>, ttl={LIFETIME}, sid=<id> app_id={steady.id}"], texts)
     check("counters: sign-ups that worked, that failed, tokens made", [1, 0, 1], counted)
 
     timed = time.time()
     awrit("app", "list")
-    seconds = time.time() - timed
+    # Only the first guess. REFUSED_FIRST_WAIT sets a bad one, to see the test find its way back.
+    guess = float(os.environ.get("REFUSED_FIRST_WAIT") or time.time() - timed)
 
     table("S3 [ACCEPTANCE]: an app is removed while its agents are signing up", "Operator, apps and their agents",
           "In an emergency the operator reads the log to see who came in. An agent that was refused but is logged as a success sends them after somebody who does not exist.")
-    removed = rush("leaving", lambda app: ["app", "remove", "--id", app.id], "app_deregistered", seconds)
+    removed = rush("leaving", lambda app: ["app", "remove", "--id", app.id], "app_deregistered", Moment(guess))
     adds_up(removed, (401, "launch token: the app that created it was removed"), "launch token of a removed app app_id=<app>")
     shown(removed)
 
@@ -354,7 +397,7 @@ def stories():
 
     table("S5 [ACCEPTANCE]: a permission is taken away while agents are signing up with it", "Operator, apps and their agents, an outside service",
           "The operator takes writing away from an app. The log has to show exactly which agents can still write.")
-    narrowed = rush("limited", lambda app: ["app", "update", "--id", app.id, "--scopes", "read:data:*"], "app_updated", seconds)
+    narrowed = rush("limited", lambda app: ["app", "update", "--id", app.id, "--scopes", "read:data:*"], "app_updated", Moment(guess))
     adds_up(narrowed, (403, "requested scope exceeds allowed scope"),
             f"scope violation: requested [{SCOPE}] exceeds the app's current limit [read:data:*] app_id=<app>")
     check("agents that got in just before keep working, like all running agents", len(narrowed.got_in),

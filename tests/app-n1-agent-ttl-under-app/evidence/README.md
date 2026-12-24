@@ -31,5 +31,5 @@
 
 ## Open Issues
 
-- Known before the run, by design (see `user-stories.md` and plan D-D, D-E, D-G): agents already running when an app's `token_ttl` is lowered keep their token length until the session end; a stored `token_ttl` of 0 or less is proven by a unit test only; how long an agent may keep renewing is the session end, not the app's `token_ttl`.
+- Known before the run, by design (see `user-stories.md` and plan D-D, D-E, D-G): agents already running when an app's `token_ttl` is lowered keep their token length until the session end (true at the time of this run; since changed, see `tests/lowered-app-limit/`); a stored `token_ttl` of 0 or less is proven by a unit test only; how long an agent may keep renewing is the session end, not the app's `token_ttl`.
 - AN1-S6 (a) is expected to show the published SDK 0.3.0 refused for an app whose `token_ttl` is below 300, because the SDK always sends `max_ttl` 300. That is the owner's chosen behaviour, recorded as a breaking change in `CHANGELOG.md`; an SDK follow-up is the owner's call (plan, "Outside this repo").

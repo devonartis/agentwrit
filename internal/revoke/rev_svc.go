@@ -25,6 +25,7 @@ package revoke
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -151,25 +152,10 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 		return true
 	}
 
-	// Check task-level: the token's task, and the task of every agent the
-	// access passed through (ADR 033). A handed-on token names only the task of
-	// the agent that started the chain; the others are in the agents' IDs, so
-	// this also covers tokens issued before the rule. The token's own app counts
-	// for every holder, because access is handed on only inside one app
-	// (deleg.DelegSvc.Delegate). This runs on every request that carries a token,
-	// so no ID is parsed while no task is canceled.
-	if len(s.tasks) > 0 {
-		if claims.TaskId != "" && s.taskCanceled(claims.AppId, claims.TaskId) {
-			return true
-		}
-		if s.taskOfAgentCanceled(claims.AppId, claims.Sub) {
-			return true
-		}
-		for _, rec := range claims.DelegChain {
-			if s.taskOfAgentCanceled(claims.AppId, rec.Agent) {
-				return true
-			}
-		}
+	// Check task-level. The same function names the tasks in the audit log, so
+	// the refusal and the log cannot disagree.
+	if len(s.canceledTasks(claims)) > 0 {
+		return true
 	}
 
 	// Check chain-level: the operator names the root of a tree. A handed-on
@@ -185,15 +171,54 @@ func (s *RevSvc) IsRevoked(claims *token.TknClaims) bool {
 	return s.chains[root]
 }
 
-// taskOfAgentCanceled is for [RevSvc.IsRevoked], which holds mu. An ID that is
-// not an agent's names no task and never matches: operator and app tokens have
-// such a subject, and for them a task cancel means nothing.
-func (s *RevSvc) taskOfAgentCanceled(app, agentID string) bool {
-	_, task, _, err := identity.ParseSpiffeId(agentID)
-	return err == nil && s.taskCanceled(app, task)
+// CanceledTasks names every canceled task that covers the token, also when
+// another cancel stopped it first. It implements [token.Revoker] and is called
+// only for a token already refused, to write the audit entry: the operator who
+// canceled a task searches the log for that task, and a handed-on token names
+// another one.
+func (s *RevSvc) CanceledTasks(claims *token.TknClaims) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.canceledTasks(claims)
 }
 
-// taskCanceled is for [RevSvc.IsRevoked], which holds mu. An agent token issued
+// canceledTasks looks at the token's task and the task of every agent the
+// access passed through (ADR 033), and returns each canceled one once. The
+// caller holds mu. A handed-on token names only the task of the agent that
+// started the chain; the others are in the agents' IDs, so this also covers
+// tokens issued before the rule. The token's own app counts for every holder,
+// because access is handed on only inside one app (deleg.DelegSvc.Delegate).
+// [RevSvc.IsRevoked] runs this on every request that carries a token, so no ID
+// is parsed while no task is canceled.
+//
+// An ID that is not an agent's names no task and never matches: operator and
+// app tokens have such a subject, and for them a task cancel means nothing.
+func (s *RevSvc) canceledTasks(claims *token.TknClaims) []string {
+	if len(s.tasks) == 0 {
+		return nil
+	}
+	var found []string
+	check := func(task string) {
+		if s.taskCanceled(claims.AppId, task) && !slices.Contains(found, task) {
+			found = append(found, task)
+		}
+	}
+	if claims.TaskId != "" {
+		check(claims.TaskId)
+	}
+	checkAgent := func(agentID string) {
+		if _, task, _, err := identity.ParseSpiffeId(agentID); err == nil {
+			check(task)
+		}
+	}
+	for _, rec := range claims.DelegChain {
+		checkAgent(rec.Agent)
+	}
+	checkAgent(claims.Sub)
+	return found
+}
+
+// taskCanceled is for canceledTasks, whose caller holds mu. An agent token issued
 // before tokens named their app has none, so nobody can say whose task it is:
 // any app's cancel of that task name stops it. Stopping too much is safer than
 // missing one, and such tokens end with their session.
