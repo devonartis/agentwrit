@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Tests — the revoked-token stories prove the revocation again (2026-12-23)
+
+- Three stories in `tests/revoked-token/` (S1, S7, S9) still expected answers from before agent tokens needed a key proof. They now show the token working with a valid proof, revoke it, and check that the revocation is what stops it.
+- `live.sh` has `up` and `down`, and `down` removes only what the test made. The broker and `awrit` are unchanged.
+
 ### Documentation — what limits a token, and what a cancel answers (2026-12-23)
 
 - The README and guides no longer say that a token is limited to one task. A token is limited by its permissions and its lifetime. [Concepts](docs/concepts.md#what-limits-a-token) says what a stolen agent token opens, with and without the agent's key.
