@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **App registrations and changes that the broker refuses are now in the audit log.** `awrit app register` leaves `app_registration_denied` and `awrit app update` leaves `app_update_denied`, with the operator, the app and the reason. Before this, a refused try, such as giving an app an operator permission, left no trace.
 - **A refused agent sign-up names the app that invited the agent.** `registration_policy_violation` now has `agent_id` `app:<app_id>`, and its detail always ends with `app_id=`. `agent_id` was empty before, and two of the refusals did not name the app anywhere.
-- More sign-up refusals are recorded the same way when the launch token is good: a missing field, and a nonce, key or signature that is not accepted.
+- More sign-up refusals are recorded the same way when the launch token is good: a missing field, and a nonce, key or signature that is not accepted. A used launch token sent with a field missing is now recorded as `launch_token_reused`.
 - `POST /v1/app/launch-tokens` now also records `launch_token_denied` for a malformed body and for an app that has no record or cannot be looked up.
 - `awrit audit events --agent-id app:<app-id>` shows these refusals for one app.
 - **Not recorded, on purpose:** sign-ups that are malformed JSON, or whose launch token the broker does not know or expired unused.

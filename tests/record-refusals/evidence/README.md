@@ -9,11 +9,11 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 72 of 72 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 72 of 72 passed | [binary.md](binary.md) |
 
 The first container run gave 70 of 71. The failing row expected a request for a new app without signing in to leave no entry; the broker already recorded that as `token_auth_failed` before this change. The story and the row were corrected, the broker was not changed.
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | R1 | Both apps and their agents work, and nothing is refused | Operator, apps, agents, outside service | PASS |
 | R2 | A refused new app is recorded with the operator, the name and the reason | Operator | PASS |

@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/record-refusals/live.py container`  
 **Expected:** every refusal by someone the broker can name leaves exactly one entry with the name, the application and the reason. A stranger's made-up sign-ups leave none. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 400 for an incomplete or wrong request, 401 for refused, 403 for not allowed and 404 for unknown.  
-Run 2026-12-23 19:44 at commit c9a28fe.
+Run 2026-12-23 20:08 at commit 0603998.
 
 ## R1 [PRECONDITION]: two apps that work
 
@@ -36,19 +36,19 @@ Run 2026-12-23 19:44 at commit c9a28fe.
 | a bad name: awrit says why | True | True | PASS |
 | a bad lifetime: awrit says why | True | True | PASS |
 | entries, one for each try | 4 | 4 | PASS |
-| an operator permission: the entry | ['app_registration_denied', 'denied', 'admin', "app=greedy-6d7eb4 created_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[read:data:* admin:revoke:*]"] | ['app_registration_denied', 'denied', 'admin', "app=greedy-6d7eb4 created_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[read:data:* admin:revoke:*]"] | PASS |
-| a malformed permission: the entry | ['app_registration_denied', 'denied', 'admin', 'app=secret-vault-6d7eb4 created_by=admin reason=invalid scope format scopes=[readdata]'] | ['app_registration_denied', 'denied', 'admin', 'app=secret-vault-6d7eb4 created_by=admin reason=invalid scope format scopes=[readdata]'] | PASS |
+| an operator permission: the entry | ['app_registration_denied', 'denied', 'admin', "app=greedy-c56cde created_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[read:data:* admin:revoke:*]"] | ['app_registration_denied', 'denied', 'admin', "app=greedy-c56cde created_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[read:data:* admin:revoke:*]"] | PASS |
+| a malformed permission: the entry | ['app_registration_denied', 'denied', 'admin', 'app=secret-vault-c56cde created_by=admin reason=invalid scope format scopes=[readdata]'] | ['app_registration_denied', 'denied', 'admin', 'app=secret-vault-c56cde created_by=admin reason=invalid scope format scopes=[readdata]'] | PASS |
 | a bad name: the entry | ['app_registration_denied', 'denied', 'admin', 'app="Bad Name outcome=success" created_by=admin reason=invalid app name'] | ['app_registration_denied', 'denied', 'admin', 'app="Bad Name outcome=success" created_by=admin reason=invalid app name'] | PASS |
-| a bad lifetime: the entry | ['app_registration_denied', 'denied', 'admin', 'app=brief-6d7eb4 created_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | ['app_registration_denied', 'denied', 'admin', 'app=brief-6d7eb4 created_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | PASS |
+| a bad lifetime: the entry | ['app_registration_denied', 'denied', 'admin', 'app=brief-c56cde created_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | ['app_registration_denied', 'denied', 'admin', 'app=brief-c56cde created_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | PASS |
 | awrit finds them by type | True | True | PASS |
 
 The entries as the operator reads them:
 
 ```
-app_registration_denied [denied] by admin: app=greedy-6d7eb4 created_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[read:data:* admin:revoke:*]
-app_registration_denied [denied] by admin: app=secret-vault-6d7eb4 created_by=admin reason=invalid scope format scopes=[readdata]
+app_registration_denied [denied] by admin: app=greedy-c56cde created_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[read:data:* admin:revoke:*]
+app_registration_denied [denied] by admin: app=secret-vault-c56cde created_by=admin reason=invalid scope format scopes=[readdata]
 app_registration_denied [denied] by admin: app="Bad Name outcome=success" created_by=admin reason=invalid app name
-app_registration_denied [denied] by admin: app=brief-6d7eb4 created_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds
+app_registration_denied [denied] by admin: app=brief-c56cde created_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds
 ```
 
 ## R3 [ACCEPTANCE]: the operator's change to an app is refused
@@ -63,18 +63,18 @@ app_registration_denied [denied] by admin: app=brief-6d7eb4 created_by=admin rea
 | a bad lifetime: awrit fails with 400 | True | True | PASS |
 | an app that does not exist: awrit fails with 404 | True | True | PASS |
 | entries, one for each try | 4 | 4 | PASS |
-| an app permission: the entry | ['app_update_denied', 'denied', 'admin', "app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[app:launch-tokens:*]"] | ['app_update_denied', 'denied', 'admin', "app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[app:launch-tokens:*]"] | PASS |
-| a malformed permission: the entry | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=invalid scope format scopes=[readdata]'] | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=invalid scope format scopes=[readdata]'] | PASS |
-| a bad lifetime: the entry | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | PASS |
+| an app permission: the entry | ['app_update_denied', 'denied', 'admin', "app_id=app-billing-c56cde-b10777 updated_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[app:launch-tokens:*]"] | ['app_update_denied', 'denied', 'admin', "app_id=app-billing-c56cde-b10777 updated_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[app:launch-tokens:*]"] | PASS |
+| a malformed permission: the entry | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-c56cde-b10777 updated_by=admin reason=invalid scope format scopes=[readdata]'] | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-c56cde-b10777 updated_by=admin reason=invalid scope format scopes=[readdata]'] | PASS |
+| a bad lifetime: the entry | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-c56cde-b10777 updated_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | ['app_update_denied', 'denied', 'admin', 'app_id=app-billing-c56cde-b10777 updated_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds'] | PASS |
 | an app that does not exist: the entry | ['app_update_denied', 'denied', 'admin', 'app_id=app-ghost-000000 updated_by=admin reason=app not found'] | ['app_update_denied', 'denied', 'admin', 'app_id=app-ghost-000000 updated_by=admin reason=app not found'] | PASS |
 | billing's limit is unchanged | ['read:data:*', 'write:data:*'] | ['read:data:*', 'write:data:*'] | PASS |
 
 The entries as the operator reads them:
 
 ```
-app_update_denied [denied] by admin: app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[app:launch-tokens:*]
-app_update_denied [denied] by admin: app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=invalid scope format scopes=[readdata]
-app_update_denied [denied] by admin: app_id=app-billing-6d7eb4-a05113 updated_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds
+app_update_denied [denied] by admin: app_id=app-billing-c56cde-b10777 updated_by=admin reason=admin and app permissions cannot be in an app's limit scopes=[app:launch-tokens:*]
+app_update_denied [denied] by admin: app_id=app-billing-c56cde-b10777 updated_by=admin reason=invalid scope format scopes=[readdata]
+app_update_denied [denied] by admin: app_id=app-billing-c56cde-b10777 updated_by=admin reason=token_ttl 5 is not between 60 and 86400 seconds
 app_update_denied [denied] by admin: app_id=app-ghost-000000 updated_by=admin reason=app not found
 ```
 
@@ -93,33 +93,33 @@ app_update_denied [denied] by admin: app_id=app-ghost-000000 updated_by=admin re
 | a key of the wrong size: refused | 401 | 401 | PASS |
 | a wrong signature: refused | 401 | 401 | PASS |
 | entries, one for each try | 7 | 7 | PASS |
-| too much access: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'scope violation: requested [write:data:x] exceeds allowed [read:data:*] app_id=app-billing-6d7eb4-a05113'] | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'scope violation: requested [write:data:x] exceeds allowed [read:data:*] app_id=app-billing-6d7eb4-a05113'] | PASS |
-| too much access: the task | task-6d7eb4 | task-6d7eb4 | PASS |
-| an operator permission: the entry | ['registration_policy_violation', 'denied', 'app:app-shipping-6d7eb4-453a38', 'scope violation: requested [admin:revoke:*] exceeds allowed [read:data:*] app_id=app-shipping-6d7eb4-453a38'] | ['registration_policy_violation', 'denied', 'app:app-shipping-6d7eb4-453a38', 'scope violation: requested [admin:revoke:*] exceeds allowed [read:data:*] app_id=app-shipping-6d7eb4-453a38'] | PASS |
-| an operator permission: the task | task-6d7eb4 | task-6d7eb4 | PASS |
-| another task's name: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'agent sent an orch_id or task_id that differs from the launch token app_id=app-billing-6d7eb4-a05113'] | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'agent sent an orch_id or task_id that differs from the launch token app_id=app-billing-6d7eb4-a05113'] | PASS |
-| another task's name: the task | task-6d7eb4 | task-6d7eb4 | PASS |
-| a missing field: the entry | ['registration_policy_violation', 'denied', 'app:app-shipping-6d7eb4-453a38', 'required field missing app_id=app-shipping-6d7eb4-453a38'] | ['registration_policy_violation', 'denied', 'app:app-shipping-6d7eb4-453a38', 'required field missing app_id=app-shipping-6d7eb4-453a38'] | PASS |
-| a missing field: the task | task-6d7eb4 | task-6d7eb4 | PASS |
-| a made-up nonce: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'nonce not accepted app_id=app-billing-6d7eb4-a05113'] | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'nonce not accepted app_id=app-billing-6d7eb4-a05113'] | PASS |
-| a made-up nonce: the task | task-6d7eb4 | task-6d7eb4 | PASS |
-| a key of the wrong size: the entry | ['registration_policy_violation', 'denied', 'app:app-shipping-6d7eb4-453a38', 'public key not accepted app_id=app-shipping-6d7eb4-453a38'] | ['registration_policy_violation', 'denied', 'app:app-shipping-6d7eb4-453a38', 'public key not accepted app_id=app-shipping-6d7eb4-453a38'] | PASS |
-| a key of the wrong size: the task | task-6d7eb4 | task-6d7eb4 | PASS |
-| a wrong signature: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'signature not accepted app_id=app-billing-6d7eb4-a05113'] | ['registration_policy_violation', 'denied', 'app:app-billing-6d7eb4-a05113', 'signature not accepted app_id=app-billing-6d7eb4-a05113'] | PASS |
-| a wrong signature: the task | task-6d7eb4 | task-6d7eb4 | PASS |
-| the operator asks for billing's refusals | [4, {'app:app-billing-6d7eb4-a05113'}] | [4, {'app:app-billing-6d7eb4-a05113'}] | PASS |
-| the operator asks for shipping's refusals | [3, {'app:app-shipping-6d7eb4-453a38'}] | [3, {'app:app-shipping-6d7eb4-453a38'}] | PASS |
+| too much access: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'scope violation: requested [write:data:x] exceeds allowed [read:data:*] app_id=app-billing-c56cde-b10777'] | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'scope violation: requested [write:data:x] exceeds allowed [read:data:*] app_id=app-billing-c56cde-b10777'] | PASS |
+| too much access: the task | task-c56cde | task-c56cde | PASS |
+| an operator permission: the entry | ['registration_policy_violation', 'denied', 'app:app-shipping-c56cde-ccf4d3', 'scope violation: requested [admin:revoke:*] exceeds allowed [read:data:*] app_id=app-shipping-c56cde-ccf4d3'] | ['registration_policy_violation', 'denied', 'app:app-shipping-c56cde-ccf4d3', 'scope violation: requested [admin:revoke:*] exceeds allowed [read:data:*] app_id=app-shipping-c56cde-ccf4d3'] | PASS |
+| an operator permission: the task | task-c56cde | task-c56cde | PASS |
+| another task's name: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'agent sent an orch_id or task_id that differs from the launch token app_id=app-billing-c56cde-b10777'] | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'agent sent an orch_id or task_id that differs from the launch token app_id=app-billing-c56cde-b10777'] | PASS |
+| another task's name: the task | task-c56cde | task-c56cde | PASS |
+| a missing field: the entry | ['registration_policy_violation', 'denied', 'app:app-shipping-c56cde-ccf4d3', 'required field missing app_id=app-shipping-c56cde-ccf4d3'] | ['registration_policy_violation', 'denied', 'app:app-shipping-c56cde-ccf4d3', 'required field missing app_id=app-shipping-c56cde-ccf4d3'] | PASS |
+| a missing field: the task | task-c56cde | task-c56cde | PASS |
+| a made-up nonce: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'nonce not accepted app_id=app-billing-c56cde-b10777'] | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'nonce not accepted app_id=app-billing-c56cde-b10777'] | PASS |
+| a made-up nonce: the task | task-c56cde | task-c56cde | PASS |
+| a key of the wrong size: the entry | ['registration_policy_violation', 'denied', 'app:app-shipping-c56cde-ccf4d3', 'public key not accepted app_id=app-shipping-c56cde-ccf4d3'] | ['registration_policy_violation', 'denied', 'app:app-shipping-c56cde-ccf4d3', 'public key not accepted app_id=app-shipping-c56cde-ccf4d3'] | PASS |
+| a key of the wrong size: the task | task-c56cde | task-c56cde | PASS |
+| a wrong signature: the entry | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'signature not accepted app_id=app-billing-c56cde-b10777'] | ['registration_policy_violation', 'denied', 'app:app-billing-c56cde-b10777', 'signature not accepted app_id=app-billing-c56cde-b10777'] | PASS |
+| a wrong signature: the task | task-c56cde | task-c56cde | PASS |
+| the operator asks for billing's refusals | [4, {'app:app-billing-c56cde-b10777'}] | [4, {'app:app-billing-c56cde-b10777'}] | PASS |
+| the operator asks for shipping's refusals | [3, {'app:app-shipping-c56cde-ccf4d3'}] | [3, {'app:app-shipping-c56cde-ccf4d3'}] | PASS |
 
 The entries as the operator reads them:
 
 ```
-registration_policy_violation [denied] by app:app-billing-6d7eb4-a05113: scope violation: requested [write:data:x] exceeds allowed [read:data:*] app_id=app-billing-6d7eb4-a05113
-registration_policy_violation [denied] by app:app-shipping-6d7eb4-453a38: scope violation: requested [admin:revoke:*] exceeds allowed [read:data:*] app_id=app-shipping-6d7eb4-453a38
-registration_policy_violation [denied] by app:app-billing-6d7eb4-a05113: agent sent an orch_id or task_id that differs from the launch token app_id=app-billing-6d7eb4-a05113
-registration_policy_violation [denied] by app:app-shipping-6d7eb4-453a38: required field missing app_id=app-shipping-6d7eb4-453a38
-registration_policy_violation [denied] by app:app-billing-6d7eb4-a05113: nonce not accepted app_id=app-billing-6d7eb4-a05113
-registration_policy_violation [denied] by app:app-shipping-6d7eb4-453a38: public key not accepted app_id=app-shipping-6d7eb4-453a38
-registration_policy_violation [denied] by app:app-billing-6d7eb4-a05113: signature not accepted app_id=app-billing-6d7eb4-a05113
+registration_policy_violation [denied] by app:app-billing-c56cde-b10777: scope violation: requested [write:data:x] exceeds allowed [read:data:*] app_id=app-billing-c56cde-b10777
+registration_policy_violation [denied] by app:app-shipping-c56cde-ccf4d3: scope violation: requested [admin:revoke:*] exceeds allowed [read:data:*] app_id=app-shipping-c56cde-ccf4d3
+registration_policy_violation [denied] by app:app-billing-c56cde-b10777: agent sent an orch_id or task_id that differs from the launch token app_id=app-billing-c56cde-b10777
+registration_policy_violation [denied] by app:app-shipping-c56cde-ccf4d3: required field missing app_id=app-shipping-c56cde-ccf4d3
+registration_policy_violation [denied] by app:app-billing-c56cde-b10777: nonce not accepted app_id=app-billing-c56cde-b10777
+registration_policy_violation [denied] by app:app-shipping-c56cde-ccf4d3: public key not accepted app_id=app-shipping-c56cde-ccf4d3
+registration_policy_violation [denied] by app:app-billing-c56cde-b10777: signature not accepted app_id=app-billing-c56cde-b10777
 ```
 
 ## R5 [ACCEPTANCE]: the invitation still works
@@ -143,14 +143,14 @@ registration_policy_violation [denied] by app:app-billing-6d7eb4-a05113: signatu
 | a broken request: the answer is unchanged | [400, 'malformed JSON body'] | [400, 'malformed JSON body'] | PASS |
 | an app without a record: the answer is unchanged | [403, 'app not found'] | [403, 'app not found'] | PASS |
 | entries, one for each try | 2 | 2 | PASS |
-| a broken request: the entry | ['launch_token_denied', 'denied', 'app:app-billing-6d7eb4-a05113', 'launch token denied for caller=app:app-billing-6d7eb4-a05113 reason=malformed JSON body'] | ['launch_token_denied', 'denied', 'app:app-billing-6d7eb4-a05113', 'launch token denied for caller=app:app-billing-6d7eb4-a05113 reason=malformed JSON body'] | PASS |
-| an app without a record: the entry | ['launch_token_denied', 'denied', 'app:app-lost-6d7eb4-183a2d', 'launch token denied for caller=app:app-lost-6d7eb4-183a2d reason=app not found'] | ['launch_token_denied', 'denied', 'app:app-lost-6d7eb4-183a2d', 'launch token denied for caller=app:app-lost-6d7eb4-183a2d reason=app not found'] | PASS |
+| a broken request: the entry | ['launch_token_denied', 'denied', 'app:app-billing-c56cde-b10777', 'launch token denied for caller=app:app-billing-c56cde-b10777 reason=malformed JSON body'] | ['launch_token_denied', 'denied', 'app:app-billing-c56cde-b10777', 'launch token denied for caller=app:app-billing-c56cde-b10777 reason=malformed JSON body'] | PASS |
+| an app without a record: the entry | ['launch_token_denied', 'denied', 'app:app-lost-c56cde-0f7e11', 'launch token denied for caller=app:app-lost-c56cde-0f7e11 reason=app not found'] | ['launch_token_denied', 'denied', 'app:app-lost-c56cde-0f7e11', 'launch token denied for caller=app:app-lost-c56cde-0f7e11 reason=app not found'] | PASS |
 
 The entries as the operator reads them:
 
 ```
-launch_token_denied [denied] by app:app-billing-6d7eb4-a05113: launch token denied for caller=app:app-billing-6d7eb4-a05113 reason=malformed JSON body
-launch_token_denied [denied] by app:app-lost-6d7eb4-183a2d: launch token denied for caller=app:app-lost-6d7eb4-183a2d reason=app not found
+launch_token_denied [denied] by app:app-billing-c56cde-b10777: launch token denied for caller=app:app-billing-c56cde-b10777 reason=malformed JSON body
+launch_token_denied [denied] by app:app-lost-c56cde-0f7e11: launch token denied for caller=app:app-lost-c56cde-0f7e11 reason=app not found
 ```
 
 ## R7 [ACCEPTANCE]: a stranger's made-up sign-ups leave no entry
