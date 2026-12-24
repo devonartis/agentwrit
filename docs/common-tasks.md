@@ -1908,6 +1908,8 @@ except requests.exceptions.RequestException as e:
     print(f"Query failed: {e}")
 
 # Example 6: Verify hash chain integrity
+# NOTE: this example does not compute the hash the broker saves, so it reports a
+# mismatch on a good log. The exact rule is in concepts.md, Component 5.
 def verify_hash_chain(events):
     """Verify that the audit trail hash chain is intact."""
     import hashlib
@@ -1964,7 +1966,7 @@ except Exception as e:
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
-**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute `SHA256(prev_hash | id | timestamp | event_type | agent_id | task_id | orch_id | detail)` for each event and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
+**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute the hash of each event as described in [Concepts](concepts.md#component-5-immutable-audit-logging) and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
 
 **If audit query fails:**
 
