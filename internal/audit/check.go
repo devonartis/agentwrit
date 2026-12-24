@@ -92,8 +92,10 @@ func walk(events []AuditEvent) walkResult {
 // Why: the old rule does not mark where a field ends, so an old entry's own hash
 // cannot show every change to it. The seal holds a SHA-256 over one line for
 // each entry before it, "<hash under the new rule> <saved hash>\n". From then on
-// any change to those entries, or a removal, can be found. It says nothing about
-// changes made before it was written.
+// a change to those entries, or a removal, no longer fits the seal. Somebody who
+// can write to the database file and also recomputes the seal and every later
+// hash is not found: the hashes need no key. The seal says nothing about changes
+// made before it was written.
 //
 // It covers every entry, not only the old ones, so that removing a new entry in
 // front of an old one is not taken for a gap an earlier release left.
