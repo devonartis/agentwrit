@@ -264,6 +264,7 @@ awrit init                                         # Generate broker config
 awrit app register --name my-pipeline --scopes "read:data:*"  # Register an app
 awrit revoke --level agent --target <agent-id>     # Revoke an agent, and what it handed on
 awrit audit events --outcome denied --limit 20     # Query audit trail
+awrit audit export > audit.json                    # Whole log, to be checked by somebody else
 ```
 
 **Full CLI reference:** [awrit commands & flags →](docs/awrit-reference.md)

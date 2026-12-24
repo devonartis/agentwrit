@@ -176,6 +176,33 @@ awrit audit events --limit 100 --offset 100
 
 ---
 
+### audit export
+
+**Synopsis:**
+```
+awrit audit export > audit.json
+```
+
+**Description:**
+
+Write the whole audit log to standard output as one JSON document, so that somebody else can [check it](common-tasks.md#check-the-audit-log-from-outside) or keep it. It has the shape of the `audit events --json` output, with every event, one per line, and `total` and `limit` set to their number.
+
+It signs in once and reads all pages. A very large export that takes longer than the operator token lasts signs in again. Events recorded after it started are left out, so the log can be exported while agents work. Its own sign-in is in it.
+
+It takes no filters, because a filtered log cannot be checked. `--json` changes nothing.
+
+**If it fails halfway,** it says so on standard error and exits with 1. What it wrote until then is not a complete JSON document. When a script replaces an older copy, write to another file first:
+
+```bash
+awrit audit export > audit.json.new && mv audit.json.new audit.json
+```
+
+**API Endpoint:**
+
+`GET /v1/audit/events?limit=1000&offset=...`, once for every 1000 events
+
+---
+
 ### token release
 
 **Synopsis:**
@@ -838,9 +865,9 @@ Use `--json`: the table cuts the detail at 60 characters. One request returns at
 
 4. **Export audit data for external analysis:**
    ```bash
-   awrit audit events --limit 1000 --json > audit_export.json
+   awrit audit export > audit_export.json
    ```
-   Process the JSON with external tools (jq, Python, etc.) for further analysis.
+   Process the JSON with external tools (jq, Python, etc.) for further analysis. `awrit audit events` returns at most 1000 events.
 
 ---
 
@@ -1012,7 +1039,7 @@ awrit audit events --json | jq -r '.events[] | [.id, .timestamp, .event_type, .a
 ### Audit Trail
 
 1. **Review audit events regularly** for suspicious patterns (failed auth, unusual revocations).
-2. **Export and archive audit logs** for compliance and forensic analysis.
+2. **Export and archive audit logs** for compliance and forensic analysis, with [`awrit audit export`](#audit-export). Have somebody else [check the export](common-tasks.md#check-the-audit-log-from-outside) and keep the last line of the result.
 3. **Set up alerts** for high-risk events (e.g., mass revocations, failed auth attempts).
 4. **Correlate awrit operations** with application logs to understand impact.
 
@@ -1108,8 +1135,10 @@ A: No. Admin operations (audit, revoke, app management) require authentication. 
 
 A: Use cron or systemd timer to run:
    ```bash
-   awrit audit events --limit 10000 --json > "/backups/audit-$(date +%Y-%m-%d).json"
+   f="/backups/audit-$(date +%Y-%m-%d).json"
+   awrit audit export > "$f.new" && mv "$f.new" "$f"
    ```
+   A file that still ends in `.new` is from an export that failed.
 
 ---
 

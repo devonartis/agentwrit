@@ -245,6 +245,34 @@ func TestQuery_DefaultLimitIs100(t *testing.T) {
 	}
 }
 
+// An export reads a large log page by page. Copying the whole log for each page
+// would take gigabytes and hold up new entries.
+func TestQuery_PageWithoutAFilterDoesNotCopyTheLog(t *testing.T) {
+	al := NewAuditLog(nil)
+	for range 20_000 {
+		al.Record(EventTokenIssued, "a", "t", "o", "event")
+	}
+	page := QueryFilters{Offset: 10_000, Limit: 10}
+	if n := testing.AllocsPerRun(20, func() { al.Query(page) }); n > 1 {
+		t.Errorf("%v allocations for a page of 10, want 1", n)
+	}
+
+	events, total := al.Query(page)
+	if total != 20_000 || len(events) != 10 || events[0].ID != "evt-010001" || events[9].ID != "evt-010010" {
+		t.Errorf("total %d, %d events", total, len(events))
+	}
+	events[0].Detail = "changed by the caller"
+	if again, _ := al.Query(page); again[0].Detail != "event" {
+		t.Error("a caller can change the log through a page")
+	}
+}
+
+func TestQuery_PageOfAnEmptyLog(t *testing.T) {
+	if events, total := NewAuditLog(nil).Query(QueryFilters{}); events != nil || total != 0 {
+		t.Errorf("events %v, total %d", events, total)
+	}
+}
+
 func TestQuery_LimitCappedAt1000(t *testing.T) {
 	al := NewAuditLog(nil)
 	// We'll just check the cap logic with a smaller set.

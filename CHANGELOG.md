@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — somebody outside can check the audit log (2026-12-23)
+
+- **The recipe in the docs was wrong.** Anyone who followed it got a mismatch on a log nobody had changed, and the Python example stopped with an error at the first event. If you built a check from `docs/common-tasks.md`, replace it.
+- New command `awrit audit export`: the whole audit log as one JSON document, with one sign-in. If it fails halfway, the exit code is 1 and the output is not a complete document.
+- New script `scripts/check_audit_log.py`: checks an exported log without access to the broker. It needs only Python 3.9 or later. Exit code 0 means no problems, 1 problems, 2 that the file cannot be checked.
+- Keep the last line the script prints, and give it to the next check with `--seen`. That finds a log that was rewritten or cut off, which nothing in the log alone can show. `docs/concepts.md` lists what cannot be found at all.
+- `docs/common-tasks.md` also gives the rules in words, for a check of your own.
+- The nightly backup in `docs/awrit-reference.md` saved only the oldest 1000 events. It now uses `awrit audit export`.
+- `GET /v1/audit/events` without filters no longer copies the whole log in memory for each page. Its answers are the same.
+
 ### Security — the broker checks its audit log at every start (2026-12-23)
 
 - At every start, before it serves, the broker goes through the whole saved audit log and checks that no event was changed or removed. Before this, it showed whatever was in the database file as true.

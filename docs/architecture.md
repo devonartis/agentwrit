@@ -78,6 +78,7 @@ agentwrit/
 |   |   |-- apps.go              # app register / list
 |   |   |-- revoke.go            # revoke --level --target
 |   |   |-- audit.go             # audit events with filters
+|   |   |-- audit_export.go      # the whole audit log as one JSON document
 |   |   |-- token.go              # token release command
 |   |   +-- output.go            # Table and JSON output helpers
 |-- internal/

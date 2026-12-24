@@ -762,9 +762,10 @@ If it lists events from the time you ran v1.0.0, that is the likely cause. It is
    docker compose cp broker:/data/data.db ./audit-evidence.db
    ```
 
-2. **Compare it with what you kept.** The broker writes the last event's `last_id` and `last_hash` to its log at every start and clean stop. Take such a line from a copy of the broker log on another machine, or from a backup, and look that event up in the audit log. If its hash is different or the event is gone, the log was rewritten or cut off. If it is the same, `bad_seals` is 0 and no problem is named at or before it, the log up to that event is as it was.
-3. **Find out who could write to the file.** It also holds your apps and revocations, so check those too: `awrit app list`, and repeat any revocation you are not sure of.
-4. **Start a new log.** The broker stays `degraded` as long as the damaged events are there, and there is no command to accept them. With the broker stopped and the copy safe, remove the events. Apps and revocations stay:
+2. **List every problem.** The broker log names only the first five events. Start the broker again and check an export, which names them all: [Check the Audit Log From Outside](common-tasks.md#check-the-audit-log-from-outside).
+3. **Compare it with what you kept.** The broker writes the last event's `last_id` and `last_hash` to its log at every start and clean stop. Take such a line from a copy of the broker log on another machine, or from a backup, and look that event up in the audit log. If its hash is different or the event is gone, the log was rewritten or cut off. If it is the same, `bad_seals` is 0 and no problem is named at or before it, the log up to that event is as it was.
+4. **Find out who could write to the file.** It also holds your apps and revocations, so check those too: `awrit app list`, and repeat any revocation you are not sure of.
+5. **Start a new log.** The broker stays `degraded` as long as the damaged events are there, and there is no command to accept them. With the broker stopped and the copy safe, remove the events. Apps and revocations stay:
 
    ```bash
    docker compose run --rm --no-deps --entrypoint sqlite3 broker /data/data.db "DELETE FROM audit_events"

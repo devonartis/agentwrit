@@ -354,7 +354,9 @@ The hashes need no key, so anyone can check them, and anyone can compute them:
 - Changes made before the log was sealed cannot be proven.
 - A broker that is itself taken over can write or answer what it likes.
 
-To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash. At the log level `quiet` this line is not written.
+To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash; the script below does it with `--seen`. At the log level `quiet` this line is not written.
+
+**Checking the log from outside.** Somebody who does not trust the broker can check an exported log with a short script, or with a program of their own that follows the rules above. [Common Tasks](common-tasks.md#check-the-audit-log-from-outside) has the steps.
 
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256

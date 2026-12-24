@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"time"
 )
 
 // defaultHTTPClient returns the shared HTTP client for all awrit requests.
@@ -22,7 +23,10 @@ type client struct {
 	baseURL string
 	secret  string
 	token   string
-	http    *http.Client
+	// signInAgain is when a command that sends many requests should drop token
+	// and sign in again: after three quarters of its life. See awrit audit export.
+	signInAgain time.Time
+	http        *http.Client
 }
 
 // newClient constructs a client from the AACTL_BROKER_URL and AACTL_ADMIN_SECRET
@@ -71,11 +75,13 @@ func (c *client) authenticate() error {
 
 	var result struct {
 		AccessToken string `json:"access_token"`
+		ExpiresIn   int    `json:"expires_in"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return fmt.Errorf("decode auth response: %w", err)
 	}
 	c.token = result.AccessToken
+	c.signInAgain = time.Now().Add(time.Duration(result.ExpiresIn) * time.Second * 3 / 4)
 	return nil
 }
 

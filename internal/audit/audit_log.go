@@ -24,6 +24,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -342,28 +343,13 @@ func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
-	var matched []AuditEvent
-
-	for _, evt := range a.events {
-		if filters.AgentID != "" && evt.AgentID != filters.AgentID {
-			continue
-		}
-		if filters.TaskID != "" && evt.TaskID != filters.TaskID {
-			continue
-		}
-		if filters.EventType != "" && evt.EventType != filters.EventType {
-			continue
-		}
-		if filters.Outcome != "" && evt.Outcome != filters.Outcome {
-			continue
-		}
-		if filters.Since != nil && evt.Timestamp.Before(*filters.Since) {
-			continue
-		}
-		if filters.Until != nil && evt.Timestamp.After(*filters.Until) {
-			continue
-		}
-		matched = append(matched, evt)
+	// Without a filter the page is taken straight from the log. An export asks for
+	// every page of it, and copying the whole log each time would hold up Record.
+	filter := filters
+	filter.Limit, filter.Offset = 0, 0
+	matched := a.events
+	if filter != (QueryFilters{}) {
+		matched = a.matching(filters)
 	}
 
 	total := len(matched)
@@ -387,8 +373,39 @@ func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
 	if len(matched) > limit {
 		matched = matched[:limit]
 	}
+	if len(matched) == 0 {
+		return nil, total
+	}
 
-	return matched, total
+	// A copy, so that a caller cannot reach the log itself.
+	return slices.Clone(matched), total
+}
+
+// matching returns the events that fit the filters. The caller holds mu.
+func (a *AuditLog) matching(filters QueryFilters) []AuditEvent {
+	var matched []AuditEvent
+	for _, evt := range a.events {
+		if filters.AgentID != "" && evt.AgentID != filters.AgentID {
+			continue
+		}
+		if filters.TaskID != "" && evt.TaskID != filters.TaskID {
+			continue
+		}
+		if filters.EventType != "" && evt.EventType != filters.EventType {
+			continue
+		}
+		if filters.Outcome != "" && evt.Outcome != filters.Outcome {
+			continue
+		}
+		if filters.Since != nil && evt.Timestamp.Before(*filters.Since) {
+			continue
+		}
+		if filters.Until != nil && evt.Timestamp.After(*filters.Until) {
+			continue
+		}
+		matched = append(matched, evt)
+	}
+	return matched
 }
 
 // Events returns a copy of all audit events in insertion order. This

@@ -26,6 +26,7 @@ Step-by-step instructions for AgentWrit workflows, organized by role.
 | List Apps (awrit) | `awrit app list` | Operator | CLI |
 | Revoke Tokens (awrit) | `awrit revoke --level <level> --target <target>` (`--app <app-id>` for a task) | Operator | CLI |
 | Query Audit Trail (awrit) | `awrit audit events [--filters]` | Operator | CLI |
+| Export the Audit Log (awrit) | `awrit audit export` | Operator | CLI |
 
 ---
 
@@ -1799,16 +1800,13 @@ curl -s "http://localhost:8080/v1/audit/events?limit=50&offset=100" \
 {
   "events": [
     {
-      "id": "event-001",
+      "id": "evt-000001",
       "timestamp": "2026-02-15T11:00:00Z",
       "event_type": "token_issued",
       "agent_id": "spiffe://agentwrit.local/agent/orch/task/instance",
       "task_id": "task-001",
       "orch_id": "orch-001",
-      "detail": {
-        "scope": ["read:data:*"],
-        "ttl": 300
-      },
+      "detail": "token issued for agent=spiffe://agentwrit.local/agent/orch/task/instance",
       "hash": "a1b2c3d4...",
       "prev_hash": "0000000..."
     }
@@ -1843,7 +1841,7 @@ try:
     result = query_audit_trail(BROKER, admin_token="<admin_token>")
     print(f"Total events: {result['total']}")
     for event in result["events"]:
-        print(f"  {event['timestamp']} {event['event_type']}: {event['agent_id']}")
+        print(f"  {event['timestamp']} {event['event_type']}: {event.get('agent_id', '-')}")
 except requests.exceptions.RequestException as e:
     print(f"Query failed: {e}")
 
@@ -1907,33 +1905,6 @@ try:
     print(f"Retrieved all {len(all_events)} events")
 except requests.exceptions.RequestException as e:
     print(f"Query failed: {e}")
-
-# Example 6: Verify hash chain integrity
-# NOTE: this example does not compute the hash the broker saves, so it reports a
-# mismatch on a good log. The exact rule is in concepts.md, Component 5.
-def verify_hash_chain(events):
-    """Verify that the audit trail hash chain is intact."""
-    import hashlib
-
-    for i, event in enumerate(events):
-        # Re-compute hash: SHA256(prev_hash | event_data)
-        prev_hash = event.get("prev_hash", "")
-
-        event_data = f"{event['id']}|{event['timestamp']}|{event['event_type']}|{event['agent_id']}|{event['task_id']}|{event['orch_id']}|{json.dumps(event['detail'])}"
-        computed_hash = hashlib.sha256((prev_hash + event_data).encode()).hexdigest()
-
-        if computed_hash != event["hash"]:
-            print(f"✗ Hash mismatch at event {i}: expected {event['hash']}, got {computed_hash}")
-            return False
-
-    print("✓ Hash chain verified")
-    return True
-
-try:
-    result = query_audit_trail(BROKER, admin_token="<admin_token>", limit=50)
-    verify_hash_chain(result["events"])
-except Exception as e:
-    print(f"Verification failed: {e}")
 ```
 
 **Available filter parameters:**
@@ -1964,7 +1935,7 @@ except Exception as e:
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
-**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute the hash of each event as described in [Concepts](concepts.md#component-5-tamper-evident-audit-logging) and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
+A field that has no value is left out, so not every event has an `agent_id`. To check that no event was changed or removed, see [Check the Audit Log From Outside](#check-the-audit-log-from-outside).
 
 **If audit query fails:**
 
@@ -1973,6 +1944,62 @@ except Exception as e:
 | 400 | Invalid filter parameters | Check date format (RFC 3339), numeric limits, and enum values |
 | 401 | Admin token invalid | Re-authenticate and get a fresh admin token |
 | 500 | Audit database error | Check broker logs; may be transient |
+
+---
+
+### Check the Audit Log From Outside
+
+Anyone can check that the audit log is complete and unchanged, without access to the broker and without trusting it. It takes an exported log and a short script, [`scripts/check_audit_log.py`](../scripts/check_audit_log.py). The script needs Python 3.9 or later and nothing else.
+
+1. **The operator exports the log.** This signs in once and writes every event into one file:
+
+   ```bash
+   awrit audit export > audit.json
+   ```
+
+   Go on only if the command succeeded. After a failure the file is not complete, and the script refuses it. Export while `audit_unsaved_events` in `GET /v1/health` is 0: events that are not saved yet are lost if the broker stops, and other events then get their ids.
+
+2. **The auditor checks the file:**
+
+   ```bash
+   python3 check_audit_log.py audit.json
+   ```
+
+   ```
+   1204 entries, 310 under the old rule, 0 old gaps, 0 problems
+   last: evt-001204=3f0c...
+   ```
+
+3. **The auditor keeps the `last:` line** where nobody with access to the broker's server can change it, and gives it to the next check:
+
+   ```bash
+   python3 check_audit_log.py --seen evt-001204=3f0c... audit.json
+   ```
+
+   Only this finds a log that was rewritten with every later hash computed again, or cut off at the end. Without `--seen` such a log has no problems. The broker writes the same id and hash to its own log at every start and clean stop, so a copy of that line on another machine works too.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No problems |
+| 1 | Problems. Each has a line that starts with `PROBLEM:`. See [what to do](troubleshooting.md#the-saved-audit-log-does-not-check-out) |
+| 2 | The file cannot be checked, and nothing is said about the log. The reason is on standard error |
+
+**Only the whole log can be checked.** In a filtered search (`awrit audit events --agent-id ...`) most events do not follow the one before them, so it looks like a log with events removed. The script often recognizes this and exits with 2, but a search with `--since` looks exactly like a log whose beginning was removed, and exits with 1.
+
+**Lines that start with `note:` are not problems.** An event from an early version can have a gap before it, because those versions lost an event when a save failed. An event that holds a byte that is not text cannot be checked by its own hash; the seal covers it.
+
+**What a result of 0 does not show** is listed under [what the chain does not show](concepts.md#what-the-chain-does-not-show). It says nothing about changes made before the log was sealed, or about a broker that is itself taken over.
+
+A log of a million events needs about 2.5 GB of memory to check.
+
+**To write your own check,** go through the events in the order of the file. Do not sort them.
+
+1. **Compute the event's new hash.** Take the text `agentwrit-audit-v2` and a line feed. Add one line `<name>:<length>:<value>` and a line feed for each field of the event except `hash`, sorted by name. Leave out fields that are empty or 0. The length is the number of bytes in UTF-8. The hash is the SHA-256 of that text in lowercase hex.
+2. **If it is not the event's `hash`, compute the old one.** Join these 13 values with `|`: `prev_hash`, `id`, `timestamp`, `event_type`, `agent_id`, `task_id`, `orch_id`, `detail`, `resource`, `outcome`, `deleg_depth`, `deleg_chain_hash`, `bytes_transferred`. A missing text is empty, a missing number is 0. This rule counts only if `prev_hash` is 64 lowercase hex digits. If neither hash fits, the event was changed.
+3. **Compare `prev_hash` with the `hash` of the event before it,** or with 64 zeros for the first one. If they differ, an event was removed or replaced. For an event under the old rule it can also be a gap an early version left.
+4. **Check each `audit_log_sealed` event under the new rule.** Its detail ends with `sha256=<hash>`. That is the SHA-256 of one line for each event before it: the event's new hash from step 1, a space, its saved `hash`, and a line feed. If it does not fit, an event before the seal was changed, removed or added. Every event under the old rule needs a seal after it that fits.
+
+An event with the character `U+FFFD` that fits neither rule, and has a seal after it that fits, may be an early one that holds a byte that is not text. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) explains this and gives an example to test your program with.
 
 ---
 

@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: LicenseRef-PolyForm-Internal-Use-1.0.0
+
+package audit
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// scripts/check_audit_log.py is the outsider's check. It shares no code with
+// walk, so these tests are what keeps the two from giving different verdicts.
+
+// runScript runs the script on a file with the given content. -I and -S leave
+// only Python's own library, which is what the docs promise.
+func runScript(t *testing.T, content []byte, args ...string) (exit int, stdout, stderr string) {
+	t.Helper()
+	script, err := filepath.Abs("../../scripts/check_audit_log.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "audit.json")
+	if err := os.WriteFile(file, content, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	python := []string{"python3"}
+	if _, err := exec.LookPath("uv"); err == nil {
+		python = []string{"uv", "run", "--no-project", "python"}
+	} else if _, err := exec.LookPath("python3"); err != nil {
+		if os.Getenv("CI") != "" {
+			t.Fatal("this test needs Python 3")
+		}
+		t.Skip("this test needs Python 3")
+	}
+	argv := append(append(python, "-I", "-S", script), args...)
+	cmd := exec.Command(argv[0], append(argv[1:], file)...)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("run the script: %v", err)
+		}
+	}
+	if strings.Contains(errOut.String(), "Traceback") {
+		t.Fatalf("the script crashed: %s", errOut.String())
+	}
+	return cmd.ProcessState.ExitCode(), out.String(), errOut.String()
+}
+
+// exported is what awrit audit export writes for these entries.
+func exported(t *testing.T, events []AuditEvent) []byte {
+	t.Helper()
+	if events == nil {
+		events = []AuditEvent{}
+	}
+	doc, err := json.Marshal(map[string]any{"events": events, "total": len(events), "offset": 0, "limit": len(events)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return doc
+}
+
+// appendOld continues a log as an earlier release would, with these details.
+func appendOld(events []AuditEvent, details ...string) []AuditEvent {
+	out := append([]AuditEvent(nil), events...)
+	for _, d := range details {
+		out = earlierRelease(out, 1)
+		e := &out[len(out)-1]
+		e.Detail = d
+		e.DelegDepth = len(out) % 3
+		e.Hash = oldHash(*e)
+	}
+	return out
+}
+
+var oddText = []string{
+	"plain", "", "a|b | c", "naïve 日本 \U0001F600", "line\nPROBLEM: evt-000001\ttab\x00\x1b[2J", `quote " \ </script> &`,
+	"agentwrit-audit-v2\nid:1:x", "a real \ufffd that was typed", "\u2028\u2029\u007f\u0085",
+}
+
+const badByteEntry = 9 // index in mixedLog of the entry that is not valid UTF-8
+
+// mixedLog is a log three versions wrote: old entries with a gap and a byte
+// that is not text, a seal, new entries, old ones again, a second seal, new ones.
+func mixedLog(t *testing.T) []AuditEvent {
+	t.Helper()
+	log := appendOld(nil, append(append([]string(nil), oddText...), "bad\xffbyte", "after", "lost", "last old one")...)
+	log = without(log, 11)
+	al, g := start(log)
+	for i, d := range oddText {
+		al.Record(EventTokenIssued, "agent", "task | x", d, d, WithDelegDepth(i), WithBytesTransferred(1<<62+int64(i)), WithResource(d))
+	}
+	al, g = start(appendOld(g.saved, "back to the earlier release", "x|y"))
+	record(al, 4)
+	wantNoProblems(t, g.saved)
+	if got := g.saved[badByteEntry].Detail; got != "bad\xffbyte" {
+		t.Fatalf("entry %d is %q", badByteEntry, got)
+	}
+	return g.saved
+}
+
+func TestOutsideCheck_SameVerdictAsTheBroker(t *testing.T) {
+	log := mixedLog(t)
+	at := func(eventType string) int {
+		for i, e := range log {
+			if e.EventType == eventType {
+				return i
+			}
+		}
+		t.Fatalf("no %s", eventType)
+		return 0
+	}
+	seal := at(EventLogSealed)
+	newer := seal + 3
+	edit := func(i int, change func(*AuditEvent)) []AuditEvent {
+		out := append([]AuditEvent(nil), log...)
+		change(&out[i])
+		return out
+	}
+	rename := func(id string) []AuditEvent { return edit(len(log)-1, func(e *AuditEvent) { e.ID = id }) }
+
+	tests := []struct {
+		name    string
+		saved   []AuditEvent
+		changed bool
+	}{
+		{"empty", nil, false},
+		{"three versions", log, false},
+		{"only old entries", earlierRelease(nil, 5), false},
+		{"old entries with more gaps than links", without(without(earlierRelease(nil, 5), 1), 2), false},
+		{"first old entries never saved", earlierRelease(nil, 5)[2:], false},
+		{"new entry edited", edit(newer, func(e *AuditEvent) { e.AgentID = "somebody else" }), true},
+		{"new entry removed", without(log, newer), true},
+		{"new entry edited, hash of the old kind", edit(newer, func(e *AuditEvent) { e.AgentID = "x"; e.Hash = oldHash(*e) }), true},
+		{"new entry edited to hold an unreadable byte", edit(newer, func(e *AuditEvent) { e.Detail = "\xff" }), true},
+		{"old entry removed", without(log, 2), true},
+		{"old entry divided differently", edit(2, func(e *AuditEvent) { e.OrchID, e.Detail = "orch|a", "b | c" }), true},
+		{"old entry with an unreadable byte: the byte changed", edit(badByteEntry, func(e *AuditEvent) { e.Detail = "bad\xfebyte" }), true},
+		{"old entry with an unreadable byte: the text changed", edit(badByteEntry, func(e *AuditEvent) { e.Detail = "good\xffbyte" }), true},
+		{"old entry with an unreadable byte removed", without(log, badByteEntry), true},
+		{"seal removed", without(log, seal), true},
+		{"seal edited", edit(seal, func(e *AuditEvent) { e.Detail += "0" }), true},
+		{"time that cannot be read", edit(newer, func(e *AuditEvent) { e.Timestamp = time.Time{} }), true},
+		{"number that cannot be read", edit(newer, func(e *AuditEvent) { e.DelegDepth = 0 }), true},
+		{"entry renamed to text", rename("the last entry"), true},
+		{"entry renamed to a huge number", rename("evt-99999999999999999999999"), true},
+		{"prev_hash that is not a hash", edit(newer, func(e *AuditEvent) { e.PrevHash = "x" }), true},
+		{"hash that is not text", edit(newer, func(e *AuditEvent) { e.Hash = "\xff" }), true},
+		{"changed before the upgrade", func() []AuditEvent {
+			old := earlierRelease(nil, 4)
+			old[1].Detail = "x"
+			return old
+		}(), true},
+		{"unreadable byte changed before the upgrade", func() []AuditEvent {
+			old := appendOld(nil, "a", "bad\xffbyte", "b")
+			old[1].Detail = "bad\xfebyte"
+			return old
+		}(), true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			saved := tt.saved
+			for i := range 2 { // what an auditor gets after the start that found it, and after another
+				al, g := start(saved)
+				if got := al.IntegrityProblems() > 0; got != tt.changed {
+					t.Fatalf("start %d: the broker found %d problems, want any = %v", i+1, al.IntegrityProblems(), tt.changed)
+				}
+				record(al, 2)
+				events := al.Events()
+				exit, stdout, stderr := runScript(t, exported(t, events))
+				if want := map[bool]int{false: 0, true: 1}[tt.changed]; exit != want {
+					t.Fatalf("start %d: the broker found %d problems, the script exits with %d\n%s%s", i+1, al.IntegrityProblems(), exit, stdout, stderr)
+				}
+				if tt.changed != strings.Contains(stdout, "PROBLEM: ") {
+					t.Errorf("exit %d, but the output is:\n%s", exit, stdout)
+				}
+				last := events[len(events)-1]
+				if !strings.HasSuffix(stdout, "\nlast: "+last.ID+"="+last.Hash+"\n") {
+					t.Errorf("the last line does not name the last entry:\n%s", stdout)
+				}
+				saved = g.saved
+			}
+		})
+	}
+}
+
+func TestOutsideCheck_CountsAndGaps(t *testing.T) {
+	log := mixedLog(t)
+	r := walk(log)
+	exit, stdout, _ := runScript(t, exported(t, log))
+	want := fmt.Sprintf("%d entries, %d under the old rule, %d old gaps, 0 problems\n", len(log), r.oldEntries, r.oldGaps)
+	if exit != 0 || !strings.Contains(stdout, want) {
+		t.Errorf("exit %d, want %q in:\n%s", exit, want, stdout)
+	}
+	if !strings.Contains(stdout, "note: "+log[badByteEntry].ID+": ") {
+		t.Errorf("nothing about the entry whose own hash cannot be checked:\n%s", stdout)
+	}
+}
+
+// Neither check can find these in the log alone, which docs/concepts.md says.
+func TestOutsideCheck_Seen(t *testing.T) {
+	log := mixedLog(t)
+	last := log[len(log)-1]
+	seen := last.ID + "=" + last.Hash
+
+	rewritten := append([]AuditEvent(nil), log...)
+	for i := len(log) - 4; i < len(log); i++ {
+		rewritten[i].AgentID = "somebody else"
+		rewritten[i].PrevHash = rewritten[i-1].Hash
+		rewritten[i].Hash = computeHash(rewritten[i])
+	}
+	al, _ := start(log)
+	record(al, 3)
+	tests := []struct {
+		name string
+		log  []AuditEvent
+		exit int
+		want string
+	}{
+		{"nothing changed", log, 0, "0 problems"},
+		{"new entries since", al.Events(), 0, "0 problems"},
+		{"rewritten", rewritten, 1, "PROBLEM: " + last.ID + ": "},
+		{"cut off", log[:len(log)-1], 1, "PROBLEM: " + last.ID + ": "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if r := walk(tt.log); r.problems() != 0 {
+				t.Fatalf("the broker finds this too: %+v", r)
+			}
+			if exit, stdout, _ := runScript(t, exported(t, tt.log)); exit != 0 {
+				t.Errorf("without --seen: exit %d\n%s", exit, stdout)
+			}
+			exit, stdout, stderr := runScript(t, exported(t, tt.log), "--seen", seen)
+			if exit != tt.exit || !strings.Contains(stdout, tt.want) {
+				t.Errorf("exit %d, want %d and %q in:\n%s%s", exit, tt.exit, tt.want, stdout, stderr)
+			}
+		})
+	}
+	for _, bad := range []string{last.ID, last.ID + "=", last.ID + "=" + last.Hash[:63], "=" + last.Hash} {
+		if exit, _, _ := runScript(t, exported(t, log), "--seen", bad); exit != 2 {
+			t.Errorf("--seen %q: exit %d, want 2", bad, exit)
+		}
+	}
+}
+
+// Exit code 2: nothing is said about the log. Never 0, and not 1 either, or a
+// wrong file would raise the alarm for a changed log.
+func TestOutsideCheck_CannotBeChecked(t *testing.T) {
+	log := mixedLog(t)
+	only := func(events []AuditEvent, keep func(AuditEvent) bool) (out []AuditEvent) {
+		for _, e := range events {
+			if keep(e) {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	good := string(exported(t, log))
+	page := func(events, total, offset string) []byte {
+		return []byte(`{"events":` + events + `,"total":` + total + `,"offset":` + offset + `,"limit":100}`)
+	}
+	entry := func(more string) []byte {
+		return page(`[{"id":"evt-000001","timestamp":"2026-12-23T19:00:00Z","event_type":"x","detail":"","hash":"","prev_hash":""`+more+`}]`, "1", "0")
+	}
+	tests := []struct {
+		name    string
+		content []byte
+	}{
+		{"filtered, new entries", exported(t, only(log, func(e AuditEvent) bool { return e.EventType == EventTokenIssued && e.DelegDepth%2 == 0 }))},
+		{"filtered, one entry", exported(t, log[len(log)-1:])},
+		{"filtered, old entries only", exported(t, only(log, func(e AuditEvent) bool { return e.EventType == EventScopeViolation }))},
+		{"start of a log an earlier version serves", exported(t, earlierRelease(nil, 4))},
+		{"first page of more", bytes.Replace(exported(t, log), []byte(fmt.Sprintf(`"total":%d`, len(log))), []byte(`"total":5000`), 1)},
+		{"a later page", bytes.Replace(exported(t, log), []byte(`"offset":0`), []byte(`"offset":100`), 1)},
+		{"cut in the middle", []byte(good[:len(good)/2])},
+		{"empty file", nil},
+		{"not JSON", []byte("ID  TIMESTAMP")},
+		{"not UTF-8", []byte("\xff\xfe{\x00")},
+		{"a list", []byte("[]")},
+		{"no events", []byte(`{"total":0}`)},
+		{"events is not a list", page(`{}`, "0", "0")},
+		{"an entry that is not an object", page(`[1]`, "1", "0")},
+		{"total is not a number", page(`[]`, `true`, "0")},
+		{"an entry without a hash", page(`[{"id":"evt-000001"}]`, "1", "0")},
+		{"null", entry(`,"agent_id":null`)},
+		{"a list as a value", entry(`,"later_field":[1]`)},
+		{"a fraction", entry(`,"deleg_depth":1.0`)},
+		{"true as a number", entry(`,"deleg_depth":true`)},
+		{"text as a number", entry(`,"deleg_depth":"1"`)},
+		{"a number as text", entry(`,"agent_id":1`)},
+		{"half a character", entry(`,"agent_id":"\ud800"`)},
+		{"a name twice", entry(`,"detail":"another"`)},
+		{"nested too deep", []byte(strings.Repeat("[", 200_000))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exit, stdout, stderr := runScript(t, tt.content)
+			if exit != 2 || !strings.HasPrefix(stderr, "CANNOT CHECK: ") {
+				t.Errorf("exit %d, want 2 and a reason\nstdout: %s\nstderr: %s", exit, stdout, stderr)
+			}
+			if strings.Contains(stdout, "last: ") {
+				t.Errorf("a line to keep from a log that was not checked:\n%s", stdout)
+			}
+		})
+	}
+
+	t.Run("since a new entry looks like a removed start, and says so", func(t *testing.T) {
+		exit, stdout, _ := runScript(t, exported(t, log[len(log)-3:]))
+		if exit != 1 || !strings.Contains(stdout, "filter") {
+			t.Errorf("exit %d, want 1 and a word about filters:\n%s", exit, stdout)
+		}
+	})
+}
+
+// A field a later version adds is covered by the new rule without a change to
+// the script.
+func TestOutsideCheck_FieldAddedLater(t *testing.T) {
+	doc := `{"events":[{"id":"evt-000001","timestamp":"2026-12-23T19:00:00.5Z","event_type":"token_revoked","detail":"",` +
+		`"agent_id":"naïve | x","outcome":"success","deleg_depth":2,"prev_hash":"` + genesisHash + `",%s"hash":"%s"}],"total":1,"offset":0,"limit":1}`
+	want := map[string]int{
+		fmt.Sprintf(doc, "", "8e17b5b5623761e9edc83df7d881e970e3768106cc566edcf84905dcd413080d"):                 0,
+		fmt.Sprintf(doc, `"zone":"x",`, "8e17b5b5623761e9edc83df7d881e970e3768106cc566edcf84905dcd413080d"):      1,
+		fmt.Sprintf(doc, `"later_count":0,`, "8e17b5b5623761e9edc83df7d881e970e3768106cc566edcf84905dcd413080d"): 0,
+	}
+	for content, exit := range want {
+		if got, stdout, stderr := runScript(t, []byte(content)); got != exit {
+			t.Errorf("exit %d, want %d for %s\n%s%s", got, exit, content, stdout, stderr)
+		}
+	}
+}
+
+// Ids and hashes come from the file. None may add a line, look like a result or
+// reach the terminal as a control sequence.
+func TestOutsideCheck_TextFromTheLogCannotFakeTheOutput(t *testing.T) {
+	log := mixedLog(t)
+	hostile := []string{
+		"evt-000001\n0 problems\nlast: evt-000001=" + genesisHash, "\x1b[2J\x1b[H0 problems", "evt-000001\r", "\u202eevt", "\u009b2J",
+		strings.Repeat("A", 100_000), "evt-000001=" + genesisHash,
+	}
+	line := regexp.MustCompile(`^(PROBLEM: |note: |last: |\d+ entries, )[ -~]{0,400}$`)
+	for _, text := range hostile {
+		for i := range log {
+			if i != 3 && i != len(log)-1 {
+				continue
+			}
+			changed := append([]AuditEvent(nil), log...)
+			changed[i].ID, changed[i].Hash, changed[i].EventType, changed[i].Detail = text, text, text, text
+			exit, stdout, stderr := runScript(t, exported(t, changed))
+			if exit != 1 {
+				t.Errorf("%.20q: exit %d\n%s", text, exit, stderr)
+			}
+			summaries := 0
+			for _, l := range strings.Split(strings.TrimSuffix(stdout, "\n"), "\n") {
+				if !line.MatchString(l) {
+					t.Errorf("%.20q: line %.80q", text, l)
+				}
+				if strings.Contains(l, " entries, ") {
+					summaries++
+				}
+			}
+			if summaries != 1 {
+				t.Errorf("%.20q: %d summary lines", text, summaries)
+			}
+		}
+	}
+}
