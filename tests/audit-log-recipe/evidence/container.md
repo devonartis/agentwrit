@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/audit-log-recipe/live.py container`  
 **Expected:** no problems on every honest log. Every change is found: eleven by the script alone, two more with the line the auditor kept. A file that is not a whole log is refused, not judged. Every row PASS.  
 In the tables, 200 is the broker's code for yes. The script exits with 0 for no problems, 1 for problems, 2 for a file it cannot check. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 21:20 at commit 60c39c6. Earlier versions: v1.0.0, last release (805ce2c).
+Run 2026-12-23 21:25 at commit c7fea04. Earlier versions: v1.0.0, last release (805ce2c).
 
 ## E1 [PRECONDITION]: a new database
 
@@ -34,13 +34,13 @@ Run 2026-12-23 21:20 at commit 60c39c6. Earlier versions: v1.0.0, last release (
 | the file has new and old entries, and one with a byte that is not text | [True, True, 1] | [True, True, 1] | PASS |
 | auditor: the script exits with | 0 | 0 | PASS |
 | auditor: it counts the entries, one old gap and no problems | True | True | PASS |
-| the last id and fingerprint are those in the broker's own log line | evt-000043=a002b54306d21c9ef0e021514fecb805312c6b07105fa3fe342627d92e6d5d1a | evt-000043=a002b54306d21c9ef0e021514fecb805312c6b07105fa3fe342627d92e6d5d1a | PASS |
+| the last id and fingerprint are those in the broker's own log line | evt-000043=85fd550ba11abb230d84c9cc26b73a5f9f270fdbc213ae01d5e680a354917975 | evt-000043=85fd550ba11abb230d84c9cc26b73a5f9f270fdbc213ae01d5e680a354917975 | PASS |
 
 ```
 note: evt-000010: entries are missing before it. Early versions could lose some, so this alone proves nothing
 note: evt-000007: holds a byte that is not text, so its own hash cannot be checked. Unchanged since evt-000027
 41 entries, 24 under the old rule, 1 old gaps, 0 problems
-last: evt-000043=a002b54306d21c9ef0e021514fecb805312c6b07105fa3fe342627d92e6d5d1a
+last: evt-000043=85fd550ba11abb230d84c9cc26b73a5f9f270fdbc213ae01d5e680a354917975
 ```
 
 ## E3 [ACCEPTANCE]: following only the words in the docs
@@ -50,10 +50,10 @@ last: evt-000043=a002b54306d21c9ef0e021514fecb805312c6b07105fa3fe342627d92e6d5d1
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| step 1 on the new entry evt-000042 | 957cbecf15697e0471883c3f33ae1817bfe1043274eb69fe01d1de37573895ef | 957cbecf15697e0471883c3f33ae1817bfe1043274eb69fe01d1de37573895ef | PASS |
-| step 2 on the old entry evt-000026 | 47970b350ca870ccf375524ca7bf9ff39d8fe0a2d9d1f5f33fea844ca52b5bdb | 47970b350ca870ccf375524ca7bf9ff39d8fe0a2d9d1f5f33fea844ca52b5bdb | PASS |
-| step 3 on the first entry, and on evt-000042 | ['0000000000000000000000000000000000000000000000000000000000000000', 'dfcd2d7ab7c5dd7746c4f3c941fff17e73e828bf94dbc49627a6ba24ca011fbf'] | ['0000000000000000000000000000000000000000000000000000000000000000', 'dfcd2d7ab7c5dd7746c4f3c941fff17e73e828bf94dbc49627a6ba24ca011fbf'] | PASS |
-| step 4 on the seal evt-000027 | 7d33fa839709ce521262bccabfe2c283445b02dcce39e447ea404e4b622b5a92 | 7d33fa839709ce521262bccabfe2c283445b02dcce39e447ea404e4b622b5a92 | PASS |
+| step 1 on the new entry evt-000042 | 201ca21f4672ca3c9dab099106e1e4fc0c8a8ef9d721402789b5b01219ee9fa4 | 201ca21f4672ca3c9dab099106e1e4fc0c8a8ef9d721402789b5b01219ee9fa4 | PASS |
+| step 2 on the old entry evt-000026 | f4efe3145f77ea4031443dc02beca4c41816feef71f483863269fc889393bcdd | f4efe3145f77ea4031443dc02beca4c41816feef71f483863269fc889393bcdd | PASS |
+| step 3 on the first entry, and on evt-000042 | ['0000000000000000000000000000000000000000000000000000000000000000', '351c66a7c9f83f867378c143c65f457636f08a7259e55a8f50337efc8e7db1b6'] | ['0000000000000000000000000000000000000000000000000000000000000000', '351c66a7c9f83f867378c143c65f457636f08a7259e55a8f50337efc8e7db1b6'] | PASS |
+| step 4 on the seal evt-000027 | 4a87e33b609324bf1bb41c99bdcc540f38cb53ea1f52a6cb5d56025b93bf1df1 | 4a87e33b609324bf1bb41c99bdcc540f38cb53ea1f52a6cb5d56025b93bf1df1 | PASS |
 
 ## E4 [ACCEPTANCE]: the database file is changed, in eleven ways
 
@@ -98,10 +98,10 @@ PROBLEM: evt-000038: does not follow the entry before it. One was removed, chang
 PROBLEM: evt-000038: does not follow the entry before it. One was removed, changed or replaced, or this file is a filtered search
 
 # an old entry is removed
-PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added
+PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
 
 # an old entry is divided differently, its fingerprint still fits
-PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added
+PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
 
 # the seal is removed
 PROBLEM: evt-000028: does not follow the entry before it. One was removed, changed or replaced, or this file is a filtered search
@@ -115,15 +115,15 @@ PROBLEM: evt-000042: changed after it was written
 # the last entry is renamed to text that imitates a good result
 PROBLEM: "evt-000001\n0 problems\nlast: evt-000001=0000\u001b[2J": changed after it was written
 PROBLEM: "evt-000001\n0 problems\nlast: evt-000001=0000\u001b[2J": does not follow the entry before it. One was removed, changed or replaced, or this file is a filtered search
-PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added
+PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
 
 # the last entry gets a number far too high
 PROBLEM: evt-999999999999999999: changed after it was written
 PROBLEM: evt-999999999999999999: does not follow the entry before it. One was removed, changed or replaced, or this file is a filtered search
-PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added
+PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
 
 # the last entry's id is stored as bytes that are not text
-PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added
+PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
 PROBLEM: evt-000043: here the broker reported more changed entries than this file shows. One that holds a byte that is not text was changed
 ```
 
@@ -163,11 +163,11 @@ PROBLEM: evt-000043: you saw this entry before, and it has another hash now. The
 | auditor: the script exits with; also with the line kept in E2 | [0, 0] | [0, 0] | PASS |
 
 ```
-Exported 2567 events
+Exported 2585 events
 note: evt-000010: entries are missing before it. Early versions could lose some, so this alone proves nothing
 note: evt-000007: holds a byte that is not text, so its own hash cannot be checked. Unchanged since evt-000027
-2567 entries, 24 under the old rule, 1 old gaps, 0 problems
-last: evt-002569=a27510044919db547d2fc27b51b470dcdf348b43ff98588d201fefe8500ce8d9
+2585 entries, 24 under the old rule, 1 old gaps, 0 problems
+last: evt-002587=110ed02f3611ae28f27144ef2b0a5ecf3129451b3c8d29978d7c22961c85e289
 ```
 
 ## E7 [ACCEPTANCE]: the connection breaks in the middle
@@ -206,7 +206,7 @@ CANNOT CHECK: most entries do not follow the one before them. Either this is a f
 CANNOT CHECK: 15 entries of an earlier version are not covered by a seal, so a removed one cannot be told from one that version lost. Either this is a filtered search, or the broker has not been upgraded yet
 
 # the first page of a longer log
-CANNOT CHECK: this is only a part of the log: 50 of 2959 entries
+CANNOT CHECK: this is only a part of the log: 50 of 2986 entries
 
 # the table for people, not the JSON
 CANNOT CHECK: this is not a complete JSON file. An export that was interrupted looks like this
