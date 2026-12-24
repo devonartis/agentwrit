@@ -9,9 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 42 of 42 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 42 of 42 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | L1 | The app and its agents work | Operator, app, agents, outside service | PASS |
 | L2 | One entry says who, what, for which tasks, how long was asked for and given | Agents, operator, outside service | PASS |
