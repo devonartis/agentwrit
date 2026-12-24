@@ -94,12 +94,14 @@ func delegatesBack(c *token.TknClaims, target string) bool {
 
 // recordExpiredDelegator audits a delegation refused because the giver had
 // no time left (P0-7), against the giver, with its depth like the other
-// refusal entries.
+// refusal entries. The type is the one authz.ValMw gives an expired token, not
+// scope_violation: the giver did not ask for more than it may, and an operator
+// filtering for that must not find it.
 func (s *DelegSvc) recordExpiredDelegator(c *token.TknClaims, target string) {
 	if s.auditLog == nil {
 		return
 	}
-	s.auditLog.Record(audit.EventScopeViolation, c.Sub, c.TaskId, c.OrchId,
+	s.auditLog.Record(audit.EventTokenAuthFailed, c.Sub, c.TaskId, c.OrchId,
 		fmt.Sprintf("delegation refused | caller=%s | target=%s | the delegating token has expired",
 			audit.Value(c.Sub), audit.Value(target)),
 		audit.WithOutcome("denied"), audit.WithDelegDepth(len(c.DelegChain)))
@@ -376,11 +378,18 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		return nil, fmt.Errorf("issue delegated token: %w", err)
 	}
 
-	// Audit
+	// One entry, filed under the receiver; a search by the giver finds it by the
+	// name in the detail (audit.HandOff). The entry's own task is the one that
+	// started the chain, which can be neither agent's, so both are named.
+	// requested_ttl is what the caller sent, 0 when it sent none; ttl is what the
+	// receiver got, so a request that was cut short can be seen.
 	if s.auditLog != nil {
+		_, giverTask, _, _ := identity.ParseSpiffeId(delegatorClaims.Sub)
+		_, receiverTask, _, _ := identity.ParseSpiffeId(req.DelegateTo)
 		s.auditLog.Record(audit.EventDelegationCreated, req.DelegateTo, delegatorClaims.TaskId, delegatorClaims.OrchId,
-			fmt.Sprintf("delegation from %s to %s scope=%s depth=%d",
-				audit.Value(delegatorClaims.Sub), audit.Value(req.DelegateTo), audit.Values(req.Scope, " "), currentDepth+1),
+			fmt.Sprintf("%s scope=%s depth=%d requested_ttl=%d ttl=%d giver_task=%s receiver_task=%s",
+				audit.HandOff(delegatorClaims.Sub, req.DelegateTo), audit.Values(req.Scope, " "), currentDepth+1,
+				req.TTL, issResp.ExpiresIn, audit.Value(giverTask), audit.Value(receiverTask)),
 			audit.WithOutcome("success"), audit.WithDelegDepth(currentDepth+1), audit.WithDelegChainHash(chainHash))
 	}
 

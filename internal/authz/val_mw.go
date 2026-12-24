@@ -133,9 +133,13 @@ func (m *ValMw) Wrap(next http.Handler) http.Handler {
 // token it was. Called by [ValMw.Wrap], and by handler.RenewHdl when the token
 // is canceled between that check and the renewal itself, so both give the same
 // answer. auditLog may be nil.
+//
+// The entry is filed under the task the token names. When a canceled task covers
+// the token the detail names it too, so a search for either finds the entry.
 func RefuseRevoked(w http.ResponseWriter, r *http.Request, auditLog AuditRecorder, revoked *token.RevokedError) {
 	if auditLog != nil {
-		auditLog.Record(audit.EventTokenRevokedAccess, revoked.Sub, revoked.TaskId, revoked.OrchId, "revoked token used | path="+audit.Value(r.URL.Path),
+		auditLog.Record(audit.EventTokenRevokedAccess, revoked.Sub, revoked.TaskId, revoked.OrchId,
+			"revoked token used | path="+audit.Value(r.URL.Path)+audit.CanceledTasks(revoked.CanceledTasks),
 			audit.WithOutcome("denied"), audit.WithResource(r.URL.Path))
 	}
 	problemdetails.WriteProblem(r.Context(), w, 401, "unauthorized", "token verification failed", r.URL.Path)

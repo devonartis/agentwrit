@@ -41,6 +41,8 @@ func (m *mockRevoker) IsRevoked(claims *TknClaims) bool {
 	return m.revoked[claims.Jti]
 }
 
+func (m *mockRevoker) CanceledTasks(*TknClaims) []string { return nil }
+
 func testKeyPair(t *testing.T) (ed25519.PublicKey, ed25519.PrivateKey) {
 	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

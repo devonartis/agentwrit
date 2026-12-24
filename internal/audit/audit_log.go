@@ -109,7 +109,9 @@ func WithBytesTransferred(b int64) RecordOption {
 }
 
 // QueryFilters defines optional filters for [AuditLog.Query]. Zero-value
-// fields are ignored. Limit defaults to 100 and is capped at 1000.
+// fields are ignored. Limit defaults to 100 and is capped at 1000. AgentID also
+// finds the hand-offs that agent gave, and TaskID also finds uses of a revoked
+// token that a cancel of that task covers (named_in_detail.go).
 type QueryFilters struct {
 	AgentID   string
 	TaskID    string
@@ -312,10 +314,10 @@ func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
 	var matched []AuditEvent
 
 	for _, evt := range a.events {
-		if filters.AgentID != "" && evt.AgentID != filters.AgentID {
+		if filters.AgentID != "" && !aboutAgent(evt, filters.AgentID) {
 			continue
 		}
-		if filters.TaskID != "" && evt.TaskID != filters.TaskID {
+		if filters.TaskID != "" && !aboutTask(evt, filters.TaskID) {
 			continue
 		}
 		if filters.EventType != "" && evt.EventType != filters.EventType {

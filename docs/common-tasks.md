@@ -1897,8 +1897,8 @@ except Exception as e:
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `agent_id` | string | Filter by agent SPIFFE ID |
-| `task_id` | string | Filter by task ID |
+| `agent_id` | string | Filter by agent SPIFFE ID; also finds the hand-offs this agent gave |
+| `task_id` | string | Filter by task ID; for a cancelled task, also finds later tries with access that passed through its agents |
 | `event_type` | string | Filter by event type (e.g., `token_issued`, `token_revoked`, `delegation_created`) |
 | `outcome` | string | Filter by outcome: `success` or `denied` |
 | `since` | string | Start time (RFC 3339 format, e.g., `2026-02-15T00:00:00Z`) |
@@ -1914,7 +1914,7 @@ except Exception as e:
 | `token_renewed` | Token renewed by agent |
 | `token_revoked` | Token revoked by operator |
 | `token_validated` | Token validated (may be frequent; filter carefully) |
-| `delegation_created` | Token delegated from one agent to another |
+| `delegation_created` | Token delegated from one agent to another; the detail has both agents, their tasks, the permissions, and the seconds asked for and given |
 | `agent_registered` | New agent registered with broker |
 | `launch_token_issued` | Launch token created by operator |
 | `launch_token_reused` | A used launch token was presented again (outcome `denied`; detail names the app); a likely leaked launch token |

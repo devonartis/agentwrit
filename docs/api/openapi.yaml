@@ -299,12 +299,16 @@ paths:
           in: query
           schema:
             type: string
-          description: Filter by agent ID
+          description: >
+            Filter by agent ID. Also finds delegation_created events in which
+            this agent is the giver.
         - name: task_id
           in: query
           schema:
             type: string
-          description: Filter by task ID
+          description: >
+            Filter by task ID. Also finds token_revoked_access events that name
+            this task in canceled_tasks.
         - name: event_type
           in: query
           schema:
