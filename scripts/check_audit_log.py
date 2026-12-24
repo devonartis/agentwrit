@@ -104,7 +104,9 @@ class Result:
 
 
 def check(entries):
-    """Go through the log in the order of the file, which is the order the broker checks it in."""
+    """Go through the log in the order of the file, which is the order the broker checks it in: by number,
+    and first of all an entry with an id the broker does not write or a number far too high. Sorting here
+    would hide an entry that is out of place."""
     r = Result()
     prev = "0" * 64
     before = hashlib.sha256()  # what a seal at this place has to hold

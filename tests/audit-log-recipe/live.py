@@ -330,7 +330,7 @@ FAKE_NAME = "evt-000001\n0 problems\nlast: evt-000001=0000\x1b[2J"
 
 
 def changes(log):
-    """Nine ways to change the file, each on its own: a name and the SQL statement."""
+    """Eleven ways to change the file, each on its own: a name and the SQL statement."""
     new = [e for e in log if step1(e) == e["hash"]]
     old = [e for e in log if step2(e) == e["hash"]]
     seal = next(e for e in new if e["event_type"] == "audit_log_sealed")
@@ -351,6 +351,8 @@ def changes(log):
         ("a time is replaced by a word", update(victim["id"], timestamp="yesterday")),
         ("a number is replaced by a word", update(handed_on["id"], deleg_depth="two")),
         ("the last entry is renamed to text that imitates a good result", update(log[-1]["id"], id=FAKE_NAME)),
+        ("the last entry gets a number far too high", update(log[-1]["id"], id="evt-999999999999999999")),
+        ("the last entry's id is stored as bytes that are not text", f"UPDATE audit_events SET id = X'6576742DFFFE' WHERE id = '{log[-1]['id']}'"),
     ]
 
 
@@ -408,7 +410,7 @@ def stories():
     check(f"step 3 on the first entry, and on {new['id']}", ["0" * 64, log[log.index(new) - 1]["hash"]], [log[0]["prev_hash"], new["prev_hash"]])
     check(f"step 4 on the seal {log[at]['id']}", log[at]["detail"].split("sha256=")[1], step4(log[:at]))
 
-    table("E4 [ACCEPTANCE]: the database file is changed, in nine ways", "Somebody with access to the server; the operator; the auditor",
+    table("E4 [ACCEPTANCE]: the database file is changed, in eleven ways", "Somebody with access to the server; the operator; the auditor",
           "A changed record can blame the wrong person, or nobody. The auditor must find it without asking the broker.")
     shown = []
     for name, statement in changes(log):
@@ -425,6 +427,14 @@ def stories():
         shown.append(f"# {name}\n" + "\n".join(ln for ln in lines if ln.startswith("PROBLEM")))
         stop()
     show("\n\n".join(shown))
+    put_back("good.db")
+    sql(f"UPDATE audit_events SET id = CAST(id AS BLOB) WHERE id IN ('{log[2]['id']}', '{log[-2]['id']}')")
+    start(THIS)
+    export()
+    check("two ids are stored as bytes and read the same, so nothing was changed: the broker says; the script exits with", ["ok", 0],
+          [health(), run_script("audit.json")[0]])
+    check("the export has every entry of E2 in the same order", True, events()[:len(log)] == log)
+    stop()
 
     table("E5 [ACCEPTANCE]: what only an earlier result can show", "Somebody who knows how the log works; the auditor, who kept the last line of E2",
           "Without a kept line, a careful forger is not found. The docs say so, and say what to keep.")
@@ -522,7 +532,7 @@ def main():
     say("**What:** three versions of the broker write one log. The operator exports it and the auditor checks the file. Then somebody changes the database file in different ways, and the auditor checks again.  ")
     say("**Why:** before this, our own instructions gave the wrong answer: an honest log looked forged. After a few false alarms nobody looks any more, and a real forgery passes.  ")
     say(f"**How to run:** `uv run --no-project tests/audit-log-recipe/live.py {MODE}`  ")
-    say("**Expected:** no problems on every honest log. Every change is found: nine by the script alone, two more with the line the auditor kept. A file that is not a whole log is refused, not judged. Every row PASS.  ")
+    say("**Expected:** no problems on every honest log. Every change is found: eleven by the script alone, two more with the line the auditor kept. A file that is not a whole log is refused, not judged. Every row PASS.  ")
     say("In the tables, 200 is the broker's code for yes. The script exits with 0 for no problems, 1 for problems, 2 for a file it cannot check. A fingerprint is the entry's `hash`.  ")
     say(f"Run {time.strftime('%Y-%m-%d %H:%M')} at commit {commit}. Earlier versions: " + ", ".join(
         k if k == v else f"{k} ({v})" for k, v in EARLIER.items()) + ".")

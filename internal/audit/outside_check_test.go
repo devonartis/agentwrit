@@ -127,6 +127,13 @@ func TestOutsideCheck_SameVerdictAsTheBroker(t *testing.T) {
 		return out
 	}
 	rename := func(id string) []AuditEvent { return edit(len(log)-1, func(e *AuditEvent) { e.ID = id }) }
+	// The hash fits the new id, so only the entry's place can show it.
+	rehash := func(id string) []AuditEvent {
+		return edit(len(log)-1, func(e *AuditEvent) { e.ID = id; e.Hash = computeHash(*e) })
+	}
+	highest := entryNumber(log[len(log)-2].ID)
+	// An id stored as bytes is loaded after all ids of its length stored as text.
+	loadedLast := func(events []AuditEvent, i int) []AuditEvent { return append(without(events, i), events[i]) }
 
 	tests := []struct {
 		name    string
@@ -158,6 +165,17 @@ func TestOutsideCheck_SameVerdictAsTheBroker(t *testing.T) {
 		{"number that cannot be read", edit(newer, func(e *AuditEvent) { e.DelegDepth = 0 }), true},
 		{"entry renamed to text", rename("the last entry"), true},
 		{"entry renamed to a huge number", rename("evt-99999999999999999999999"), true},
+		{"entry renamed to a number too far ahead", rename("evt-999999999999999999"), true},
+		{"entry renamed to bytes that are not text", rename("evt-0000\xff\xfe"), true},
+		{"entry without an id", rename(""), true},
+		{"a gap of a billion, hash computed again", rehash(entryID(highest + maxGap)), false},
+		{"one more than a billion, hash computed again", rehash(entryID(highest + maxGap + 1)), true},
+		{"renamed to text, hash computed again", rehash("the last entry"), true},
+		{"new entry's id stored as bytes, reads the same", loadedLast(log, newer), false},
+		{"old entry's id stored as bytes, reads the same", loadedLast(log, 2), false},
+		{"first entry's id stored as bytes, reads the same", loadedLast(log, 0), false},
+		{"id stored as bytes, and the entry edited", loadedLast(edit(newer, func(e *AuditEvent) { e.AgentID = "x" }), newer), true},
+		{"entry copied, the copy's id stored as bytes", append(append([]AuditEvent(nil), log...), log[newer]), true},
 		{"prev_hash that is not a hash", edit(newer, func(e *AuditEvent) { e.PrevHash = "x" }), true},
 		{"hash that is not text", edit(newer, func(e *AuditEvent) { e.Hash = "\xff" }), true},
 		{"changed before the upgrade", func() []AuditEvent {
@@ -215,6 +233,17 @@ func TestOutsideCheck_FindsAChangeWithoutTheBrokersReport(t *testing.T) {
 				t.Errorf("exit %d\n%s%s", exit, stdout, stderr)
 			}
 		})
+	}
+}
+
+// The script must not put a file in order: then it would accept one the broker
+// did not write.
+func TestOutsideCheck_FileOutOfOrder(t *testing.T) {
+	log := mixedLog(t)
+	i := len(log) - 3
+	exit, stdout, stderr := runScript(t, exported(t, append(without(log, i), log[i])))
+	if exit != 1 {
+		t.Errorf("exit %d, want 1\n%s%s", exit, stdout, stderr)
 	}
 }
 
