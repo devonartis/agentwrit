@@ -92,7 +92,7 @@ class LoanPipeline:
                 headers={"Authorization": f"DPoP {token}",
                          "DPoP": dpop_proof(key, "POST", url, token)})
 
-        # ━━━ Component 5: Immutable Audit ━━━
+        # ━━━ Component 5: Tamper-Evident Audit ━━━
         # Every action above was recorded:
         # - 3x agent_registered (one per agent)
         # - 3x token_issued

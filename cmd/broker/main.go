@@ -38,6 +38,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"time"
@@ -242,32 +243,43 @@ func main() {
 	fmt.Printf("AgentWrit broker v%s listening on %s\n", version, addr)
 
 	if err := serve(c, addr, rootHandler, func(ctx context.Context) {
-		// Last chance for held entries. What is still unsaved now is lost.
-		n, idle := finishAudit(ctx, auditLog, stopAuditRetry)
-		if n > 0 {
-			obs.Fail("BROKER", "shutdown", "audit entries lost: they could not be saved", fmt.Sprintf("count=%d", n))
-		}
-		if !idle {
-			// A write has not returned. Closing the database would wait for it,
-			// past the point where the process is killed.
+		if !closeDatabase(ctx, sqlStore, auditLog, stopAuditRetry) {
 			os.Exit(1)
 		}
-		if err := sqlStore.Close(); err != nil {
-			obs.Warn("BROKER", "shutdown", "database close error", "error="+err.Error())
-		}
-		obs.Ok("BROKER", "shutdown", "database closed")
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-// openAuditLog continues the saved log, and seals entries of an earlier version
-// before anything else can add one.
+// openAuditLog continues the saved log and checks it before anything else can
+// add an entry. It returns also when the check finds problems: the broker serves
+// and reports them.
 func openAuditLog(s audit.AuditStore, saved []audit.AuditEvent) *audit.AuditLog {
 	al := audit.NewAuditLogWithEvents(s, saved)
-	al.SealOldEntries()
+	al.Check()
 	return al
+}
+
+// closeDatabase saves what it can, closes the database and logs the last saved
+// entry. It returns false when a write has not returned: closing would wait for
+// it, past the point where the process is killed.
+func closeDatabase(ctx context.Context, s io.Closer, al *audit.AuditLog, stopRetry func()) bool {
+	// Last chance for held entries. What is still unsaved now is lost.
+	n, idle := finishAudit(ctx, al, stopRetry)
+	if n > 0 {
+		obs.Fail("BROKER", "shutdown", "audit entries lost: they could not be saved", fmt.Sprintf("count=%d", n))
+	}
+	if !idle {
+		return false
+	}
+	if err := s.Close(); err != nil {
+		obs.Warn("BROKER", "shutdown", "database close error", "error="+err.Error())
+	}
+	obs.Ok("BROKER", "shutdown", "database closed")
+	// After closing, so nothing can be saved behind the entry it names.
+	al.LogLastSaved("stop")
+	return true
 }
 
 // seedAdmin issues a seed admin JWT and prints it to stdout. This is for
