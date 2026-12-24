@@ -3,11 +3,11 @@
 package identity
 
 import (
+	"crypto/rand"
 	"errors"
-	"fmt"
+	"io"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -84,10 +84,41 @@ func checkTraces(t *testing.T, appID string, answer error, left traces, entries 
 	}
 }
 
-// The operator's change arrives while a registration runs. The launch token
-// tells which check refused: the early one leaves it unused, the last one does
-// not. Tries go on until the last check has refused several, because only the
-// timing decides which one it is.
+// beforeLastCheck runs change once, after Register has used the launch token up
+// and before it checks the app for the last time. The only thing Register asks
+// from outside in between is random bytes for the agent's ID, so the test puts
+// its own source there. ran tells whether the moment came.
+func beforeLastCheck(t *testing.T, s *store.SqlStore, launchToken string, change func() error) (ran func() bool) {
+	t.Helper()
+	src := &changeOnRandom{Reader: rand.Reader, due: func() bool {
+		_, err := s.GetLaunchToken(launchToken)
+		return errors.Is(err, store.ErrTokenConsumed)
+	}, change: func() {
+		if err := change(); err != nil {
+			t.Errorf("change the app: %v", err)
+		}
+	}}
+	rand.Reader = src
+	t.Cleanup(func() { rand.Reader = src.Reader })
+	return func() bool { return src.done }
+}
+
+// changeOnRandom is rand.Reader with a change made before the first read that is due.
+type changeOnRandom struct {
+	io.Reader
+	due    func() bool
+	change func()
+	done   bool
+}
+
+func (c *changeOnRandom) Read(p []byte) (int, error) {
+	if !c.done && c.due() {
+		c.done = true
+		c.change()
+	}
+	return c.Reader.Read(p)
+}
+
 func TestRegister_RefusedAtTheLastCheckLeavesNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(*store.SqlStore, string) error
@@ -100,36 +131,35 @@ func TestRegister_RefusedAtTheLastCheckLeavesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc, s, al := setupIdSvc(t)
-			const wanted, limit = 5, 20000
-			late := 0
-			for i := 0; i < limit && late < wanted && !t.Failed(); i++ {
-				id := fmt.Sprintf("app-late-%d", i)
-				lt := saveLimitedApp(t, s, id)
-				req := limitReq(t, s, lt, "write:data:x")
-				before, seen := tracesNow(t, s, al), len(al.Events())
+			lt := saveLimitedApp(t, s, "app-late")
+			req := limitReq(t, s, lt, "write:data:x")
+			before := tracesNow(t, s, al)
+			ran := beforeLastCheck(t, s, lt, func() error { return tc.change(s, "app-late") })
 
-				changed := make(chan error, 1)
-				go func() {
-					time.Sleep(time.Duration(i%40) * 5 * time.Microsecond)
-					changed <- tc.change(s, id)
-				}()
-				_, err := svc.Register(req)
-				if e := <-changed; e != nil {
-					t.Fatal(e)
-				}
-
-				if err != nil && !errors.Is(err, tc.want) {
-					t.Fatalf("err = %v, want %v", err, tc.want)
-				}
-				checkTraces(t, id, err, tracesNow(t, s, al).since(before), al.Events()[seen:])
-				if _, unused := s.GetLaunchToken(lt); err != nil && errors.Is(unused, store.ErrTokenConsumed) {
-					late++
-				}
+			_, err := svc.Register(req)
+			if !ran() {
+				t.Fatal("the app was not changed before the last check, so nothing was shown")
 			}
-			if late == 0 {
-				t.Fatalf("the last check refused none of %d tries, so nothing was shown", limit)
+			if !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
 			}
+			checkTraces(t, "app-late", err, tracesNow(t, s, al).since(before), al.Events())
 		})
+	}
+}
+
+// The token's lifetime follows the app as the last check found it.
+func TestRegister_LifetimeLoweredBeforeTheLastCheck(t *testing.T) {
+	svc, s, _ := setupIdSvc(t)
+	lt := saveLimitedApp(t, s, "app-late")
+	req := limitReq(t, s, lt, "read:data:x")
+	ran := beforeLastCheck(t, s, lt, func() error { return s.UpdateAppTTL("app-late", 60) })
+	resp, err := svc.Register(req)
+	if err != nil || !ran() {
+		t.Fatalf("err = %v, app changed = %v", err, ran())
+	}
+	if resp.ExpiresIn > 60 {
+		t.Errorf("expires_in = %d, want at most the app's new 60", resp.ExpiresIn)
 	}
 }
 
