@@ -4,11 +4,13 @@ package app_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/devonartis/agentwrit/internal/identity"
 	"github.com/devonartis/agentwrit/internal/token"
 )
 
@@ -63,6 +65,14 @@ func (b *broker) refusedHandOn(t *testing.T, from, to agent) {
 	if rec.Code != http.StatusForbidden || out.ErrorCode != "forbidden" || out.Detail != want || out.AccessToken != "" {
 		t.Errorf("hand on to %s: status %d, code %q, detail %q, token given %v; want 403 forbidden %q and no token",
 			to.id, rec.Code, out.ErrorCode, out.Detail, out.AccessToken != "", want)
+	}
+}
+
+// refusedSignUp checks that no agent of the app can sign up on the task.
+func (b *broker) refusedSignUp(t *testing.T, appID, task string) {
+	t.Helper()
+	if _, err := b.signUp(t, appID, task); !errors.Is(err, identity.ErrLaunchRevoked) {
+		t.Errorf("sign-up on %s of %q: err = %v, want ErrLaunchRevoked", task, appID, err)
 	}
 }
 
@@ -121,11 +131,11 @@ func TestTaskCancel_StopsHandedOnAccess(t *testing.T) {
 		t.Run(phase+"/nobody hands access to the canceled task", func(t *testing.T) {
 			// Registered now: the broker forgets its agents at a restart, and
 			// a giver or receiver without a record is refused for that reason.
-			giver, late, free := b.agentOn(t, appID, "task-a"), b.agentOn(t, appID, "task-b"), b.agentOn(t, appID, "task-c")
-			b.refusedHandOn(t, giver, late)
-			if b.valid(t, late) {
-				t.Error("a new agent of the canceled task has a working token")
+			giver, free := b.agentOn(t, appID, "task-a"), b.agentOn(t, appID, "task-c")
+			if phase == "at once" {
+				b.refusedHandOn(t, giver, helper2)
 			}
+			b.refusedSignUp(t, appID, "task-b")
 			if got := b.handOn(t, giver, free); !b.valid(t, got) {
 				t.Error("the giver cannot hand the work to an agent of another task")
 			}

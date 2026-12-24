@@ -47,7 +47,7 @@ This is the fundamental trade we made: **exchange a long-lived powerful secret f
 
 **Self-contained verification.** A JWT carries its own data (who, what permissions, when it expires) and a cryptographic signature. The server verifies the signature and reads the claims. No database lookup needed. This means:
 
-- External services can verify agent tokens without calling back to our broker
+- A service that has the broker's public key can check a token's signature on its own. The broker does not publish that key, and such a service sees neither revocation nor the key proof, so `POST /v1/token/validate` is the check to use
 - The broker can verify tokens even if SQLite is temporarily unavailable
 - Verification is fast — a signature check, not a database query
 
@@ -73,9 +73,9 @@ This is the fundamental trade we made: **exchange a long-lived powerful secret f
 
 ### Why Ed25519
 
-**Asymmetric.** The broker holds the private key (signs). Anyone with the public key can verify. External services, resource servers, federated brokers — they can all verify agent tokens without being able to forge them. HMAC can't do this.
+**Asymmetric.** The broker holds the private key (signs). Anyone with the public key can verify. A service that is given the public key can check a signature without being able to forge one. HMAC can't do this. The broker does not publish the key; an operator can take it from the key file.
 
-**Go stdlib.** `crypto/ed25519` ships with Go. No third-party crypto library. This is a hard rule for us — every dependency is supply chain risk, and crypto dependencies are the highest risk. We have 5 total dependencies; none of them are crypto.
+**Go stdlib.** `crypto/ed25519` ships with Go, so signing and checking tokens needs no other crypto library. Every dependency is supply chain risk, and crypto dependencies are the highest risk. We have 5 direct dependencies; the only crypto one is bcrypt (`golang.org/x/crypto`), for the operator and app secrets.
 
 **Fast and small.** 32-byte keys, 64-byte signatures, and signing is fast enough that token issuance isn't a bottleneck even under load.
 
@@ -132,14 +132,14 @@ This is the "secret zero" problem. Every identity system faces it.
 
 A **launch token** is a one-time entry pass. It's:
 
-- **Pre-authorized** — the app (or admin) creates it with a scope ceiling and max TTL. The agent can't exceed these limits.
+- **Pre-authorized** — the app creates it with a scope ceiling and max TTL. The agent can't exceed these limits.
 - **Single-use** — consumed on first successful registration. Can't be replayed.
 - **Short-lived** — 30 seconds by default. If the agent doesn't register in time, the token expires and a new one must be created.
 - **Not a JWT** — it's an opaque random hex string. No claims, no signature. It's a lookup key that maps to a policy record in the broker. This is intentional: the launch token is consumed during registration and never used again, so it doesn't need to be self-verifiable.
 
 The flow: app creates launch token → delivers to agent (env var, orchestrator) → agent fetches a challenge nonce → agent signs nonce with its Ed25519 key → agent registers with launch token + signed nonce → broker verifies everything, consumes the launch token, issues a JWT.
 
-The challenge-response step (nonce signing) is critical — it cryptographically binds the agent to an Ed25519 key pair. The agent proves it holds a private key without transmitting it. This key binding is what makes mutual authentication possible later. The issued token names the key (`cnf.jkt`), and renew, release and delegate need a fresh proof signed with it (RFC 9449 DPoP format, Ed25519), so a copied token cannot be renewed, released or handed on. Two exceptions: agent tokens issued before this change name no key and can still be released or delegated without a proof until they expire, and a proof obtained together with its token can be used once within its 30 seconds. Used proofs are remembered per broker process only (cleared at restart), and the proof does not cover the request body. Details: [API: Key proof limits](api.md#key-proof-limits).
+The challenge-response step (nonce signing) is critical — it cryptographically binds the agent to an Ed25519 key pair. The agent proves it holds a private key without transmitting it. The issued token names the key (`cnf.jkt`), and renew, release and delegate need a fresh proof signed with it (RFC 9449 DPoP format, Ed25519), so a copied token cannot be renewed, released or handed on. Two exceptions: agent tokens issued before this change name no key and can still be released or delegated without a proof until they expire, and a proof obtained together with its token can be used once within its 30 seconds. Used proofs are remembered per broker process only (cleared at restart), and the proof does not cover the request body. Details: [API: Key proof limits](api.md#key-proof-limits).
 
 ---
 
@@ -160,7 +160,7 @@ We need to express: **what you can do**, **to what kind of thing**, **to which s
 
 `read:data:customers` says exactly: this agent can read the `data` resource, specifically the `customers` instance. Not all data — just customers.
 
-The wildcard (`*`) in the identifier position lets you express broader permissions when needed: `read:data:*` means read any data resource. But the wildcard only works in the identifier — you can't wildcard the action or resource. This prevents accidentally granting `*:*:*` through composition.
+The wildcard (`*`) in the identifier position lets you express broader permissions when needed: `read:data:*` means read any data resource. But the wildcard only works in the identifier — a `*` in the action or resource position is accepted but matches only a literal `*`. So `*:*:*` does not cover `read:data:customers`.
 
 ### Why This Matters for Attenuation
 
@@ -252,7 +252,7 @@ Specific mismatches:
 | Client credentials grant | Close to what apps do, but we add scope ceiling enforcement that OAuth doesn't have |
 | Token introspection | We have `POST /v1/token/validate`, but it's simpler — no active/inactive metadata, just valid/invalid + claims |
 
-We're not anti-OAuth. A planned OIDC bridge would let an AgentWrit identity token be exchanged for an OAuth/OIDC token that downstream services already trust — mounted behind a clean interface seam so the credential core stays simple. But the core itself doesn't need OAuth's complexity.
+We're not anti-OAuth. The core just doesn't need OAuth's complexity. There is no bridge today: the broker does not exchange its tokens for OAuth or OIDC tokens.
 
 ---
 
@@ -318,7 +318,7 @@ Each decision builds on the previous:
 6. **Tokens need permissions** → use `action:resource:identifier` scopes (granular, deterministic attenuation)
 7. **System needs management layers** → three roles: admin (operator), app (autonomous within ceiling), agent (does work)
 8. **Deployment can't be coupled to Docker** → remove sidecar, direct broker architecture
-9. **OAuth doesn't fit machine-to-machine ephemeral agents** → own token system, with a planned OIDC bridge behind an interface seam
+9. **OAuth doesn't fit machine-to-machine ephemeral agents** → own token system
 10. **Admin launch token creation bypasses ceiling** → removed; only apps create launch tokens (TD-013, closed Dec 2026)
 11. **Different failure scenarios need different blast radii** → four revocation levels
 

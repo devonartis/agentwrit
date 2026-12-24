@@ -26,7 +26,7 @@ The registration flow gives you full control over your keys. You manage the cryp
   - Python 3.8+ with `requests` and `cryptography`
   - Go 1.24+ with the standard library
 
-The [AgentWrit Python SDK](python-sdk.md) handles the full agent lifecycle (its v0.3.0 does not send the key proof yet; see that page). This guide covers the raw HTTP API for any language.
+The [AgentWrit Python SDK](python-sdk.md) is on hold: its v0.3.0 cannot register agents with the current broker. This guide covers the raw HTTP API for any language.
 
 ---
 
@@ -573,7 +573,7 @@ sequenceDiagram
     B-->>App: new token (TTL=300s)
 ```
 
-If renewal fails with 401 `invalid_key_proof`, the proof was refused and your token is unchanged: build a fresh proof and retry. If renewal fails with another 401, your token was expired or revoked; with a 403, your session has reached its end or the token may not renew. Re-register with a new launch token from your app to get a fresh token.
+If renewal fails with 401 `invalid_key_proof`, the proof was refused and your token is unchanged: build a fresh proof and retry. If renewal fails with another 401, your token was expired or revoked; with a 403, your session has reached its end, the operator has lowered your app's scopes below what the token holds, or the token may not renew. Re-register with a new launch token from your app to get a fresh token.
 
 Renewal does not go on forever. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default, the token's `session_exp` claim). Near the end a renewed token is shorter than usual, so always use the returned `expires_in`. Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"` and your current token keeps working until then. Registering again with a new launch token starts a new session.
 

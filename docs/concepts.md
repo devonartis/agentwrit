@@ -65,7 +65,7 @@ AgentWrit implements the **Ephemeral Agent Credentialing** pattern, a security a
 2. **Task-Scoped Authorization** -- The app gives each agent only the permissions its task needs. The permissions are the limit, not the task's name ([what limits a token](#what-limits-a-token))
 3. **Zero-Trust Enforcement** -- Every request is authenticated and authorized independently
 4. **Automatic Expiration** -- Credentials expire on their own within minutes by default, and an agent can release its token as soon as the task is done
-5. **Accountability** -- All agent actions are logged in tamper-evident audit trails
+5. **Accountability** -- Issuing, handing on and revoking credentials, and most refusals, are recorded in a tamper-evident audit trail
 6. **Delegation Chain Integrity** -- Multi-agent workflows maintain cryptographic proof of authorization lineage
 
 These principles manifest as **eight concrete components** that work together to eliminate the credential exposure problem:
@@ -78,9 +78,9 @@ flowchart TB
         C2["C2: Short-Lived Task-Scoped Tokens<br/>JWTs with action:resource:identifier scope"]
         C3["C3: Zero-Trust Enforcement<br/>Per-request validation, no implicit trust"]
         C4["C4: Automatic Expiration & Revocation<br/>Time-based + 4-level revocation"]
-        C5["C5: Tamper-Evident Audit Logging<br/>Hash-chained, PII-sanitized trail"]
-        C6["C6: Agent-to-Agent Mutual Auth<br/>3-step cryptographic handshake"]
-        C7["C7: Delegation Chain Verification<br/>Scope attenuation + chain signing"]
+        C5["C5: Tamper-Evident Audit Logging<br/>Hash-chained trail"]
+        C6["C6: Agent-to-Agent Mutual Auth<br/>Go package, not in the running broker"]
+        C7["C7: Delegation Chain Verification<br/>Scope attenuation + chain in the signed token"]
     end
 
     C1 -->|"issues identity for"| C2
@@ -95,7 +95,7 @@ flowchart TB
 
 ---
 
-## The 7 Components
+## The 8 Components
 
 Each component follows the same structure: the **problem** it solves, the **solution** it provides, a **diagram** of the flow, and what **AgentWrit implements** concretely.
 
@@ -117,7 +117,7 @@ For example: `spiffe://agentwrit.local/agent/orch-456/task-789/a1b2c3d4`
 
 **Who names a task:** the app, not the agent. The app sets `orch_id` and `task_id` when it creates the launch token (both required; each one path segment of up to 128 letters, digits, dot, dash or underscore). The agent that registers with that token gets those names in its SPIFFE ID, its token and its audit entries. It may repeat them in the register request, but a different value is refused with 403 `name_mismatch` and the launch token is not used up. The broker generates the instance ID.
 
-This identity is globally unique per agent instance, includes task context and orchestration lineage, is cryptographically bound to the agent's Ed25519 key pair, and cannot be forged or transferred between agents.
+This identity is globally unique per agent instance, includes task context and orchestration lineage, and is signed into the token together with the agent's Ed25519 key, so nobody can change it without breaking the signature. A copied token still carries the same identity: [What limits a token](#what-limits-a-token) says where a copy is refused.
 
 ```mermaid
 sequenceDiagram
@@ -215,7 +215,7 @@ flowchart LR
     E -->|"Revoked"| Z4["401 Token Verification Failed"]
     E -->|"Not revoked"| F{"Check scope<br/>matches endpoint"}
     F -->|"Insufficient"| Z5["403 Insufficient Scope"]
-    F -->|"Sufficient"| G["Request Allowed<br/>+ Audit Logged"]
+    F -->|"Sufficient"| G["Request Allowed"]
 ```
 
 **What AgentWrit implements:**
@@ -223,9 +223,9 @@ flowchart LR
 - `ValMw.RequireScope` checks that the token's scope covers the endpoint's requirement
 - No session caching -- tokens are verified from scratch on each request
 - Revocation is checked against all 4 levels (token, agent, task, chain) on every validation
-- All access attempts (success and failure) are recorded in the audit trail
+- Refusals by `ValMw` are recorded in the audit trail, and so are sign-ins, registrations, and tokens issued, renewed, released, handed on or revoked. The broker does not see calls to your services. A service that needs a record of each access must keep its own
 - Error responses are sanitized -- `ValMw` returns a generic `"token verification failed"` message regardless of the specific failure reason, preventing information leakage about token state
-- Global `SecurityHeaders` middleware sets `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `X-Frame-Options: DENY` on all responses, with HSTS added when TLS is enabled
+- Global `SecurityHeaders` middleware sets `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `X-Frame-Options: DENY` on responses, with HSTS added when TLS is enabled
 - Global `MaxBytesBody` middleware limits all request bodies to 1 MB, protecting against oversized payloads
 
 ---
@@ -273,7 +273,7 @@ flowchart TB
 |-------|-------------|--------|
 | **Token** | Single credential stolen or leaked | The token's JTI |
 | **Agent** | Agent instance compromised (prompt injection, exploit); also stops what it handed on | The agent's SPIFFE ID |
-| **Task** | Entire task is suspect (data poisoning, wrong inputs); also stops what its agents were handed and what they handed on. Another app's task of the same name keeps working | The app ID and the task_id |
+| **Task** | Entire task is suspect (data poisoning, wrong inputs); also stops what its agents were handed and what they handed on, and no new agent of that app can register on the task. Another app's task of the same name keeps working | The app ID and the task_id |
 | **Chain** | Delegation chain exploited (privilege escalation); stops the root's own token and everything handed down from it | The root delegator's agent ID |
 
 **What AgentWrit implements:**
@@ -290,7 +290,7 @@ flowchart TB
 
 **Problem:** How do you know what happened? When an incident occurs, you need to reconstruct exactly which agents accessed which resources, in what order, and whether any actions were unauthorized. Logs that can be modified after the fact are worthless for forensics.
 
-**Solution:** An append-only, hash-chained audit trail records every significant operation. Each event includes a SHA-256 hash of the previous event, creating a tamper-evident chain. If an event is changed or removed, the chain no longer fits, and the broker reports it at its next start. That has limits, see [what the chain does not show](#what-the-chain-does-not-show). PII is automatically sanitized before storage.
+**Solution:** An append-only, hash-chained audit trail records what the broker issues, hands on and revokes, changes to apps, and most refusals. Each event includes a SHA-256 hash of the previous event, creating a tamper-evident chain. If an event is changed or removed, the chain no longer fits, and the broker reports it at its next start. That has limits, see [what the chain does not show](#what-the-chain-does-not-show).
 
 ```mermaid
 flowchart LR
@@ -363,20 +363,22 @@ To detect the first two, keep the `id` and `hash` of the last event somewhere th
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
 - Audit events persist to SQLite (configured via `AA_DB_PATH`); if no database path is set, events are stored in memory only
-- Event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited`, `audit_log_sealed`, `audit_log_check_failed`
+- Event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `audit_log_sealed`, `audit_log_check_failed`
 - Structured audit fields include: `resource` (resource being accessed), `outcome` (`success` or `denied`), `deleg_depth` (delegation chain depth), `deleg_chain_hash` (chain integrity hash), `bytes_transferred` (data size)
-- PII sanitization automatically redacts values associated with `secret`, `password`, `token_value`, and `private_key`; a list made only of well-formed permissions (`action:resource:identifier`) is stored as written, whatever a permission is named; inside any other value the caller chose it masks to the end of that value or list and keeps the rest of the entry, elsewhere a sensitive word before the first `=` or `: ` masks everything after it
+- The log masks values that follow the words `secret`, `password`, `token_value` and `private_key`. It does not recognize names, email addresses or other personal data, so keep those out of the app, agent, task and orchestrator names you choose. How the masking works: a list made only of well-formed permissions (`action:resource:identifier`) is stored as written, whatever a permission is named; inside any other value the caller chose it masks to the end of that value or list and keeps the rest of the entry, elsewhere a sensitive word before the first `=` or `: ` masks everything after it
 - Text a caller chose is quoted in `detail` unless it is plain, and unprintable characters are escaped (see [API Reference](api.md))
 - `GET /v1/audit/events` supports filtering by `agent_id`, `task_id`, `event_type`, `outcome`, `since`, `until`, with pagination via `limit` and `offset`
-- Every event includes the hash chain fields, enabling verification of trail integrity
+- Every event includes `hash` and `prev_hash`, so you can check the trail yourself, within the limits above
 
 ---
 
-### Component 6: Agent-to-Agent Mutual Authentication
+### Component 6: Agent-to-Agent Mutual Authentication (not in the running broker)
+
+**Status:** this is what the pattern asks for. AgentWrit has the handshake as a Go package with unit tests (`internal/mutauth`), but the broker does not use it: no route offers it and no agent is protected by it.
 
 **Problem:** How do agents verify each other? In multi-agent workflows, Agent A may need to request data from Agent B. Without mutual authentication, a rogue agent could impersonate Agent B and intercept sensitive data, or impersonate Agent A to trick Agent B into performing unauthorized actions.
 
-**Solution:** A 3-step cryptographic handshake where both agents present and validate each other's credentials. The initiating agent generates a challenge nonce. The responding agent signs it with its Ed25519 key. The initiator verifies the signature against the responder's registered public key. Anti-spoofing checks ensure that the agent presenting credentials is the same agent the token was issued to.
+**Solution in the pattern:** A 3-step cryptographic handshake where both agents present and validate each other's credentials. The initiating agent generates a challenge nonce. The responding agent signs it with its Ed25519 key. The initiator verifies the signature against the responder's registered public key. Anti-spoofing checks ensure that the agent presenting credentials is the same agent the token was issued to.
 
 ```mermaid
 sequenceDiagram
@@ -407,13 +409,11 @@ sequenceDiagram
     Note over A,B: Mutual authentication complete.<br/>Both agents verified.
 ```
 
-**What AgentWrit implements:**
-- Agents register directly with the broker via `POST /v1/register`, receiving a unique SPIFFE ID and JWT token
-- Anti-spoofing checks verify that declared agent identity matches the token's `sub` claim at every step
-- Agents exchange tokens with each other via application-layer protocols (HTTP, gRPC, etc.), presenting their broker-issued JWT
-- Token validation is performed by the receiving agent via `POST /v1/token/validate` to confirm authenticity
-- The broker's public key is published via `/v1/health` for agents to verify token signatures
-- Note: Agent-to-agent mutual auth relies on standard JWT verification and the broker's published public key
+**What the broker does today:**
+- Agents register with the broker via `POST /v1/register` and get a unique SPIFFE ID and a token bound to their key
+- An agent that receives a request from another agent can check that agent's token with `POST /v1/token/validate`, passing on the key proof that came with the request. The answer names the agent and its permissions, and covers expiry, revocation and the key proof
+- That checks one side only. To know who is answering, the calling agent has to check the other side the same way, or use TLS certificates
+- The broker does not publish its public key. `/v1/health` does not contain it
 
 ---
 
@@ -421,7 +421,7 @@ sequenceDiagram
 
 **Problem:** How do you prevent privilege escalation in multi-agent workflows? When Agent A delegates work to Agent B, which delegates to Agent C, how do you ensure that Agent C only has the permissions it legitimately needs? Without verification, a malicious agent could forge delegation claims to access resources it was never authorized to touch.
 
-**Solution:** A cryptographically signed delegation chain where permissions can never expand at each hop (same scope or narrower, never wider). Each delegation step creates a signed record that is appended to the chain. A chain hash (SHA-256 of the serialized chain) is embedded in the token, making the chain tamper-evident. Maximum delegation depth is limited to 5 hops.
+**Solution:** A delegation chain where permissions can never expand at each hop (same scope or narrower, never wider). Each delegation step adds a record to the chain, and the chain travels inside the token. The broker signs the whole token, so changing the chain breaks the token's signature. Maximum delegation depth is limited to 5 hops.
 
 ```mermaid
 sequenceDiagram
@@ -451,8 +451,8 @@ Scope attenuation rules at each delegation hop:
 **What AgentWrit implements:**
 - `DelegSvc` manages the delegation flow with scope attenuation enforcement
 - Maximum delegation depth of 5 hops, enforced before processing
-- Each delegation record is signed with the broker's Ed25519 key
-- Chain hash is SHA-256 of the JSON-serialized delegation chain, embedded in the `chain_hash` JWT claim
+- Each delegation record also carries its own signature by the broker's Ed25519 key. Nothing checks that signature later: the signature on the token is what protects the chain
+- Chain hash is SHA-256 of the JSON-serialized delegation chain, embedded in the `chain_hash` JWT claim. The broker does not compare it later
 - Chain-level revocation (`POST /v1/revoke` with `level: "chain"`) invalidates the root agent's own token and every token handed down from it
 - Default delegation token TTL is 60 seconds
 
@@ -462,18 +462,16 @@ Scope attenuation rules at each delegation hop:
 
 **Problem:** How do you know the credential system is healthy? Agents come and go in seconds. If the broker is silently dropping registrations, issuing tokens with wrong scopes, or experiencing latency spikes, no one notices until agents start failing in production. Traditional application monitoring (CPU, memory, disk) doesn't tell you whether the security system is working correctly.
 
-**Solution:** The broker exposes structured metrics, health checks, and error contracts that make security-relevant operational state visible to monitoring systems. Every request produces a structured log entry. Every denial, every revocation, every scope violation is counted and labeled. Health checks report not just "up/down" but whether the database is connected and how many audit events have been recorded.
+**Solution:** The broker exposes structured metrics, health checks, and error contracts that make security-relevant operational state visible to monitoring systems. Every request produces a structured log entry. Tokens, registrations, operator sign-ins and revocations are counted; most refused requests are in the audit trail. Health checks report not just "up/down" but whether the database is connected and how many audit events have been recorded.
 
 **What AgentWrit implements:**
 
-- `internal/obs/obs.go` provides structured logging (`Ok`, `Warn`, `Fail`, `Trace`) and 12 Prometheus metrics:
+- `internal/obs/obs.go` provides structured logging (`Ok`, `Warn`, `Fail`, `Trace`) and Prometheus metrics:
   - `agentwrit_tokens_issued_total` (by scope) — are tokens being issued?
   - `agentwrit_tokens_revoked_total` (by level) — is revocation working?
   - `agentwrit_registrations_total` (by status) — are agents registering successfully?
   - `agentwrit_admin_auth_total` (by status) — are admin logins working?
-  - `agentwrit_request_duration_seconds` (by endpoint) — latency per endpoint
-  - `agentwrit_active_agents` — current registered agent count
-  - `agentwrit_clock_skew_total` — clock drift events
+  - `agentwrit_active_agents` — registrations since the broker started. It never goes down, so it does not show how many agents are active
   - `agentwrit_audit_events_total` — total audit trail size
   - `agentwrit_audit_write_duration_seconds` — audit write latency
   - `agentwrit_db_errors_total` — database error count
@@ -484,14 +482,14 @@ Scope attenuation rules at each delegation hop:
   - `agentwrit_audit_integrity_problems` — problems found in the saved audit log at startup
 - `GET /v1/health` returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N,"audit_unsaved_events":0,"audit_integrity_problems":0}` (`status` is `"degraded"` while either of the last two is above 0)
 - `GET /v1/metrics` exposes all Prometheus metrics for scraping
-- `internal/problemdetails/problemdetails.go` provides RFC 7807 `application/problem+json` error responses with request IDs on every error, enabling correlation between client errors and broker logs
+- `internal/problemdetails/problemdetails.go` provides RFC 7807 `application/problem+json` error responses with request IDs, enabling correlation between client errors and broker logs. An unknown path (404) and a wrong method (405) answer in plain text, with the request ID in the `X-Request-ID` header only
 - Every HTTP request is logged with method, path, status code, latency, and request ID via `handler.LoggingMiddleware`
 
 ---
 
 ## Pattern Component → Code Reference
 
-All 8 components of the [Ephemeral Agent Credentialing v1.4](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4-technical.md) pattern are implemented:
+The broker implements seven of the 8 components of the [Ephemeral Agent Credentialing v1.4](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4-technical.md) pattern. Component 6 exists as a Go package that the broker does not use:
 
 | # | Pattern Component | Go Packages | Key Endpoints |
 |---|---|---|---|
@@ -517,10 +515,10 @@ Understanding what AgentWrit defends against -- and what it does not -- is essen
 | **Credential theft** | The broker, and services that check with it, refuse a copied agent token without the agent's key. Where a copy is accepted, short lifetimes (minutes by default) limit how long. See [what limits a token](#what-limits-a-token). |
 | **Compromised agents** | The agent's permissions limit what it can reach. Unique identity per instance prevents cross-agent access. Revocation enables immediate invalidation. |
 | **Lateral movement** | Scope boundaries prevent accessing resources outside the token's permissions. Zero-trust validation on every request. |
-| **Agent impersonation** | Mutual authentication verifies both sides. Anti-spoofing checks match token identity to declared identity. |
-| **Delegation exploitation** | Scope attenuation is one-way (narrow only). Chain signing prevents forgery. Depth limit (5) prevents unbounded chains. |
+| **Agent impersonation** | Registering proves that the agent holds its key, and the identity is signed into its token. The broker, and services that check with it, then ask for a proof made with that key. Agents that call each other directly must check each other's tokens: the broker has no agent-to-agent handshake. |
+| **Delegation exploitation** | Scope attenuation is one-way (narrow only). The delegation chain is inside the signed token, so its holder cannot edit it. Depth limit (5) prevents unbounded chains. |
 | **Malicious insiders** | A tamper-evident audit trail creates accountability. Scope enforcement limits what even authorized users can issue. |
-| **Rogue/misbehaving agents** | Credentials expire automatically regardless of agent behavior. Anomaly detection can trigger revocation. |
+| **Rogue/misbehaving agents** | Credentials expire regardless of agent behavior. An operator can revoke them earlier; the broker does not look for unusual behavior. |
 
 ### What We Do NOT Defend Against
 
@@ -561,14 +559,11 @@ flowchart TB
     Broker -->|"issues admin / app / agent credentials to"| Orch
     Broker -->|"issues agent credentials to"| AgentA
     Broker -->|"issues agent credentials to"| AgentB
-    Broker -->|"publishes signing key to"| RS
+    Broker -->|"answers token checks from"| RS
     AgentA -->|"presents tokens to"| RS
     AgentB -->|"presents tokens to"| RS
     Broker -->|"records events in"| AuditTrail
-    Orch -->|"records activity in"| AuditTrail
-    AgentA -->|"records activity in"| AuditTrail
-    AgentB -->|"records activity in"| AuditTrail
-    RS -->|"records access decisions in"| AuditTrail
+    RS -->|"records each access in"| OwnLog["Its own access log"]
 
     style Broker fill:#e3f2fd,stroke:#42a5f5,color:#0d47a1
     style Orch fill:#e8f5e9,stroke:#66bb6a,color:#1b5e20
@@ -589,8 +584,8 @@ flowchart TB
 | Credential lifetime | Months or years | 15-60 minutes | 1-12 hours | 1-15 minutes (default 5) |
 | Immediate revocation | Rotate shared secret (breaks everything) | Token revocation (not always supported) | IAM policy change (propagation delay) | 4-level revocation (token, agent, task, chain) |
 | Per-agent audit trail | No (shared identity, no attribution) | Partial (if tokens are unique) | Yes (via CloudTrail/Activity Log) | Yes -- hash-chained, per-agent, tamper-evident |
-| Delegation verification | No | No standard mechanism | No (trust is binary) | Yes -- signed chain with scope attenuation |
-| Mutual agent authentication | No | No | No | Yes -- 3-step handshake |
+| Delegation verification | No | No standard mechanism | No (trust is binary) | Yes -- scope attenuation at every hop, chain carried in the signed token |
+| Mutual agent authentication | No | No | No | No -- a Go package exists, the broker does not use it |
 | Designed for AI agents | No | No | No (designed for services) | Yes -- built for ephemeral, autonomous agents |
 
 **When to use AgentWrit:** Multi-agent AI systems where agents need privileged access, lifetimes are measured in minutes, compliance requires least-privilege controls, and you need delegation chain integrity.
@@ -676,7 +671,7 @@ In December 2025, CVE-2025-68664 (CVSS 9.3, Critical) was disclosed in langchain
 | Cloud credentials with broad permissions | Narrow credentials: access only to what the agent's permissions allow |
 | Credentials valid indefinitely | Tokens expire in minutes. With the agent's key they can be renewed, but only until the agent's session ends |
 | Single compromise exposes all resources | Compromise limited to the agent's permissions, until its session ends or it is revoked |
-| No visibility into credential usage | Full audit trail detects anomalous access patterns |
+| No visibility into credential usage | The audit trail shows what the agent did at the broker: registered, renewed, handed on access, was refused. The broker does not look for unusual patterns: read the trail or set alerts on it |
 
 The core lesson: agents should never hold long-lived secrets in their environment. With ephemeral credentialing, even a successful exploitation of CVE-2025-68664 would yield credentials that end with the agent's session at the latest and only grant access to a narrow slice of resources.
 

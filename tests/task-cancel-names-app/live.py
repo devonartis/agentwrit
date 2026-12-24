@@ -33,6 +33,7 @@ ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "A
        "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": BROKER, "COMPOSE_PROJECT_NAME": PROJECT}
 COMPOSE = ["docker", "compose", "-p", PROJECT]
 REASON = "the receiving agent, its task or the access being handed on has been revoked"
+NO_SIGN_UP = "the launch token's task or the app that created it has been revoked"
 TASK = f"task-001-{RUN}"  # both apps picked this name
 OUT, RESULTS, PROC = [], [], None
 
@@ -138,7 +139,7 @@ class Agent:
         sig = json.loads(subprocess.check_output(["./bin/edsign", "-key", str(self.key), ch["nonce"]]))
         self.status, reg = call(BROKER + "/v1/register", {"launch_token": lt.get("launch_token", ""), "nonce": ch["nonce"],
                                                           **sig, "requested_scope": ["read:data:*"]})
-        self.id, self.token = reg.get("agent_id", ""), reg.get("access_token", "")
+        self.id, self.token, self.detail = reg.get("agent_id", ""), reg.get("access_token", ""), reg.get("detail")
 
     def send(self, method, url, body=None, token=None):
         """Any call an agent makes carries its token and a fresh signature made with its own key."""
@@ -268,12 +269,12 @@ def stories():
     # A restarted broker hands access on only between agents that signed up since.
     s_new, s_newer = Agent(shipping_token, f"help-{RUN}"), Agent(shipping_token, TASK)
     b_new, b_newer = Agent(billing_token, f"help-{RUN}"), Agent(billing_token, TASK)
-    check("new agents signed up, of four", 4, sum(a.status == 200 for a in (s_new, s_newer, b_new, b_newer)))
+    check("new agents signed up, of three", 3, sum(a.status == 200 for a in (s_new, s_newer, b_new)))
     check("outside service serves: shipping's new agent on that task name", "served", s_newer.served())
     token = handed("shipping hands access to it", s_new, s_newer)
     check("the outside service serves it", "served", s_newer.served(token))
-    check("outside service refuses: billing's new agent on that task name", "refused", b_newer.served())
-    check("billing hands access to it: refused", 403, b_new.hand_on(b_newer)[0])
+    check("billing's new agent on that task name cannot sign up, and is told why", [403, NO_SIGN_UP], [b_newer.status, b_newer.detail])
+    check("it gets no token", False, bool(b_newer.token))
 
     table("N8 [ACCEPTANCE]: a task of an app that was removed", "Operator",
           "During an incident people remove the app first and then cancel what it was doing. Neither may be an error.")

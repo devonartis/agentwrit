@@ -60,7 +60,11 @@ func TestTaskCancel_LeavesTheOtherAppAlone(t *testing.T) {
 			if got := b.handOn(t, receiver, giver); !b.valid(t, got) {
 				t.Error("shipping's agent on the same task name cannot hand access on")
 			}
-			b.refusedHandOn(t, b.agentOn(t, billing, "task-002"), b.agentOn(t, billing, "task-001"))
+			other := b.agentOn(t, billing, "task-002")
+			if phase == "at once" {
+				b.refusedHandOn(t, other, bill.lead)
+			}
+			b.refusedSignUp(t, billing, "task-001")
 		})
 	}
 

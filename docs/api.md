@@ -8,7 +8,7 @@ Complete HTTP API specification for all endpoints.
 
 AgentWrit exposes a JSON HTTP API. All request and response bodies use `Content-Type: application/json`. The broker listens on port 8080 by default (`AA_PORT`).
 
-All error responses use RFC 7807 `application/problem+json` format:
+Error responses use RFC 7807 `application/problem+json` format. Two answers do not: an unknown path (404) and a wrong method (405) are plain text.
 
 ```json
 {
@@ -23,13 +23,13 @@ All error responses use RFC 7807 `application/problem+json` format:
 }
 ```
 
-The `error_code` field is always present. The `hint` field is optional and present on extended error responses.
+In this format the `error_code` field is always present. The `hint` field is optional and present on extended error responses.
 
 All responses include an `X-Request-ID` header. If the client sends `X-Request-ID`, it is propagated; otherwise the broker generates one.
 
-All responses include security headers: `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `X-Frame-Options: DENY`. When TLS is enabled (`AA_TLS_MODE=tls` or `mtls`), responses also include `Strict-Transport-Security` (HSTS).
+Responses include security headers: `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `X-Frame-Options: DENY`. When TLS is enabled (`AA_TLS_MODE=tls` or `mtls`), responses also include `Strict-Transport-Security` (HSTS).
 
-Request bodies are limited to 1 MB on ALL endpoints (enforced by global middleware).
+Request bodies are limited to 1 MB on ALL endpoints (enforced by global middleware). A larger body answers 413.
 
 **Error sanitization:** Token validation, renewal, and auth middleware endpoints return generic error messages (e.g., `"token is invalid or expired"`, `"token renewal failed"`, `"token verification failed"`) to prevent leaking internal details to clients.
 
@@ -94,7 +94,7 @@ sequenceDiagram
 
 Three mechanisms are used, depending on the endpoint:
 
-1. **None** -- Public endpoints (health, metrics, challenge, validate, token validate, admin auth)
+1. **None** -- Public endpoints (health, metrics, challenge, token validate). Admin auth and app auth need no token either: they take the credentials in the body
 2. **Access token** -- JWT in the `Authorization` header. App and operator tokens use `Authorization: Bearer <token>`. Agent tokens (they name a key, `cnf.jkt`) use `Authorization: DPoP <token>` with a [key proof](#key-proof-dpop-header) where the endpoint requires one. The wrong scheme answers `401` "invalid authorization scheme" and is audited as `token_auth_failed`, not `key_proof_failed`. The `ValMw` middleware verifies signature, checks revocation, and injects claims into context. Where an endpoint below says "Bearer token" and an agent token is used, send it as `DPoP`.
 3. **Launch token** -- Passed in the request body field `launch_token` during agent registration. Not a Bearer token.
 
@@ -292,8 +292,8 @@ Authenticate as an administrator using the shared secret.
 
 | Field | Type | Description |
 |---|---|---|
-| `access_token` | string | Admin JWT (TTL 300s) |
-| `expires_in` | int | Always 300 |
+| `access_token` | string | Admin JWT |
+| `expires_in` | int | Seconds until the token expires: 300, unless `AA_ADMIN_TOKEN_TTL` sets another value |
 | `token_type` | string | Always `"Bearer"` |
 
 The admin JWT carries scopes: `admin:launch-tokens:*`, `admin:revoke:*`, `admin:audit:*`.
@@ -362,9 +362,12 @@ The app names the orchestrator and task when it creates the launch token. The ag
 | 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key. A launch token that was already used, presented again before or after it expired, is also recorded in the audit trail as `launch_token_reused` |
 | 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
 | 403 | `name_mismatch` | `orch_id` or `task_id` was sent and differs from the launch token's. Detail: `"orch_id or task_id differs from the launch token"`. The launch token is not used up |
+| 403 | `forbidden` | The launch token's task, or the app that created it, has been [revoked](#post-v1revoke), so the agent's token would never work. Detail: `"the launch token's task or the app that created it has been revoked"`. No token is issued. The launch token is not used up, unless the revocation arrived while the registration was running. Trying again does not help: a revocation is not undone |
 | 500 | `internal_error` | Unexpected failure |
 
 A refusal of a good launch token is recorded as `registration_policy_violation`, outcome `denied`, naming the app that made the launch token. Two of the above are not: malformed JSON, because the broker does not read a launch token from it, and 500.
+
+A registration already in progress when the task or app is revoked can still answer 200 just after the revocation has answered. It counts as registered just before the revocation, and its token is refused from its first use.
 
 ```bash
 curl -X POST http://localhost:8080/v1/register \
@@ -461,7 +464,7 @@ The examples below use `dpop_proof`, or `$DPOP` for a proof built this way.
 
 #### POST /v1/token/renew
 
-Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL, unless the app's current `token_ttl` is lower. The MaxTTL ceiling still applies. The predecessor token is revoked, and that revocation saved, before the replacement is issued. If the revocation cannot be saved, nothing changes: the broker answers 503, the presented token stays valid, and the caller can retry. If the revocation is saved but issuing the replacement then fails, the old token is no longer valid and the agent must register again.
+Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL, unless the app's current `token_ttl` is lower. The MaxTTL ceiling still applies. The predecessor token is revoked, and that revocation saved, before the replacement is issued. If the revocation cannot be saved, nothing changes: the broker answers 503, the presented token stays valid, and the caller can retry with a fresh key proof. If the revocation is saved but issuing the replacement then fails, the old token is no longer valid and the agent must register again.
 
 Only agent tokens can be renewed. Operator (admin) and app tokens are refused with 403 and are not revoked; operators and apps sign in again when their token runs out.
 
@@ -492,7 +495,7 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 | 403 | `forbidden` | The token was delegated (it has a delegation chain). Detail: `"delegated tokens cannot be renewed"`. Not revoked; it works until its own end. For longer work the delegating agent delegates again. |
 | 403 | `scope_violation` | The token's scope is above the app's current limit. Detail: `"the token's scope exceeds the app's current limit; register again"`. Not revoked; it works until its own end. Audited as `token_renewal_failed`, outcome `denied`. |
 | 503 | `service_unavailable` | The app's current limit could not be read. Detail: `"the app's current limit could not be checked; retry"`. No new token is issued and the current token is still valid; send the request again with a fresh key proof. |
-| 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
+| 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; send the request again with a fresh key proof. |
 
 ```bash
 # DPOP: a proof for POST http://localhost:8080/v1/token/renew and this token
@@ -559,7 +562,7 @@ Each `DelegRecord`:
 | `agent` | string | SPIFFE ID of the delegating agent |
 | `scope` | string[] | Scope held at time of delegation |
 | `delegated_at` | string | RFC3339 timestamp |
-| `signature` | string | Ed25519 hex signature of the record |
+| `signature` | string | Ed25519 hex signature of the record. The broker does not check it later: the signature on the token protects the whole chain |
 
 **Error responses:**
 
@@ -684,11 +687,11 @@ Revoke tokens at one of four levels.
 
 An `agent` cancel reaches further than the agent's own tokens: every token handed on through that agent with `/v1/delegate` is cancelled too, at any depth. In a chain A → B → C, cancelling B stops B's and C's handed-on tokens; A's keeps working, and so does any token C got another way. It holds after a broker restart. A `token` cancel stops only that one token, not tokens handed on from it.
 
-The `agent` level also takes an app, written `app:<app_id>`: it stops the app's own tokens, every agent of that app and everything those agents handed on. This is the entry the broker saves when an app is removed. Used directly, it cannot be undone and the app stays registered but every token it gets is refused, so remove the app instead.
+The `agent` level also takes an app, written `app:<app_id>`: it stops the app's own tokens, every agent of that app and everything those agents handed on. This is the entry the broker saves when an app is removed. Used directly, it cannot be undone and the app stays registered but every token it gets is refused and its agents cannot register, so remove the app instead.
 
-A `task` cancel names the app as well as the task (`app_id`), because apps choose their own task names and two apps can use the same one. It stops every token of that app's agents on the task, and every token whose access passed through one of them, as giver or receiver, at any depth. If A (task-a) hands access to B (task-b), a cancel of either task stops the handed-on token. A cancel of task-b leaves A's own token and what A handed to other agents working. It holds after a broker restart. Nobody can hand access to an agent whose task is revoked (403, see [POST /v1/delegate](#post-v1delegate)). Another app's task of the same name keeps working. Two cases reach further, because the app is not known:
+A `task` cancel names the app as well as the task (`app_id`), because apps choose their own task names and two apps can use the same one. It stops every token of that app's agents on the task, and every token whose access passed through one of them, as giver or receiver, at any depth. If A (task-a) hands access to B (task-b), a cancel of either task stops the handed-on token. A cancel of task-b leaves A's own token and what A handed to other agents working. It holds after a broker restart. Nobody can hand access to an agent whose task is revoked (403, see [POST /v1/delegate](#post-v1delegate)), and no new agent of that app can register on the task (403, see [POST /v1/register](#post-v1register)). The app can still create launch tokens for it, but they cannot be used; give new work a new `task_id`. Another app's task of the same name keeps working. Two cases reach further, because the app is not known:
 
-- A task cancel saved before `app_id` was required names no app. It keeps stopping that task name in every app.
+- A task cancel saved before `app_id` was required names no app. It keeps stopping that task name in every app, and no app's agents can register on it.
 - An agent token issued before tokens carried `app_id` names no app. Any app's cancel of its task name stops it.
 
 A removed app is accepted. An app the broker never had answers 404 and nothing is cancelled. If the broker cannot look the app up because of a database problem, it goes ahead with the cancel and writes a warning to its log, so check the `app_id` in the answer.
@@ -807,7 +810,7 @@ Each `AuditEvent`:
 | `agent_id` | string | Agent SPIFFE ID. For a refusal before an agent has one: `app:<app_id>`, or `admin` for the operator. `launch_token_reused` and `app_auth_failed` leave it empty and name the app or client in the detail |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
-| `detail` | string | Human-readable description (PII-sanitized). Values the caller chose may appear in quotes, see below |
+| `detail` | string | Human-readable description. Values after the words `secret`, `password`, `token_value` and `private_key` are masked; other personal data is not recognized. Values the caller chose may appear in quotes, see below |
 | `resource` | string | Target resource path (e.g. API endpoint) |
 | `outcome` | string | Event outcome: `success` or `denied` |
 | `deleg_depth` | int | Delegation chain depth (0 = direct) |
@@ -830,7 +833,7 @@ The event types span the lifecycle events (`admin_auth`, `agent_registered`, `to
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope, or asked for scope above the app's current limit. In the second case the detail is `delegation refused \| caller=<giver> \| target=<receiver> \| scope exceeds the app's current limit \| requested=[…] \| app_limit=[…] \| app_id=<app> \| jti=<giver's token ID>` |
 | `token_released` | Agent voluntarily surrendered its credential |
-| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
+| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a revoked task or app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. A refused registration leaves no `agent_registered` or `token_issued` event. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
 | `launch_token_denied` | `POST /v1/app/launch-tokens` was refused. `agent_id` is `app:<app_id>`. A request beyond the app's scope ceiling is `scope_ceiling_exceeded` instead |
 | `app_registration_denied` | `POST /v1/admin/apps` was refused with 400. The detail holds the app name as sent, the operator and the reason (`app=… created_by=… reason=…`), and the scopes when they are the reason |
 | `app_update_denied` | `PUT /v1/admin/apps/{id}` was refused with 400 or 404 (`app_id=… updated_by=… reason=…`). `scopes` and `token_ttl` are saved one after the other, so one request can leave `app_updated` for the scopes and `app_update_denied` for the lifetime |
@@ -902,11 +905,11 @@ Register a new application. The broker generates a `client_id` and `client_secre
 | `scopes` | string[] | Yes | Scope ceiling for this app's tokens |
 | `token_ttl` | int | No | Lifetime of the app's own token in seconds, 60 to 86400, and the longest agent token the app can create (default: `AA_APP_TOKEN_TTL`, typically 1800) |
 
-**Response 200:**
+**Response 201:**
 
 | Field | Type | Description |
 |---|---|---|
-| `app_id` | string | Application ID (UUID) |
+| `app_id` | string | Application ID, for example `app-my-pipeline-a1b2c3` |
 | `client_id` | string | Generated client identifier |
 | `client_secret` | string | Generated secret (**returned only once**) |
 | `scopes` | string[] | Scope ceiling |
@@ -996,7 +999,7 @@ Update an application's scope ceiling or token TTL.
 | `scopes` | string[] | No | New scope ceiling |
 | `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value also shortens agent tokens from launch tokens already made, and the next token of every running agent |
 
-A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused.
+A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused. If the limit changes while a registration is running, the registration is either refused, which can use the launch token up, or counts as made before the change.
 
 Agents already registered are held to the new limit the next time they renew or delegate. A token that holds more than the new scope ceiling cannot be renewed, and only scope inside the ceiling can be delegated, both 403 `scope_violation`. A longer lifetime is shortened to the new `token_ttl`. Tokens already issued are not revoked: each works until its own end. To stop an agent sooner, [revoke](#post-v1revoke) it. A raised limit does not widen tokens already issued; the agent registers again. Agent tokens issued before the `app_id` claim existed name no app, so their renewal is not checked; they end at their session end at the latest.
 
@@ -1125,7 +1128,7 @@ Agent self-revocation. An authenticated agent surrenders its credential by revok
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 401 | `unauthorized`, `error_code` `invalid_key_proof` | The token names a key and the key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. The token is not released. |
 | 401 | `unauthorized` | The broker does not accept the token: already released, revoked, expired, malformed or issued by another broker. Detail: `"token verification failed"` |
-| 503 | `service_unavailable` | The release could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is still valid; release it again until you get 204. |
+| 503 | `service_unavailable` | The release could not be saved to the database. Detail: `"cancellation was not saved; retry"`. The token is still valid; release it again until you get 204, for a token that names a key with a fresh key proof each time. |
 
 **Retrying a release:** releasing an already-released token returns 401 `"token verification failed"`, the same answer as for any token the broker does not accept. Each retry before the token expires is recorded as `token_revoked_access`. The `awrit` CLI reports that there is nothing to release and exits 0; it cannot tell this apart from a token this broker never issued, so check which broker you are calling.
 
@@ -1222,10 +1225,12 @@ A `*` in the identifier position of an allowed scope covers any specific identif
 
 ### Attenuation
 
-Scopes can never expand — same or narrower, never wider. This is enforced at two points:
+Scopes can never expand — same or narrower, never wider. This is enforced at these points:
 
-1. **Registration:** `requested_scope` must be a subset of `launch_token.allowed_scope`
-2. **Delegation:** `delegated_scope` must be a subset of `delegator.scope`
+1. **Launch token:** `allowed_scope` must be a subset of the app's scope ceiling
+2. **Registration:** `requested_scope` must be a subset of `launch_token.allowed_scope` and of the app's current scope ceiling
+3. **Delegation:** the requested `scope` must be a subset of the delegator's scope and of the app's current scope ceiling
+4. **Renewal:** the token's scope must be a subset of the app's current scope ceiling
 
 ---
 
@@ -1239,7 +1244,7 @@ All tokens issued by AgentWrit use EdDSA (Ed25519) signing with compact JWT seri
 |---|---|---|---|
 | `Iss` | `iss` | string | Value of `AA_ISSUER`; empty string if unset (issuer validation skipped) |
 | `Sub` | `sub` | string | SPIFFE agent ID, `"admin"`, or `"app:{internal_app_id}"` |
-| `Aud` | `aud` | string[] | Value of `AA_AUDIENCE`; omitted if unset (audience validation skipped) |
+| `Aud` | `aud` | string[] | Value of `AA_AUDIENCE`; omitted if unset. The broker's own routes that need a token check it when it is set; a service should compare it with that value in the claims it gets from validate |
 | `Exp` | `exp` | int64 | Expiration timestamp (Unix seconds) |
 | `Nbf` | `nbf` | int64 | Not-before timestamp (Unix seconds) |
 | `Iat` | `iat` | int64 | Issued-at timestamp (Unix seconds) |
@@ -1289,11 +1294,12 @@ base64url({"alg":"EdDSA","typ":"JWT"}).base64url(claims).base64url(ed25519_signa
 
 ### Rate Limiting
 
-Applied to `POST /v1/admin/auth` and `POST /v1/app/auth`:
-- Rate: 5 requests per second per IP
-- Burst: 10
-- Response: HTTP 429 with `Retry-After: 1` header
-- IP extraction: `X-Forwarded-For` (first entry) or `RemoteAddr`
+| Endpoint | Counted per | Rate | Burst | `Retry-After` |
+|---|---|---|---|---|
+| `POST /v1/admin/auth` | IP address: `X-Forwarded-For` (first entry) or `RemoteAddr` | 5 per second | 10 | 1 |
+| `POST /v1/app/auth` | `client_id` | 10 per minute | 3 | 60 |
+
+Above the limit the answer is HTTP 429. Set limits for the other endpoints at your reverse proxy.
 
 ---
 
@@ -1309,11 +1315,9 @@ Applied to `POST /v1/admin/auth` and `POST /v1/app/auth`:
 | `agentwrit_admin_auth_total` | CounterVec | `status` | Admin auth attempts (success/failure) |
 | `agentwrit_launch_tokens_created_total` | Counter | -- | Launch tokens created |
 | `agentwrit_launch_token_reuse_attempts_total` | Counter | -- | Refused attempts to use a launch token that was already used. Rises on every attempt; the `launch_token_reused` audit entries are limited per launch token |
-| `agentwrit_active_agents` | Gauge | -- | Currently registered agents |
+| `agentwrit_active_agents` | Gauge | -- | Registrations since the broker started. Never goes down, so it does not show how many agents are active |
 | `agentwrit_audit_unsaved_events` | Gauge | -- | Audit events held in memory because saving them failed |
 | `agentwrit_audit_integrity_problems` | Gauge | -- | Problems found in the saved audit log at startup |
-| `agentwrit_request_duration_seconds` | HistogramVec | `endpoint` | Request latency |
-| `agentwrit_clock_skew_total` | Counter | -- | Clock skew events |
 
 ---
 

@@ -122,6 +122,7 @@ except requests.exceptions.HTTPError as e:
 | 401 | Launch token invalid or expired | Create a fresh launch token from your app |
 | 403 | Requested scope exceeds launch token policy | Ask your operator to widen the app's ceiling and have the app create a wider launch token, or narrow `requested_scope` |
 | 403 | `name_mismatch`: `orch_id` or `task_id` differs from the launch token | Leave both out of the request. The launch token is not used up |
+| 403 | `forbidden`, "the launch token's task or the app that created it has been revoked": the operator stopped this task or this app | Do not retry. If the work should go on, ask your operator, then have the app create a launch token with a new `task_id` |
 
 ---
 
@@ -373,7 +374,7 @@ try {
 
 **If this fails:**
 
-A `200 OK` with `"valid": false` covers every token-rejection reason — the response does **not** distinguish them. The reasons below are why a token *can* be invalid, not values you'll see in the response. Re-register to get a fresh token; an operator can confirm the cause from the audit trail.
+A `200 OK` with `"valid": false` covers every token-rejection reason — the response does **not** distinguish them. The reasons below are why a token *can* be invalid, not values you'll see in the response. Re-register to get a fresh token; an operator can see in the audit trail whether the token was revoked, released or renewed. The reason for one failed check is in the broker's log.
 
 | Reason (not distinguishable in the response) | Meaning |
 |-------|---------|
@@ -694,9 +695,10 @@ manager.stop();
 | 401 | Token expired, or issued before session ends or key binding existed | Re-run the full registration flow with a fresh launch token |
 | 401 `invalid_key_proof` | Key proof missing or invalid (wrong key, old or reused proof, wrong URL, clock more than about 30 seconds off) | The token is still valid: build a fresh proof with the registered key and retry |
 | 403 | Session end reached (`"session limit reached; register again"`) | Expected for long work: get a new launch token from your app and register again; the current token works until `session_exp` |
+| 403 | The operator lowered the app's scopes (`"the token's scope exceeds the app's current limit; register again"`) | Get a launch token within the new limit and register again; the current token works until its own end |
 | 401 | Token revoked (answered like any other token the broker does not accept) | Re-run the full registration flow with a fresh launch token; ask your operator to check the audit log |
 | 502 | Broker unreachable | Retry with exponential backoff |
-| 503 | Broker unavailable | Retry with exponential backoff; use stale token if available locally |
+| 503 | The broker could not finish the renewal; your current token still works until its own end | Retry with exponential backoff and a fresh key proof each time |
 
 ---
 
@@ -760,7 +762,7 @@ Delegation lets your agent issue a token to another registered agent with the sa
 
 The delegated token also never outlives yours: if you ask for a longer `ttl` than your token has left, you get what is left, and `expires_in` tells you how long it really is. You cannot delegate to yourself or back to an agent that handed this access to you, and a delegated token cannot be renewed — when the work needs more time, delegate again from your own (renewed) token.
 
-**What's happening:** Delegation creates a new token signed by the broker, with a reference back to your token in the delegation chain. This allows you to hand off work to another agent without exposing your full token. The chain is cryptographically verified; each entry's scope must be covered by the delegator's scope. The call needs a key proof signed with your registered key ([Build a Key Proof](#build-a-key-proof)), and the new token names the receiving agent's registered key: only that agent can hand it on or release it.
+**What's happening:** Delegation creates a new token signed by the broker, with a reference back to your token in the delegation chain. This allows you to hand off work to another agent without exposing your full token. The scope you hand on must be covered by your own. The chain is part of the signed token, so nobody can change it without breaking the signature. The call needs a key proof signed with your registered key ([Build a Key Proof](#build-a-key-proof)), and the new token names the receiving agent's registered key: only that agent can hand it on or release it.
 
 **Python example:**
 
@@ -934,7 +936,7 @@ try {
 - The `delegate_to` must be the SPIFFE ID of a registered agent.
 - The receiving agent and its task must not be revoked.
 - Default TTL is 60 seconds if not specified.
-- Each chain entry is cryptographically signed; the token includes a `chain_hash` claim for integrity verification.
+- The chain and its `chain_hash` are inside the token, and the token's signature protects them. The broker does not check the entries' own signatures later.
 
 **If delegation fails:**
 
@@ -1429,7 +1431,7 @@ except requests.exceptions.RequestException as e:
 
 AgentWrit provides four revocation levels, each with a different blast radius. Use the narrowest level that addresses the incident.
 
-**What's happening:** Revocation is cryptographically verified: revoked tokens are immediately rejected on the next validation. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one app's task and the access handed to or by its agents, or a root agent's token and everything handed down from it.
+**What's happening:** The broker keeps a list of what was revoked and looks at it on every check, so a revoked token is refused the next time the broker sees it. A service that never asks the broker does not notice. The four levels allow you to target the exact scope of compromise—single token, all tokens for one agent, all tokens for one app's task and the access handed to or by its agents, or a root agent's token and everything handed down from it.
 
 **Using awrit (recommended):**
 
@@ -1444,6 +1446,8 @@ awrit revoke --level agent --target spiffe://agentwrit.local/agent/orch/task/ins
 
 # Task-level: revoke all tokens for one app's task, and all access handed to or by its agents
 # (awrit app list shows the app IDs; another app's task-001 keeps working)
+# No new agent of that app can register on the task afterwards. It cannot be undone:
+# give new work a new task name
 awrit revoke --level task --app app-my-pipeline-a1b2c3 --target task-001
 
 # Chain-level: revoke a root agent's own token and every token handed down from it
@@ -1454,12 +1458,12 @@ awrit revoke --level chain --target spiffe://agentwrit.local/agent/orch/task/ins
 
 ```bash
 #!/bin/bash
-set -e
+set -euo pipefail  # stop when a call fails
 
 BROKER="http://localhost:8080"
 
 # Authenticate
-ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
+ADMIN_TOKEN=$(curl -sS --fail-with-body -X POST "$BROKER/v1/admin/auth" \
   -H "Content-Type: application/json" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
@@ -1469,7 +1473,7 @@ ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
 JTI=$(python3 -c 'import base64,json,sys; p=sys.argv[1].split(".")[1]; print(json.loads(base64.urlsafe_b64decode(p+"="*(-len(p)%4)))["jti"])' "TOKEN_TO_REVOKE")
 
 # Revoke by JTI (token-level)
-curl -s -X POST "$BROKER/v1/revoke" \
+curl -sS --fail-with-body -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d "{\"level\": \"token\", \"target\": \"$JTI\"}" \
@@ -1495,19 +1499,19 @@ This answer means that the cancel was saved, not that the target exists: see [Ch
 
 ```bash
 #!/bin/bash
-set -e
+set -euo pipefail  # stop when a call fails
 
 BROKER="http://localhost:8080"
 SPIFFE_ID="spiffe://agentwrit.local/agent/orch/task/instance"
 
 # Authenticate
-ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
+ADMIN_TOKEN=$(curl -sS --fail-with-body -X POST "$BROKER/v1/admin/auth" \
   -H "Content-Type: application/json" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
 # Revoke all tokens for this agent
-curl -s -X POST "$BROKER/v1/revoke" \
+curl -sS --fail-with-body -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d "{\"level\": \"agent\", \"target\": \"$SPIFFE_ID\"}" \
@@ -1518,20 +1522,20 @@ curl -s -X POST "$BROKER/v1/revoke" \
 
 ```bash
 #!/bin/bash
-set -e
+set -euo pipefail  # stop when a call fails
 
 BROKER="http://localhost:8080"
 APP_ID="app-my-pipeline-a1b2c3"   # the app whose task it is
 TASK_ID="task-001"
 
 # Authenticate
-ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
+ADMIN_TOKEN=$(curl -sS --fail-with-body -X POST "$BROKER/v1/admin/auth" \
   -H "Content-Type: application/json" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
 # Revoke all tokens for this app's task
-curl -s -X POST "$BROKER/v1/revoke" \
+curl -sS --fail-with-body -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d "{\"level\": \"task\", \"app_id\": \"$APP_ID\", \"target\": \"$TASK_ID\"}" \
@@ -1542,19 +1546,19 @@ curl -s -X POST "$BROKER/v1/revoke" \
 
 ```bash
 #!/bin/bash
-set -e
+set -euo pipefail  # stop when a call fails
 
 BROKER="http://localhost:8080"
 ROOT_DELEGATOR="spiffe://agentwrit.local/agent/orch/task/instance"
 
 # Authenticate
-ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
+ADMIN_TOKEN=$(curl -sS --fail-with-body -X POST "$BROKER/v1/admin/auth" \
   -H "Content-Type: application/json" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
 # Revoke this root agent's own token and every token handed down from it
-curl -s -X POST "$BROKER/v1/revoke" \
+curl -sS --fail-with-body -X POST "$BROKER/v1/revoke" \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer $ADMIN_TOKEN" \
   -d "{\"level\": \"chain\", \"target\": \"$ROOT_DELEGATOR\"}" \
@@ -1721,9 +1725,9 @@ Cancelling the same target twice is safe: it answers 200 again.
 
 ### Query the Audit Trail
 
-The audit trail is an append-only, hash-chained log of every significant operation. Use it for forensics, compliance, and incident investigation.
+The audit trail is an append-only, hash-chained log of what the broker issues, changes and revokes, and of most refusals. Use it for forensics, compliance, and incident investigation.
 
-**What's happening:** Every token acquisition, revocation, delegation, and admin action is logged with a cryptographic hash chain. You can query by agent, task, time range, or event type. Hash chaining lets you detect a record that was changed later, [within limits](concepts.md#what-the-chain-does-not-show).
+**What's happening:** Issuing, renewing, handing on and revoking tokens, changes to apps, and most refusals are recorded in a hash chain. You can query by agent, task, time range, or event type. The hash chain lets you detect a record that was changed later, [within limits](concepts.md#what-the-chain-does-not-show).
 
 **Using awrit (recommended):**
 
@@ -1760,8 +1764,8 @@ ADMIN_TOKEN=$(curl -s -X POST "$BROKER/v1/admin/auth" \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}" \
   | python3 -c "import sys,json; print(json.load(sys.stdin)['access_token'])")
 
-# All events (default: last 100)
-echo "=== Last 100 events ==="
+# All events (default: the oldest 100; use since, or limit and offset, for later ones)
+echo "=== Oldest 100 events ==="
 curl -s "http://localhost:8080/v1/audit/events" \
   -H "Authorization: Bearer $ADMIN_TOKEN" | python3 -m json.tool
 
@@ -1808,7 +1812,8 @@ curl -s "http://localhost:8080/v1/audit/events?limit=50&offset=100" \
       "agent_id": "spiffe://agentwrit.local/agent/orch/task/instance",
       "task_id": "task-001",
       "orch_id": "orch-001",
-      "detail": "token issued for agent=spiffe://agentwrit.local/agent/orch/task/instance",
+      "detail": "Token issued, jti=397e8062..., ttl=300, sid=e58dc057... app_id=app-my-pipeline-a1b2c3",
+      "outcome": "success",
       "hash": "a1b2c3d4...",
       "prev_hash": "0000000..."
     }
@@ -1929,7 +1934,6 @@ except requests.exceptions.RequestException as e:
 | `token_issued` | Token issued to agent |
 | `token_renewed` | Token renewed by agent (detail names the replaced token, `old_jti`, and the new one, `new_jti`) |
 | `token_revoked` | Token revoked by operator |
-| `token_validated` | Token validated (may be frequent; filter carefully) |
 | `delegation_created` | Token delegated from one agent to another; the detail has both agents, their tasks, the permissions, the seconds asked for and given, and the ID of the new token (`jti=`) and of the giver's (`giver_jti=`) |
 | `agent_registered` | New agent registered with broker |
 | `registration_policy_violation` | An agent's sign-up was refused (outcome `denied`; `agent_id` is `app:<app_id>`, the app that invited it) |
@@ -2137,7 +2141,7 @@ except requests.exceptions.RequestException as e:
 
 ### Monitor Health and Metrics
 
-Track broker health, request latency, and token activity.
+Track broker health and token activity.
 
 **What's happening:** The broker exposes a health endpoint and Prometheus-compatible metrics. These let you build dashboards, set up alerts, and investigate performance issues in real time.
 
@@ -2174,7 +2178,6 @@ curl -s http://localhost:8080/v1/metrics | head -20
 | Failed admin auth | `agentwrit_admin_auth_total{status="failure"}` | Sustained increase |
 | Registration failures | `agentwrit_registrations_total{status="failure"}` | Unexpected failures |
 | Revocation activity | `agentwrit_tokens_revoked_total` | Unexpected spike |
-| Request latency | `agentwrit_request_duration_seconds` | p99 exceeds acceptable threshold |
 
 **Python example (health checks):**
 
@@ -2260,7 +2263,6 @@ readinessProbe:
 |-------|---------|--------|
 | Connection refused | Broker is not running | Start broker process |
 | `status` != "ok" | Audit events cannot be saved, or the saved audit log does not check out | See [Health Says `degraded`](troubleshooting.md#health-says-degraded) |
-| Metrics missing | Metrics endpoint disabled | Ensure metrics are enabled in configuration |
 
 ---
 

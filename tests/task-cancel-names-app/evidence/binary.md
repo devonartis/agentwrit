@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/task-cancel-names-app/live.py binary`  
 **Expected:** a cancel without an application, or with a mistyped one, is refused and stops nobody. A cancel that names billing stops billing's agents on that task only, also after a restart. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 400 for an incomplete request, 401 for refused, 403 for not allowed and 404 for unknown.  
-Run 2026-12-23 17:14 at commit 2d98353.
+Run 2026-12-23 22:49 at commit e8415da.
 
 ## N1 [PRECONDITION]: two apps that picked the same task name
 
@@ -19,7 +19,7 @@ Run 2026-12-23 17:14 at commit 2d98353.
 | billing signs in | 200 | 200 | PASS |
 | shipping signs in | 200 | 200 | PASS |
 | agents signed up, of five | 5 | 5 | PASS |
-| both leads work on a task of the same name | ['task-001-c6af4f', 'task-001-c6af4f'] | ['task-001-c6af4f', 'task-001-c6af4f'] | PASS |
+| both leads work on a task of the same name | ['task-001-3a050b', 'task-001-3a050b'] | ['task-001-3a050b', 'task-001-3a050b'] | PASS |
 | billing's lead hands access to its helper | 200 | 200 | PASS |
 | that helper hands it on to the clerk | 200 | 200 | PASS |
 | shipping's lead hands access to its helper | 200 | 200 | PASS |
@@ -77,7 +77,7 @@ Run 2026-12-23 17:14 at commit 2d98353.
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | the cancel is accepted | True | True | PASS |
-| the answer names the task and the app | ['task-001-c6af4f', 'app-billing-c6af4f-1cf835'] | ['task-001-c6af4f', 'app-billing-c6af4f-1cf835'] | PASS |
+| the answer names the task and the app | ['task-001-3a050b', 'app-billing-3a050b-0316c3'] | ['task-001-3a050b', 'app-billing-3a050b-0316c3'] | PASS |
 | outside service refuses: billing's lead | refused | refused | PASS |
 | cannot renew: billing's lead | 401 | 401 | PASS |
 | cannot hand access on: billing's lead | 401 | 401 | PASS |
@@ -137,12 +137,12 @@ Run 2026-12-23 17:14 at commit 2d98353.
 | outside service serves: shipping's lead | served | served | PASS |
 | outside service serves: shipping's helper, token from the lead | served | served | PASS |
 | shipping's lead renews | 200 | 200 | PASS |
-| new agents signed up, of four | 4 | 4 | PASS |
+| new agents signed up, of three | 3 | 3 | PASS |
 | outside service serves: shipping's new agent on that task name | served | served | PASS |
 | shipping hands access to it | 200 | 200 | PASS |
 | the outside service serves it | served | served | PASS |
-| outside service refuses: billing's new agent on that task name | refused | refused | PASS |
-| billing hands access to it: refused | 403 | 403 | PASS |
+| billing's new agent on that task name cannot sign up, and is told why | [403, "the launch token's task or the app that created it has been revoked"] | [403, "the launch token's task or the app that created it has been revoked"] | PASS |
+| it gets no token | False | False | PASS |
 
 ## N8 [ACCEPTANCE]: a task of an app that was removed
 
@@ -151,7 +151,7 @@ Run 2026-12-23 17:14 at commit 2d98353.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| cancelling the removed app's task is accepted | [True, 'app-shipping-c6af4f-ba93f5'] | [True, 'app-shipping-c6af4f-ba93f5'] | PASS |
+| cancelling the removed app's task is accepted | [True, 'app-shipping-3a050b-398855'] | [True, 'app-shipping-3a050b-398855'] | PASS |
 | outside service refuses: shipping's lead | refused | refused | PASS |
 | outside service still serves: billing's helper | served | served | PASS |
 
@@ -167,8 +167,8 @@ Run 2026-12-23 17:14 at commit 2d98353.
 | the record names shipping and the task | 1 | 1 | PASS |
 
 ```
-token_revoked [success] revoked at level=task target=task-001-c6af4f app_id=app-billing-c6af4f-1cf835
-token_revoked [success] revoked at level=task target=task-001-c6af4f app_id=app-shipping-c6af4f-ba93f5
+token_revoked [success] revoked at level=task target=task-001-3a050b app_id=app-billing-3a050b-0316c3
+token_revoked [success] revoked at level=task target=task-001-3a050b app_id=app-shipping-3a050b-398855
 ```
 
 **Result: 86 of 86 passed.**

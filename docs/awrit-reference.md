@@ -56,17 +56,15 @@ awrit audit events --json
 ### Authentication Flow
 
 1. awrit reads `AACTL_ADMIN_SECRET` from the environment
-2. On first command invocation, it sends a POST to `/v1/admin/auth` with `{"secret": "..."}`
+2. Each command that needs the operator sends a POST to `/v1/admin/auth` with `{"secret": "..."}`
 3. The broker returns a short-lived JWT (`access_token`)
-4. awrit caches the token for the session and uses Bearer auth for all subsequent requests
-5. Token is automatically refreshed if it expires during command execution (transparent to the user)
+4. The command uses that token as a Bearer token for its requests. The token is not saved: the next command signs in again
 
 ### Security Notes
 
-- **Never commit secrets to version control.** Use environment variable files, secret managers, or CI/CD secret stores.
+- **Never commit secrets to version control.** Fill the environment variable from a secret manager or your CI/CD secret store.
 - The admin secret grants full broker control. Restrict access to operators only.
-- Tokens are cached in memory for the current shell session only; they are not persisted to disk.
-- Token expiry is handled transparently; no manual refresh is required.
+- The token is kept in memory while one command runs, and is not written to disk.
 
 ---
 
@@ -96,15 +94,15 @@ awrit audit events [flags]
 
 **Description:**
 
-Query the broker's audit trail. Events record all meaningful actions: token issuance, revocation, scope changes, and administrative operations. Use filters to narrow results for investigation, compliance, or monitoring.
+Query the broker's audit trail. It records issuing, renewing, handing on and revoking tokens, changes to apps, and most refusals. Use filters to narrow results for investigation, compliance, or monitoring.
 
 **Flags:**
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent, including access it handed to another agent. `app:<app-id>` shows an app's refused launch token requests, its agents' refused sign-ups, and their renewals and hand-offs refused because of the app's current limit. It does not show `launch_token_reused` or `app_auth_failed`, whose agent ID is empty: use `--event-type` for those. |
-| `--task-id` | string | (empty) | Filter by task ID. Shows all events for a specific task. If the task was cancelled, that includes later tries at the broker with access its agents had been handed or had handed on. |
-| `--event-type` | string | (empty) | Filter by event type (e.g., `token_issued`, `token_revoked`, `scope_narrowed`, `agent_denied`). |
+| `--task-id` | string | (empty) | Filter by task ID. Shows the events filed under that task; the cancel of the task, for example, is not (see the examples). If the task was cancelled, you also see later tries at the broker with access its agents had been handed or had handed on. |
+| `--event-type` | string | (empty) | Filter by event type (e.g., `token_issued`, `token_revoked`, `delegation_created`, `scope_violation`). |
 | `--since` | string | (empty) | Events after this time in RFC3339 format (e.g., `2026-02-27T10:30:00Z`). |
 | `--until` | string | (empty) | Events before this time in RFC3339 format. |
 | `--limit` | int | 100 | Maximum number of results to return. Use for pagination. |
@@ -144,7 +142,7 @@ Query the broker's audit trail. Events record all meaningful actions: token issu
 
 **Examples:**
 
-List all events (last 100):
+List events (the oldest 100; use `--since`, or `--limit` and `--offset`, for later ones):
 ```bash
 awrit audit events
 ```
@@ -154,7 +152,7 @@ Find all token revocation events in the last hour:
 awrit audit events --event-type token_revoked --since 2026-02-27T14:32:10Z
 ```
 
-Show all failed authorization attempts:
+Show refused requests (the oldest 100):
 ```bash
 awrit audit events --outcome denied
 ```
@@ -184,6 +182,8 @@ See who kept trying at the broker after a task was cancelled (tries an outside s
 ```bash
 awrit audit events --event-type token_revoked_access --task-id task-001 --json
 ```
+
+A search by task shows only what is filed under that task. For example, the cancel itself is not: use `--event-type token_revoked`. Access handed to one of its agents from another task is not either: use `--agent-id` with the agent that received it.
 
 Paginate through 1000 events in batches of 100:
 ```bash
@@ -265,15 +265,14 @@ JSON output mode is not applicable to this command. A fresh release (HTTP 204) a
 
 **Examples:**
 
-Release a token (stored in an environment variable):
+Release a token that names no key (one issued before key binding), stored in an environment variable:
 ```bash
-AGENT_TOKEN="eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiSldUIn0.eyJzY29wZXMi..."
 awrit token release --token "$AGENT_TOKEN"
 ```
 
-Release a token hardcoded in a script (not recommended for production):
+Cancel a key-bound agent token, which is every agent token issued today:
 ```bash
-awrit token release --token "eyJhbGciOiJFZDI1NTE5IiwidHlwIjoiSldUIn0...."
+awrit revoke --level token --target <jti>
 ```
 
 **API Endpoint:**
@@ -307,7 +306,7 @@ Revoke tokens at various granularity levels. Supports four revocation scopes:
 
 - **token** — Revoke a specific token by its JTI (JWT ID). Tokens handed on from it keep working
 - **agent** — Revoke all tokens issued to an agent (by SPIFFE ID), and every token handed on through that agent by delegation, at any depth. A target of `app:<app-id>` stops an app's own tokens, its agents and what they handed on; to get rid of an app use `awrit app remove`, which does this too
-- **task** — Revoke all tokens of one app's agents on a task (by app ID and task ID), and every token handed to one of them or on through one of them by delegation, at any depth. Nobody can hand access to an agent of that task afterwards. Apps choose their own task names, so `--app` is required; another app's task of the same name keeps working. Agent tokens issued before tokens named their app are stopped by any app's cancel of their task name, and task cancels made before `--app` existed keep stopping that name in every app
+- **task** — Revoke all tokens of one app's agents on a task (by app ID and task ID), and every token handed to one of them or on through one of them by delegation, at any depth. Afterwards nobody can hand access to an agent of that task, and no new agent of the app can register on it. Apps choose their own task names, so `--app` is required; another app's task of the same name keeps working. Agent tokens issued before tokens named their app are stopped by any app's cancel of their task name, and task cancels made before `--app` existed keep stopping that name in every app
 - **chain** — Revoke a root agent's own token and every token handed down from it. Use **agent** to also stop what an agent in the middle of a chain was handed and passed on
 
 Revocation is idempotent: revoking already-revoked tokens or targets returns success.
@@ -881,9 +880,9 @@ Use `--json`: the table cuts the detail at 60 characters. One request returns at
    awrit audit events --event-type token_revoked --outcome success --limit 100
    ```
 
-3. **Identify failed token requests:**
+3. **Identify refused requests:**
    ```bash
-   awrit audit events --event-type token_issue_failed --outcome denied --limit 100
+   awrit audit events --outcome denied --limit 100
    ```
 
 4. **Export audit data for external analysis:**
@@ -1044,7 +1043,7 @@ awrit audit events --json | jq -r '.events[] | [.id, .timestamp, .event_type, .a
 ### Admin Secret Management
 
 1. **Never hardcode secrets** in scripts, containers, or version control.
-2. **Use environment variable files** (`.env`, `.envrc`) and `.gitignore` them.
+2. **Do not keep the secret in a file.** Fill the environment variable `AACTL_ADMIN_SECRET` from your secret store when you need it.
 3. **Rotate secrets regularly** according to your security policy.
 4. **Restrict access** to the environment where `AACTL_ADMIN_SECRET` is set (CI/CD runners, bastion hosts, operator workstations).
 5. **Audit secret usage** by enabling verbose logging on the broker side.
@@ -1052,9 +1051,9 @@ awrit audit events --json | jq -r '.events[] | [.id, .timestamp, .event_type, .a
 ### Token Handling
 
 1. **Never log or display agent tokens** in full unless necessary for debugging.
-2. **Use `--token` with environment variables**, not hardcoded strings:
+2. **Let the agent release its own token** with a key proof. To cancel an agent's token as the operator, use its ID:
    ```bash
-   awrit token release --token "$AGENT_TOKEN"
+   awrit revoke --level token --target <jti>
    ```
 3. **Revoke tokens immediately** if accidentally exposed.
 4. **Test revocation** in staging before using in production.
@@ -1072,10 +1071,13 @@ awrit audit events --json | jq -r '.events[] | [.id, .timestamp, .event_type, .a
 
 ### Integration with Monitoring
 
-Export recent denied events to a monitoring system:
+Export the denied events of the last hour to a monitoring system. Without `--since` you get the oldest events. Run this as a script: `set -e` stops it when `date` fails. The `-d` form is for GNU date; other systems, such as Alpine, need their own:
 
 ```bash
-awrit audit events --outcome denied --limit 100 --json | jq '.events' | \
+#!/bin/bash
+set -e
+SINCE=$(date -u -d '1 hour ago' +%Y-%m-%dT%H:%M:%SZ)   # GNU date; macOS: date -u -v-1H +%Y-%m-%dT%H:%M:%SZ
+awrit audit events --outcome denied --since "$SINCE" --limit 1000 --json | jq '.events' | \
   curl -X POST \
     -H "Content-Type: application/json" \
     -d @- \
@@ -1101,10 +1103,9 @@ done
 **Problem:** `awrit audit events` takes a long time to return.
 
 **Solutions:**
-- Reduce the `--limit` (default 100, but 1000+ can be slow).
+- Reduce the `--limit` (default 100, at most 1000 per call).
 - Use `--since` and `--until` to narrow the time window.
-- Index frequently-filtered columns in the audit database (broker-side optimization).
-- Use `--offset` and `--limit` for pagination rather than fetching all events at once.
+- Use `--offset` and `--limit` to read further pages.
 
 ### Revocation Not Taking Effect
 
@@ -1113,8 +1114,8 @@ done
 **Solutions:**
 - Confirm the revocation succeeded: `awrit audit events --event-type token_revoked` should show a recent event.
 - Check broker logs for errors during revocation.
-- Verify agents are reading the revocation list (not caching tokens locally).
-- Confirm the broker is running and connected to the revocation backend (Redis, SQLite, etc.).
+- Check that the service the agent calls asks the broker about each token (`POST /v1/token/validate`). A service that only checks the signature, or keeps an earlier answer, does not see a revocation.
+- Check that the target was typed correctly: [Check that a cancel hit the right agent](common-tasks.md#check-that-a-cancel-hit-the-right-agent).
 
 ---
 
@@ -1156,12 +1157,17 @@ A: No. Admin operations (audit, revoke, app management) require authentication. 
 
 **Q: How do I automate daily audit exports?**
 
-A: Use cron or systemd timer to run:
+A: Put this in a script and run it once a day with cron or a systemd timer. It saves the whole log, so the file can be [checked](common-tasks.md#check-the-audit-log-from-outside):
    ```bash
-   f="/backups/audit-$(date +%Y-%m-%d).json"
-   awrit audit export > "$f.new" && mv "$f.new" "$f"
+   #!/bin/bash
+   set -e
+   f="/backups/audit-$(date -u +%Y-%m-%d).json"
+   awrit audit export > "$f.new"
+   mv "$f.new" "$f"
    ```
-   A file that still ends in `.new` is from an export that failed.
+   A file that still ends in `.new` is from an export that failed. If you write the commands into the crontab line itself, put a backslash before each `%`.
+
+   To read one day only, use `awrit audit events` with `--since` and `--until`. One call returns at most 1000 events, so get the rest with `--offset`. Such a part of the log cannot be checked.
 
 ---
 

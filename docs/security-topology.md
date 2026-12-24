@@ -26,7 +26,7 @@ Scopes only move in one direction: down. Every boundary is enforced at issuance 
 ## Security properties
 
 - **Challenge-response** — Ed25519 keypair per agent instance. No shared secrets at the agent level.
-- **Hash-chain audit** — tamper-evident trail of security events. Each record hashes the previous.
+- **Hash-chain audit** — trail of security events. Each record hashes the previous, and the broker checks the whole log at every start, so a changed record is reported then. Keep the last record's hash outside the broker's server as well ([limits](concepts.md#what-the-chain-does-not-show)).
 - **Scope attenuation** — scopes cannot widen; equal or narrower is accepted. Delegation preserves the original principal.
 - **Token TTL** — default 5 minutes, max 24 hours (configurable). Per-app override available. Revocable at 4 levels.
 

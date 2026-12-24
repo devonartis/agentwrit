@@ -131,7 +131,7 @@ flowchart LR
     class Prom obs
 ```
 
-The `docker-compose.yml` defines the broker service on a bridge network (`agentwrit-net`). The image uses a multi-stage Alpine build (golang:1.24 builder, alpine:3.18 runtime).
+The `docker-compose.yml` defines the broker service on a bridge network (`agentwrit-net`). The image uses a multi-stage Alpine build (golang:1.26 builder, alpine:3.21 runtime).
 
 ---
 
@@ -212,12 +212,12 @@ All broker configuration is via environment variables prefixed `AA_`. Configurat
 | `AA_MAX_SESSION_TTL` | int | `3600` | No | Hard end of an agent session, in seconds after registration (1 hour). Renewals cannot carry an agent past it; a first token longer than this is shortened. After it the agent's app issues a new launch token and the agent registers again. Must be a whole number of seconds from 1 to 2592000 (30 days): any other value (`0`, `-1`, `abc`, `1h`, `2592001`) stops the broker with `FATAL: AA_MAX_SESSION_TTL must be a whole number of seconds greater than 0 and at most 2592000`. Unset or empty means `3600`. Changing it affects new sessions only: a session's end is written into its tokens. |
 | `AA_BIND_ADDRESS` | string | `"127.0.0.1"` | No | Bind address for the HTTP listener. Use `"0.0.0.0"` for Docker or to accept external connections. |
 | `AA_SIGNING_KEY_PATH` | string | `"./signing.key"` | No | Path to Ed25519 private key for token signing. If the file does not exist, a fresh key is generated and saved to this path on startup. |
-| `AA_AUDIENCE` | string | *(empty)* | No | Expected `aud` claim in JWTs. Unset or empty skips audience validation. Set to a non-empty value to enforce it. |
+| `AA_AUDIENCE` | string | *(empty)* | No | Expected `aud` claim in JWTs. When set, the broker puts it in the tokens it issues, and its own routes that need a token refuse one without it. Unset or empty skips this. Services that check tokens with `POST /v1/token/validate` should compare `aud` in the returned claims with this value, which is the same for all tokens of the broker. |
 | `AA_PUBLIC_URL` | string | *(empty)* | **Unless agents use loopback on the broker's own port** | The address agents use to reach the broker, for example `https://broker.example.com` or `http://broker:8080` (a path prefix is allowed). A key proof must name exactly this scheme, host, port and path. Unset means only a loopback host (`localhost`, `127.0.0.1`, `::1`) with the broker's own scheme (`https` when `AA_TLS_MODE` is `tls` or `mtls`, else `http`) and its listen port `AA_PORT` (default 8080) is accepted, and the broker logs a warning at startup. Once it is set, only that one address works: `localhost` is then refused. A value that is not a plain `http`/`https` address (user, query or fragment included) stops the broker. |
 | `AA_APP_TOKEN_TTL` | int | `1800` | No | TTL for app JWTs in seconds (30 minutes). Controls how long app-authenticated tokens last, and caps the agent tokens an app can create. Keep it between 60 and 86400. |
 | `AA_SEED_TOKENS` | bool | `false` | No | Print the seed admin token to stdout on startup. **Development only** -- never enable in production. |
 | `AA_DB_PATH` | string | `"./data.db"` | No | Path to the SQLite database file for audit event persistence. The broker creates the file and table on first startup. Leaving this unset uses the default `./data.db`. See [Audit Persistence](#audit-persistence-aa_db_path) below. |
-| `AA_TLS_MODE` | string | `"none"` | No | Transport security mode: `none` (plain HTTP), `tls` (one-way TLS), `mtls` (mutual TLS). See [TLS/mTLS Configuration](#tlsmtls-configuration) below. |
+| `AA_TLS_MODE` | string | `"none"` | No | Transport security mode: `none` (plain HTTP), `tls` (one-way TLS), `mtls` (mutual TLS). Write the value exactly as shown, and check after starting that the broker answers on `https://`. See [TLS/mTLS Configuration](#tlsmtls-configuration) below. |
 | `AA_TLS_CERT` | string | *(none)* | If TLS | Path to the broker's TLS certificate PEM file. Required when `AA_TLS_MODE` is `tls` or `mtls`. |
 | `AA_TLS_KEY` | string | *(none)* | If TLS | Path to the broker's TLS private key PEM file. Required when `AA_TLS_MODE` is `tls` or `mtls`. |
 | `AA_TLS_CLIENT_CA` | string | *(none)* | If mTLS | Path to the client CA certificate PEM file used to verify client certificates. Required when `AA_TLS_MODE` is `mtls`. |
@@ -231,7 +231,7 @@ Agents prove their key for the address they call. Set `AA_PUBLIC_URL` to that ad
 - **`AA_ADMIN_SECRET`** is the root of trust for the entire system. Anyone who knows this value can register apps, revoke credentials, and read the audit trail. Treat it like a root password.
 - **`AA_SEED_TOKENS`** bypasses the normal bootstrap flow by printing the admin token to stdout (no launch token: launch tokens come only from apps). This is for local development and testing only.
 - The broker **persists its Ed25519 signing key** to disk at `AA_SIGNING_KEY_PATH` (default `./signing.key`). A new key is generated only on first startup. Tokens remain valid across restarts. To rotate the key, delete the file and restart — all previously issued tokens become invalid. Protect the key file as you would any private key.
-- **Security headers** are set on ALL responses automatically: `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `X-Frame-Options: DENY`. When `AA_TLS_MODE` is `tls` or `mtls`, `Strict-Transport-Security` (HSTS) is also included. No configuration is needed -- these are always active.
+- **Security headers** are set on responses automatically: `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, `X-Frame-Options: DENY`. When `AA_TLS_MODE` is `tls` or `mtls`, `Strict-Transport-Security` (HSTS) is also included. No configuration is needed -- they cannot be switched off.
 - **Request body limit** of 1 MB is enforced globally on all endpoints (not just POST). Requests exceeding this limit are rejected before reaching any handler.
 - **Error messages are sanitized** for security-sensitive endpoints. Token validation, renewal, and auth middleware return generic messages (e.g., `"token is invalid or expired"`) to prevent leaking internal state to clients.
 
@@ -263,7 +263,7 @@ curl --cacert /etc/broker/certs/ca.crt https://localhost:8080/v1/health
 
 ### Mode: mtls (mutual TLS)
 
-Both broker and client present certificates. The broker verifies client certificates against the configured CA. This is the recommended mode for production — only authorized clients with valid certificates can connect.
+Both broker and client present certificates. The broker verifies client certificates against the configured CA. Only clients with valid certificates can connect. `awrit` has no setting for a client certificate, so it cannot reach a broker in this mode: send operator requests with a client that can, such as `curl`.
 
 ```bash
 export AA_TLS_MODE=mtls
@@ -380,7 +380,7 @@ volumes:
   agentwrit-data:
 ```
 
-On startup, the broker loads all existing audit events from SQLite to rebuild the hash chain in memory. The number of events loaded is logged and exposed as the `agentwrit_audit_events_loaded` Prometheus gauge.
+On startup, the broker loads all existing audit events from SQLite and continues the hash chain from the last one. The number of events loaded is logged and exposed as the `agentwrit_audit_events_loaded` Prometheus gauge.
 
 Before it serves, the broker checks that the saved events are as they were written. This takes less than a second for a million events. If they are not, it keeps serving, `GET /v1/health` reports `degraded` with the number in `audit_integrity_problems`, and the broker log says what it found. See [The Saved Audit Log Does Not Check Out](troubleshooting.md#the-saved-audit-log-does-not-check-out).
 
@@ -531,12 +531,13 @@ Response (204 No Content):
 HTTP/1.1 204 No Content
 ```
 
-This endpoint records the token release in the audit trail and marks the token as explicitly completed. Token release is optional -- tokens are also automatically recorded as expired when their TTL elapses. Token release can be used for:
+This endpoint revokes the token and records `token_released` in the audit trail, with the time and the token's ID. Release is optional. A token that is not released stops working when its TTL ends, and no audit event is recorded for that. Releasing lets you:
 
-- **Task completion audit trails** -- mark exactly when a task finished
-- **Cleanup operations** -- trigger resource deallocation
-- **Billing/metering** -- record precise duration of task execution
-- **Compliance** -- demonstrate explicit credential deactivation
+- **See when a task finished** -- the time of the `token_released` event
+- **Work out how long a token was held** -- compare that time with `token_issued` (and `token_renewed`). The broker does not calculate it
+- **Show that a credential was given up** -- before its TTL ended
+
+The broker does not free resources or notify anyone when a token is released.
 
 ---
 
@@ -561,9 +562,7 @@ This endpoint records the token release in the audit trail and marks the token a
 | `agentwrit_admin_auth_total` | counter | `status` | Admin authentication attempts (`success`, `failure`). |
 | `agentwrit_launch_tokens_created_total` | counter | -- | Total launch tokens created. |
 | `agentwrit_launch_token_reuse_attempts_total` | counter | -- | Every refused attempt to use a launch token that was already used. Alert on it. |
-| `agentwrit_active_agents` | gauge | -- | Currently registered agents. |
-| `agentwrit_request_duration_seconds` | histogram | `endpoint` | HTTP request latency by endpoint. |
-| `agentwrit_clock_skew_total` | counter | -- | Clock skew events detected during token validation. |
+| `agentwrit_active_agents` | gauge | -- | Registrations since the broker started. It never goes down, so it does not show how many agents are active. |
 
 
 ### Key metrics to alert on
@@ -593,12 +592,9 @@ Example:
 
 ### Background Maintenance
 
-The broker automatically runs two cleanup tasks every 60 seconds:
+Every 60 seconds the broker forgets the IDs of used key proofs that are too old to be accepted again. When it removed some, the log shows `pruned used key-proof ids | count=42`. No operator action is needed.
 
-- **JTI pruning** — removes expired JWT ID entries from the database to prevent unbounded growth
-- **Agent expiration** — marks inactive agents as expired when they exceed inactivity thresholds
-
-These run silently in the background. You'll see log entries like `pruned expired JTIs | count=42` when records are cleaned up. No operator action is required — this is fully automatic.
+The broker does not watch for agents that crash or go quiet, and it records nothing when a token runs out. To find an agent that never finished, look for a `token_issued` event with no `token_released` after it; to stop it before its token ends, use `awrit revoke`.
 
 ---
 
