@@ -67,7 +67,7 @@ func TestRenew_OnlyAgents(t *testing.T) {
 			rev := &countingRevoker{}
 			tknSvc.SetRevoker(rev)
 			auditLog := audit.NewAuditLog(nil)
-			hdl := handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())
+			hdl := handler.NewRenewHdl(tknSvc, nil, auditLog, fixtureKeyProof())
 
 			// StartSession: only a token with a session can be renewed
 			// (P0-3); here it isolates the owner check under test. Cnf and
@@ -161,7 +161,7 @@ func TestRenew_ReservedScopeRefused(t *testing.T) {
 	rev := &countingRevoker{}
 	tknSvc.SetRevoker(rev)
 	auditLog := audit.NewAuditLog(nil)
-	hdl := handler.NewRenewHdl(tknSvc, auditLog, fixtureKeyProof())
+	hdl := handler.NewRenewHdl(tknSvc, nil, auditLog, fixtureKeyProof())
 
 	const sub = "spiffe://test.local/agent/orch-1/task-1/old"
 	issued, err := tknSvc.Issue(token.IssueReq{
@@ -213,7 +213,7 @@ func TestRenew_AgentRenewsThenDelegatesAgain(t *testing.T) {
 	}
 	tknSvc := token.NewTknSvc(priv, pub, cfg.Cfg{DefaultTTL: 300, TrustDomain: "test.local", MaxSessionTTL: 3600})
 	tknSvc.SetRevoker(&countingRevoker{})
-	hdl := handler.NewRenewHdl(tknSvc, audit.NewAuditLog(nil), fixtureKeyProof())
+	hdl := handler.NewRenewHdl(tknSvc, nil, audit.NewAuditLog(nil), fixtureKeyProof())
 
 	const a = "spiffe://test.local/agent/orch-1/task-1/a"
 	issued, err := tknSvc.Issue(token.IssueReq{Sub: a, Scope: []string{"read:data:*"}, TaskId: "task-1", OrchId: "orch-1", TTL: 300, StartSession: true, Cnf: fixtureCnf()})
@@ -302,7 +302,7 @@ func TestRenew_LosingCopyIsAnsweredLikeACanceledToken(t *testing.T) {
 	send := func(rev token.Revoker, checkFirst bool) (*httptest.ResponseRecorder, []audit.AuditEvent) {
 		tknSvc.SetRevoker(rev)
 		log := audit.NewAuditLog(nil)
-		var hdl http.Handler = handler.NewRenewHdl(tknSvc, log, fixtureKeyProof())
+		var hdl http.Handler = handler.NewRenewHdl(tknSvc, nil, log, fixtureKeyProof())
 		req := httptest.NewRequest("POST", "/v1/token/renew", nil)
 		req.Header.Set("Authorization", schemeFor(issued.AccessToken)+issued.AccessToken)
 		withProof(req, fixtureAgentPriv, issued.AccessToken)

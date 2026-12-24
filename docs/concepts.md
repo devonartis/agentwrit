@@ -179,7 +179,7 @@ stateDiagram-v2
 - Scope format: `action:resource:identifier` with wildcard `*` support in the identifier position
 - Default TTL of 300 seconds (5 minutes), configurable via `AA_DEFAULT_TTL`
 - Scope attenuation enforced at registration, delegation, and app-authenticated launch token creation
-- Token renewal via `POST /v1/token/renew` (with key proof) issues fresh timestamps while preserving identity, scope, key binding and original TTL (clamped by MaxTTL)
+- Token renewal via `POST /v1/token/renew` (with key proof) issues fresh timestamps while preserving identity, scope, key binding and original TTL (clamped by MaxTTL and the app's current `token_ttl`); it is refused when the scope is above the app's current ceiling
 - Token release via `POST /v1/token/release` (with key proof) signals task completion (optional but recommended for audit clarity)
 
 #### What limits a token

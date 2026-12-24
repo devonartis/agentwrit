@@ -104,7 +104,7 @@ func newKPBroker(t *testing.T, checker bool) *kpBroker {
 		kp = real
 	}
 	mux := http.NewServeMux()
-	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, auditLog, kp)))
+	mux.Handle("POST /v1/token/renew", valMw.Wrap(handler.NewRenewHdl(tknSvc, st, auditLog, kp)))
 	mux.Handle("POST /v1/token/release", valMw.Wrap(handler.NewReleaseHdl(revSvc, auditLog, kp)))
 	mux.Handle("POST /v1/delegate", valMw.Wrap(handler.NewDelegHdl(deleg.NewDelegSvc(tknSvc, st, auditLog, priv), kp)))
 	return &kpBroker{h: mux, tkn: tknSvc, st: st, auditLog: auditLog, kp: real}

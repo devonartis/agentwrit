@@ -128,13 +128,18 @@ paths:
         Verifies the access token from the Authorization header and issues a
         replacement token with the same subject, scope, task, orchestration,
         delegation chain, and TTL but fresh timestamps and a new JTI. The
-        original token's TTL is preserved, subject to MaxTTL clamping. The
+        original token's TTL is preserved, subject to MaxTTL clamping and to the
+        app's current token_ttl: a longer lifetime is shortened to it. The
         previous token is revoked before the replacement is issued. Only
         agent tokens can be renewed: operator and app tokens get 403 and
         are not revoked. An agent token that holds an admin: or app: scope
         (issued before that was refused) also gets 403 and expires on its own.
         A delegated token (one with a delegation chain) gets 403 and is not
         revoked; the delegating agent delegates again for longer work.
+        A token whose scope is above the app's current scope ceiling gets 403
+        scope_violation ("the token's scope exceeds the app's current limit; register again")
+        and is not revoked. When the app's limit cannot be read the answer is 503
+        ("the app's current limit could not be checked; retry").
         Renewal stops at the agent's session end (session_exp, set at
         registration to registration time + AA_MAX_SESSION_TTL, default
         3600 s): the renewed token keeps sid and session_exp and never ends
@@ -202,11 +207,13 @@ paths:
       summary: Create a scope-attenuated delegation token
       description: >
         Exchanges an access token for a new token with attenuated scope. The requested
-        scopes must be a subset of the original token's scopes. Useful for delegating
+        scopes must be a subset of the original token's scopes and inside the app's
+        current scope ceiling, else 403 scope_violation. Useful for delegating
         authority to untrusted subsystems while maintaining the delegation chain.
         Only agents can delegate: operator and app tokens get 403 forbidden ("only
         agents can delegate"). admin: and app: scopes are never delegated (403).
-        The new token never ends later than the delegating token: a longer ttl (or
+        The new token never ends later than the delegating token and never lasts
+        longer than the app's current token_ttl: a longer ttl (or
         the 60-second default) is shortened and expires_in states the real
         lifetime. Delegating to oneself or back to an agent already in the chain
         gets 403 forbidden. So does delegating to an agent that is revoked or
@@ -245,6 +252,8 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "503":
+          $ref: "#/components/responses/LimitNotChecked"
 
   /v1/revoke:
     post:
@@ -309,7 +318,8 @@ paths:
             type: string
           description: >
             Filter by agent ID, or app:{app_id} for the refusals recorded against
-            one app. An agent's ID also finds delegation_created events in which it
+            one app, including its agents' renewals and delegations refused because of
+            the app's current limit. An agent's ID also finds delegation_created events in which it
             is the giver.
         - name: task_id
           in: query
@@ -728,6 +738,20 @@ components:
       description: >
         The cancellation could not be saved to the database
         (detail "cancellation was not saved; retry"). Retry the same request.
+        Renewal also answers 503 when the app's current limit could not be read
+        (detail "the app's current limit could not be checked; retry"): send it
+        again with a fresh key proof.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetail"
+
+    LimitNotChecked:
+      description: >
+        The app's current limit could not be read
+        (detail "the app's current limit could not be checked; retry").
+        No token was issued. Send the request again with a fresh key proof:
+        a proof works once.
       content:
         application/problem+json:
           schema:
@@ -927,7 +951,7 @@ components:
           type: integer
           description: >
             Token lifetime in seconds: the original lifetime, or less when the
-            session end (session_exp) is closer.
+            app's current token_ttl is lower or the session end (session_exp) is closer.
 
     # =========================================================================
     # Token Release
@@ -952,7 +976,7 @@ components:
             type: string
           description: >
             Requested scopes for the delegation token. Each scope must be
-            a subset of the caller's scopes.
+            a subset of the caller's scopes and inside the app's current scope ceiling.
         ttl:
           type: integer
           description: Optional TTL override in seconds
@@ -1299,12 +1323,14 @@ components:
           type: array
           items:
             type: string
-          description: New scope ceiling for the app
+          description: >
+            New scope ceiling for the app. Its running agents are held to it the next
+            time they renew or delegate; tokens already issued work until they end
         token_ttl:
           type: integer
           description: >
             New lifetime for the app's token and ceiling for its agent tokens,
-            60 to 86400
+            60 to 86400. The next token of a running agent is shortened to it
       description: At least one field must be provided
 
     DeregisterAppResponse:

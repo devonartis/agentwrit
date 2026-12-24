@@ -92,7 +92,7 @@ func newTestBroker(t *testing.T) *testBroker {
 	regHdl := handler.NewRegHdl(idSvc)
 	keyProof := authz.NewKeyProofChecker(sqlStore, auditLog, time.Now, kpPublicURL()) // P0-2, as main.go
 	valHdl := handler.NewValHdl(tknSvc, revSvc, keyProof)
-	renewHdl := handler.NewRenewHdl(tknSvc, auditLog, keyProof)
+	renewHdl := handler.NewRenewHdl(tknSvc, sqlStore, auditLog, keyProof)
 	revokeHdl := handler.NewRevokeHdl(revSvc, auditLog, sqlStore)
 	delegHdl := handler.NewDelegHdl(delegSvc, keyProof)
 	auditHdl := handler.NewAuditHdl(auditLog)
@@ -1505,7 +1505,7 @@ func TestRenew_DirectErrorMessageIsGeneric(t *testing.T) {
 
 	// Construct RenewHdl directly — bypassing ValMw so we reach RenewHdl's
 	// own error handling (not ValMw's).
-	hdl := handler.NewRenewHdl(tknSvc, nil, fixtureKeyProof())
+	hdl := handler.NewRenewHdl(tknSvc, nil, nil, fixtureKeyProof())
 
 	// Verify the token with a fresh svc (no failing revoker) to get valid claims.
 	// ValMw normally injects claims into context; we replicate that here directly.
