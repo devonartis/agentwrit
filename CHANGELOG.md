@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — somebody outside can check the audit log (2026-12-24)
+
+- **The recipe in the docs was wrong.** Anyone who followed it got a mismatch on a log nobody had changed, and the Python example stopped with an error at the first event. If you built a check from `docs/common-tasks.md`, replace it.
+- New command `awrit audit export`: the whole audit log as one JSON document, with one sign-in. If it fails halfway, the exit code is 1 and the output is not a complete document.
+- New script `scripts/check_audit_log.py`: checks an exported log without access to the broker. It needs only Python 3.9 or later. Exit code 0 means no problems, 1 problems, 2 that the file cannot be checked.
+- Keep the last line the script prints, and give it to the next check with `--seen`. That finds a log that was rewritten or cut off, which nothing in the log alone can show. `docs/concepts.md` lists what cannot be found at all.
+- `docs/common-tasks.md` also gives the rules in words, for a check of your own.
+- The daily export example in `docs/awrit-reference.md` kept at most 1000 events of a day. It now uses `awrit audit export`.
+- `GET /v1/audit/events` without filters no longer copies the whole log in memory for each page. Its answers are the same.
+
 ### Fixed — commits from a sandbox (2026-12-24)
 
 - The commit hook that adds the co-author line made its temp file in a system folder that sandboxed tools cannot write to, so their commits failed. It now uses `TMPDIR`. This concerns contributors only; the broker is unchanged.
@@ -60,7 +70,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The broker log now holds the number of saved events and the last one's `id` and `hash` at every start and clean stop. Send it to another machine: it shows changes that no check of the log alone can find.
 - An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events, and neither does a missing value or a number far too high. The broker reports the event if it no longer says what was written.
 - An event the database accepts without adding it, for example because of a trigger, now counts in `audit_unsaved_events` and is tried again.
-- The start takes about a second longer for a million events.
+- The start takes about 0.6 seconds longer for a million events.
 - SECURITY.md and the docs no longer call the audit log immutable or tamper-proof. It is tamper-evident, and `docs/concepts.md` lists what cannot be detected.
 
 ### Security — a lowered app limit also binds agents already running (2026-12-23)

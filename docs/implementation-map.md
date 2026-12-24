@@ -291,10 +291,12 @@ Querying events:
 | `internal/audit/hash.go` | The hash rule for new events, and the old one for checking saved events |
 | `internal/audit/check.go` | The check of the saved log at startup, and the seal over older events |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
+| `cmd/awrit/audit_export.go` | `awrit audit export` — the whole log as one JSON document |
+| `scripts/check_audit_log.py` | The same check as `check.go`, for somebody outside. It shares no code with the broker |
 
 ### Tamper Evidence
 
-Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). The broker recomputes them from the beginning at every start and reports an event that was changed or removed. Not detectable from the log alone: someone with write access to the database file who, while the broker is stopped, recomputes every later hash or cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-tamper-evident-audit-logging).
+Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). The broker recomputes them from the beginning at every start and reports an event that was changed or removed. Not detectable from the log alone: someone with write access to the database file who, while the broker is stopped, recomputes every later hash or cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-tamper-evident-audit-logging). `internal/audit/outside_check_test.go` runs the broker's check and the script on the same logs and compares their verdicts, and those of `internal/audit/testdata/by_the_docs.py`, which follows the steps written for a check of your own.
 
 ---
 

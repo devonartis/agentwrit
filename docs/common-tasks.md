@@ -26,6 +26,7 @@ Step-by-step instructions for AgentWrit workflows, organized by role.
 | List Apps (awrit) | `awrit app list` | Operator | CLI |
 | Revoke Tokens (awrit) | `awrit revoke --level <level> --target <target>` (`--app <app-id>` for a task) | Operator | CLI |
 | Query Audit Trail (awrit) | `awrit audit events [--filters]` | Operator | CLI |
+| Export the Audit Log (awrit) | `awrit audit export` | Operator | CLI |
 
 ---
 
@@ -1847,7 +1848,7 @@ try:
     result = query_audit_trail(BROKER, admin_token="<admin_token>")
     print(f"Total events: {result['total']}")
     for event in result["events"]:
-        print(f"  {event['timestamp']} {event['event_type']}: {event['agent_id']}")
+        print(f"  {event['timestamp']} {event['event_type']}: {event.get('agent_id', '-')}")
 except requests.exceptions.RequestException as e:
     print(f"Query failed: {e}")
 
@@ -1911,33 +1912,6 @@ try:
     print(f"Retrieved all {len(all_events)} events")
 except requests.exceptions.RequestException as e:
     print(f"Query failed: {e}")
-
-# Example 6: Verify hash chain integrity
-# NOTE: this example does not compute the hash the broker saves, so it reports a
-# mismatch on a good log. The exact rule is in concepts.md, Component 5.
-def verify_hash_chain(events):
-    """Verify that the audit trail hash chain is intact."""
-    import hashlib
-
-    for i, event in enumerate(events):
-        # Re-compute hash: SHA256(prev_hash | event_data)
-        prev_hash = event.get("prev_hash", "")
-
-        event_data = f"{event['id']}|{event['timestamp']}|{event['event_type']}|{event['agent_id']}|{event['task_id']}|{event['orch_id']}|{json.dumps(event['detail'])}"
-        computed_hash = hashlib.sha256((prev_hash + event_data).encode()).hexdigest()
-
-        if computed_hash != event["hash"]:
-            print(f"✗ Hash mismatch at event {i}: expected {event['hash']}, got {computed_hash}")
-            return False
-
-    print("✓ Hash chain verified")
-    return True
-
-try:
-    result = query_audit_trail(BROKER, admin_token="<admin_token>", limit=50)
-    verify_hash_chain(result["events"])
-except Exception as e:
-    print(f"Verification failed: {e}")
 ```
 
 **Available filter parameters:**
@@ -1970,13 +1944,9 @@ except Exception as e:
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
-**Hash chain verification:** Each event has a `hash` and `prev_hash` field. The broker checks them at every start and reports what does not fit in `GET /v1/health`. To check them yourself, follow the rules in [Concepts](concepts.md#component-5-tamper-evident-audit-logging):
+A field that has no value is left out, so not every event has an `agent_id`.
 
-- Recompute the hash of each event and compare it with the recorded `hash`. Compare each `prev_hash` with the `hash` of the event before it. The first event's `prev_hash` is all zeros.
-- Events saved by earlier versions use the old rule, and their own hashes are not enough. Also check the `audit_log_sealed` event, which covers every event before it.
-- A few of those older events hold bytes that are not text. Their hash cannot be recomputed from what the API returns, so only the seal covers them.
-
-A log that passes is not proof that nobody changed it. See [what the chain does not show](concepts.md#what-the-chain-does-not-show).
+The broker checks at every start that no event was changed or removed, and reports what does not fit in `GET /v1/health`. To check it yourself, see [Check the Audit Log From Outside](#check-the-audit-log-from-outside).
 
 **If audit query fails:**
 
@@ -1985,6 +1955,78 @@ A log that passes is not proof that nobody changed it. See [what the chain does 
 | 400 | Invalid filter parameters | Check date format (RFC 3339), numeric limits, and enum values |
 | 401 | Admin token invalid | Re-authenticate and get a fresh admin token |
 | 500 | Audit database error | Check broker logs; may be transient |
+
+---
+
+### Check the Audit Log From Outside
+
+Anyone can check that the audit log is complete and unchanged, without access to the broker and without trusting it. It takes an exported log and a short script, [`scripts/check_audit_log.py`](../scripts/check_audit_log.py). The script needs Python 3.9 or later and nothing else.
+
+1. **The operator exports the log.** This signs in once and writes every event into one file:
+
+   ```bash
+   awrit audit export > audit.json
+   ```
+
+   Go on only if the command succeeded. After a failure the file is not complete, and the script refuses it. Export while `audit_unsaved_events` in `GET /v1/health` is 0: events that are not saved yet are lost if the broker stops, and other events then get their ids.
+
+2. **The auditor checks the file:**
+
+   ```bash
+   python3 check_audit_log.py audit.json
+   ```
+
+   ```
+   1204 entries, 310 under the old rule, 0 old gaps, 0 problems
+   last: evt-001204=3f0c...
+   ```
+
+3. **The auditor keeps the `last:` line** where nobody with access to the broker's server can change it, and gives it to the next check:
+
+   ```bash
+   python3 check_audit_log.py --seen evt-001204=3f0c... audit.json
+   ```
+
+   Only this finds a log that was rewritten with every later hash computed again, or cut off at the end. Without `--seen` such a log has no problems. The broker writes the same id and hash to its own log at every start and clean stop, so a copy of that line on another machine works too. One such line is too early: at the first start after an upgrade the broker writes it before the `audit_log_sealed` event. The script then exits with 2 and says so; use a later line. With a line from an earlier check that found no problems, the same answer means that the file was changed: such a check leaves nothing uncovered up to its last line.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No problems |
+| 1 | Problems. Each has a line that starts with `PROBLEM:`. See [what to do](troubleshooting.md#the-saved-audit-log-does-not-check-out) |
+| 2 | The file cannot be checked. The reason is on standard error. This says nothing about the log, with one exception: with `--seen` and a line from an earlier check that found no problems, a message about events that no seal covers, or that are `covered only by a seal` written later, means the file was changed. The first of the two can also mean that the broker went back to an earlier version since |
+
+**Only the whole log can be checked.** A search that finds nothing gives a file with no events, which the script refuses. In a filtered search (`awrit audit events --agent-id ...`) most events do not follow the one before them, so it looks like a log with events removed. The script often recognizes this and exits with 2, but a search with `--since` looks exactly like a log whose beginning was removed, and exits with 1. A search with `--until`, or a file with the last events taken out and `total` corrected, looks like a whole, shorter log and passes with 0. `--seen` finds this if the kept event is no longer in the file. So does the broker's log: the event in the newest `saved audit log` line from before the export must be in the file.
+
+**Lines that start with `note:` are not problems.** An event from an early version can have a gap before it, because those versions lost an event when a save failed. An event that holds a byte that is not text cannot be checked by its own hash; the seal covers it. The script accepts this only if the broker wrote that seal before any other new event.
+
+**What a result of 0 does not show** is listed under [what the chain does not show](concepts.md#what-the-chain-does-not-show). It says nothing about changes made before the log was sealed, or about a broker that is itself taken over.
+
+A log of a million events needs about 2.5 GB of memory to check.
+
+**To write your own check,** follow the steps below. They give the same three answers as the script: problems, the file cannot be checked, or no problems. Go through the events in the order of the file. Do not sort them. It is the order in which the broker checks them: by number, and in front of all others any event whose `id` is not one the broker writes, or whose number is more than 1,000,000,000 above the number before it. The steps below find such an event; it needs no rule of its own.
+
+1. **Refuse the file: it cannot be checked.** Do this if it is not a JSON object in UTF-8 with a list `events` and a whole number `total`, or if any of these is true:
+   - A name appears twice in one object. Programs differ in which of the two they use.
+   - `offset` is there and is not 0, or the number of events is not `total`: this is a part of the log.
+   - There are no events. An export holds at least its own sign-in.
+   - An event lacks `id`, `timestamp`, `event_type`, `detail`, `hash` or `prev_hash`.
+   - A field name is anything but small letters, digits and `_`, starting with a letter. Another name could hide a field.
+   - A value is of a kind the broker does not write. `deleg_depth` and `bytes_transferred` are whole numbers, `hash` and the other values named in step 3 are texts, and any other field is a text or a whole number.
+   - A text holds half of a surrogate pair, so it has no UTF-8.
+2. **Compute the event's new hash.** Take the text `agentwrit-audit-v2` and a line feed. Add one line `<name>:<length>:<value>` and a line feed for each field of the event except `hash`, sorted by name. Leave out fields that are empty or 0. The length is the number of bytes in UTF-8. The hash is the SHA-256 of that text in lowercase hex. If it is the event's `hash`, the event is under the new rule.
+3. **If it is not, compute the old one.** Join these 13 values with `|`: `prev_hash`, `id`, `timestamp`, `event_type`, `agent_id`, `task_id`, `orch_id`, `detail`, `resource`, `outcome`, `deleg_depth`, `deleg_chain_hash`, `bytes_transferred`. A missing text is empty, a missing number is 0. If `prev_hash` is 64 lowercase hex digits and this hash is the event's `hash`, the event is under the old rule. If not, the event was changed: a problem.
+   - One exception. The event is **unreadable** if its `prev_hash` and `hash` are both 64 lowercase hex digits and one of its values holds the character `U+FFFD`: it may be an early event with a byte that is not text. Treat it as under the old rule for now. The `hash` must be checked because it goes into the seal as it is: longer text there could stand for the lines of events that were removed.
+4. **Compare `prev_hash` with the `hash` of the event before it,** or with 64 zeros for the first one. If they differ, an event was removed or replaced: a problem. For an event under the old rule, unreadable or not, it can also be a gap an early version left, and is no problem.
+5. **Unreadable events need their seal first.** When you come to an event under the new rule that is neither `audit_log_sealed` nor `audit_log_check_failed`, every unreadable event that has no seal that fits yet was changed: a problem. The broker seals such events before it writes anything else, and a seal needs no key, so a later one proves nothing.
+6. **Check each `audit_log_sealed` event under the new rule.** Its detail ends with a space and `sha256=<hash>`. That is the SHA-256 of one line for each event before it: the event's new hash from step 2, a space, its saved `hash`, and a line feed. If it fits, it covers every event under the old rule before it. If it does not, an event before the seal was changed, removed or added: a problem. [Going back to v1.0.0](troubleshooting.md#the-saved-audit-log-does-not-check-out) can also be the cause.
+7. **Check the broker's count.** Do this for each `audit_log_check_failed` event under the new rule that has an unreadable event somewhere before it. Its detail starts with `changed=<n>` and a space. If `<n>` is more than the number of events you have found changed up to here, in steps 3 and 5, the broker saw a change that the file cannot show: a problem. The broker reads the bytes themselves.
+8. **At the end, look for events under the old rule that no seal covers.** If one of them fits its old hash, the log cannot be checked, unless you found a problem: a removed event cannot be told from one an early version lost. A broker that was not upgraded, or a filtered search, looks like this. If only unreadable events are left, they were changed: a problem.
+9. **Recognize a filtered search.** If you found a problem, or a log that cannot be checked in step 8, but no event changed in step 3, and more than half of the events differ in step 4, gaps included, the log cannot be checked.
+10. **If you kept the `id` and `hash` of an event,** look for it. If no event has both, the log was rewritten or cut off: a problem. If it is there, but when you reach it an event under the old rule, that one or an earlier one, has no seal that fits yet, the log cannot be checked, unless you found a problem: a seal written later could be anybody's. If the line came from an earlier check that found no problems, this means the file was changed.
+
+If nothing above refused the file, the answer is: cannot be checked if step 9 said so, else problems if you found one, else cannot be checked if step 8 or 10 said so, else no problems.
+
+Without a kept `id` and `hash` the end of the log stays open: somebody can change the last events this way and add a seal, also after removing the events that followed them. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) explains these events and gives an example to test your program with.
 
 ---
 

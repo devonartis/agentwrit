@@ -192,6 +192,7 @@ awrit audit events --agent-id spiffe://...
 awrit audit events --outcome success
 awrit audit events --since 2026-03-29T00:00:00Z --limit 50
 awrit audit events --json
+awrit audit export > audit.json          # the whole log, for somebody who checks it
 ```
 
 ---
@@ -381,7 +382,7 @@ volumes:
 
 On startup, the broker loads all existing audit events from SQLite and continues the hash chain from the last one. The number of events loaded is logged and exposed as the `agentwrit_audit_events_loaded` Prometheus gauge.
 
-Before it serves, the broker checks that the saved events are as they were written. This takes about a second for a million events. If they are not, it keeps serving, `GET /v1/health` reports `degraded` with the number in `audit_integrity_problems`, and the broker log says what it found. See [The Saved Audit Log Does Not Check Out](troubleshooting.md#the-saved-audit-log-does-not-check-out).
+Before it serves, the broker checks that the saved events are as they were written. This takes less than a second for a million events. If they are not, it keeps serving, `GET /v1/health` reports `degraded` with the number in `audit_integrity_problems`, and the broker log says what it found. See [The Saved Audit Log Does Not Check Out](troubleshooting.md#the-saved-audit-log-does-not-check-out).
 
 **Send the broker log to another machine.** At every start and clean stop it holds the number of saved events and the last one's `id` and `hash` (`saved audit log | entries=…, last_id=…, last_hash=…`). Someone who can write to the database file can change the log in ways the broker cannot see; that line, kept elsewhere, shows it. It is not written at the log level `quiet`.
 
@@ -568,7 +569,7 @@ The broker does not free resources or notify anyone when a token is released.
 
 - `agentwrit_admin_auth_total{status="failure"}` -- repeated failures may indicate a brute-force attempt or misconfigured secret.
 - `agentwrit_audit_unsaved_events` above 0 -- the audit trail is not being saved.
-- `agentwrit_audit_integrity_problems` above 0 -- the saved audit log was changed.
+- `agentwrit_audit_integrity_problems` above 0 -- the saved audit log does not check out: it was changed, or a seal no longer fits after going back to v1.0.0. [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out) says how to tell.
 - `agentwrit_tokens_revoked_total` spike -- potential security incident in progress.
 
 ### Log Format

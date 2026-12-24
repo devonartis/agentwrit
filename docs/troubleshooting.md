@@ -729,7 +729,7 @@ There are two reasons, each with its own number: `audit_unsaved_events` (this se
 | `missing` | At this many places an event does not link to the one before it: one was removed or replaced |
 | `bad_seals` | This many `audit_log_sealed` events do not fit the events before them |
 
-One change can count more than once. `first` lists up to five event ids. For `missing` and `bad_seals` it is the event after the change.
+One change can count more than once. `first` lists up to five event ids, in the order of the log: the events at which a problem shows. For `changed` that is the event itself. For `missing` it is the event that does not link: the next one after a removed event, or an event that was itself moved, for example by changing its `id`. For `bad_seals` it is the seal, which can come long after the change.
 
 **One harmless cause, only for `bad_seals`:** you went back to v1.0.0 for a while, on a log with gaps. v1.0.0 can give new events free numbers in front of a seal, which then no longer fits. To look for this, make the copy in step 1 below and list the events that are numbered before a seal but written after it:
 
@@ -750,9 +750,10 @@ If it lists nothing, or you never went back, treat the log as changed. If it lis
    docker compose cp broker:/data/data.db ./audit-evidence.db
    ```
 
-2. **Compare it with what you kept.** The broker writes the last event's `last_id` and `last_hash` to its log at every start and clean stop. Take such a line from a copy of the broker log on another machine, or from a backup, and look that event up in the audit log. If its hash is different or the event is gone, the log was rewritten or cut off. If it is the same, `bad_seals` is 0 and no problem is named at or before it, the log up to that event is as it was.
-3. **Find out who could write to the file.** It also holds your apps and revocations, so check those too: `awrit app list`, and repeat any revocation you are not sure of.
-4. **Start a new log.** The broker stays `degraded` as long as the damaged events are there, and there is no command to accept them. With the broker stopped and the copy safe, remove the events. Apps and revocations stay:
+2. **List every problem.** The broker log names only the first five events. Start the broker again and check an export, which prints a line for every problem it finds: [Check the Audit Log From Outside](common-tasks.md#check-the-audit-log-from-outside).
+3. **Compare it with what you kept.** The broker writes the last event's `last_id` and `last_hash` to its log at every start and clean stop. Take such a line from a copy of the broker log on another machine, or from a backup, and look that event up in the audit log. If its hash is different or the event is gone, the log was rewritten or cut off. If it is the same, `bad_seals` is 0 and no problem is named at or before it, the log up to that event is as it was. For events an earlier version wrote, this holds only if the line is from after the `audit_log_sealed` event: seals need no key, so a later one can be anybody's.
+4. **Find out who could write to the file.** It also holds your apps and revocations, so check those too: `awrit app list`, and repeat any revocation you are not sure of.
+5. **Start a new log.** The broker stays `degraded` as long as the damaged events are there, and there is no command to accept them. With the broker stopped and the copy safe, remove the events. Apps and revocations stay:
 
    ```bash
    docker compose run --rm --no-deps --entrypoint sqlite3 broker /data/data.db "DELETE FROM audit_events"
@@ -874,7 +875,7 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 | `agentwrit_active_agents` | Registrations since the broker started. Never goes down, so it does not show how many agents are active |
 | `agentwrit_audit_events_loaded` | Audit events loaded from SQLite at startup (set once) |
 | `agentwrit_audit_unsaved_events` | Audit events that could not be saved yet. Above 0 means the trail is not being saved |
-| `agentwrit_audit_integrity_problems` | Problems found in the saved audit log at startup. Above 0 means events were changed or are missing |
+| `agentwrit_audit_integrity_problems` | Problems found in the saved audit log at startup. Above 0 means events were changed, removed or added, or a seal no longer fits after going back to v1.0.0. See [The Saved Audit Log Does Not Check Out](#the-saved-audit-log-does-not-check-out) |
 
 ### Histograms
 
