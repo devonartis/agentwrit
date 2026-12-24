@@ -17,7 +17,7 @@
 [![SPIFFE](https://img.shields.io/badge/Identity-SPIFFE-0F9D58)](https://spiffe.io/)
 
 > [!IMPORTANT]
-> **Building in public.** The broker is under active development and its security is still being hardened, so behaviour can change between releases. The Python SDK and its demos are on hold while they are reworked for these changes ([why](#sdks-and-demos)); use the [REST API](docs/api.md) in the meantime. For anything non-lab, pin to a versioned tag like `v2.0.0` or a commit-pinned digest like `main-899e4ca3` — `:latest` moves with every `main` commit and will change without notice. Issues are welcome; external PRs are paused until the contribution workflow is ready. See [CHANGELOG.md](CHANGELOG.md) for what shipped recently.
+> **Building in public.** The broker is under active development and its security is still being hardened, so behaviour can change between releases. The [Python SDK](https://github.com/devonartis/agentwrit-python) is updated for these changes: use version 0.4.0 or later. For anything non-lab, pin to a versioned tag like `v2.0.0` or a commit-pinned digest like `main-899e4ca3` — `:latest` moves with every `main` commit and will change without notice. Issues are welcome; external PRs are paused until the contribution workflow is ready. See [CHANGELOG.md](CHANGELOG.md) for what shipped recently.
 
 ---
 
@@ -151,14 +151,21 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com
 
 ## SDKs and demos
 
-> [!NOTE]
-> **The Python SDK and its demos (including MedAssist AI) are on hold while we rework them.** The broker now asks agents to prove they hold their own key before a token can be renewed, released or handed to another agent, so whoever copies a token cannot stretch its life or pass it on. The last published SDK (`agentwrit` 0.3.0 on PyPI) was built for an older broker and does not work with this one. It cannot register an agent: it does not send the orchestrator and task names (`orch_id`, `task_id`) that a launch token now needs, so the broker answers 400. The broker also refuses its renew, release and delegate calls. Rather than point you at something that does not work, we no longer link to the SDK or its demos until they are rebuilt for the current broker. They will come back once the broker's security work settles.
+The [**AgentWrit Python SDK**](https://github.com/devonartis/agentwrit-python) registers agents, builds their key proofs, hands on narrower access and checks tokens, so you do not write that code yourself.
 
-**What to use now:** the broker's [REST API](docs/api.md). The [Getting Started walkthrough](docs/getting-started-user.md) registers an agent and uses its token with curl and openssl; [Common Tasks](docs/common-tasks.md#build-a-key-proof) shows how to build the key proof, and the [API reference](docs/api.md#key-proof-dpop-header) explains what renew, release and delegate now require. For a working Python example of signing that proof, see the [key-proof test client](tests/p0-2-key-bound-tokens/client/README.md).
+```bash
+uv add "agentwrit>=0.4.0"   # or: pip install "agentwrit>=0.4.0"
+```
+
+Version 0.3.0 does not work with the current broker: it cannot register an agent. To move an application over, follow [Upgrading to 0.4](https://github.com/devonartis/agentwrit-python/blob/main/docs/upgrading-to-0.4.md).
+
+**Demos:** MedAssist AI (healthcare) and Support Tickets (a three-agent pipeline) run against the broker with Docker Compose. See [Demos](docs/demos.md).
+
+**Without the SDK:** use the broker's [REST API](docs/api.md). The [Getting Started walkthrough](docs/getting-started-user.md) registers an agent with curl and openssl, and [Common Tasks](docs/common-tasks.md#build-a-key-proof) shows how to build the key proof.
 
 | Language | Status |
 |----------|--------|
-| **Python** | Being reworked for key proofs; not available for now |
+| **Python** | [`agentwrit`](https://pypi.org/project/agentwrit/) 0.4.0 or later ([source](https://github.com/devonartis/agentwrit-python), MIT) |
 | **TypeScript** | Planned |
 
 ---

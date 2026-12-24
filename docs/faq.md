@@ -69,12 +69,12 @@ This is a real gap and a great feature idea. The audit infrastructure is already
 
 ### Where are the SDKs? The broker works but custom HTTP is an adoption barrier.
 
-The Python SDK is **on hold** while it is reworked for the broker's key-proof change: the published 0.3.0 does not work with the current broker, not even to register an agent. For now use the [API reference](api.md) directly. TypeScript SDK is next; other languages are custom HTTP against the same reference.
+The Python SDK is [`agentwrit`](https://pypi.org/project/agentwrit/) (MIT, Python 3.10+, [source](https://github.com/devonartis/agentwrit-python)). Use 0.4.0 or later: 0.3.0 does not work with the current broker. TypeScript SDK is next; other languages are custom HTTP against the [API reference](api.md).
 
-The API is clean — JSON in/out, RFC 7807 errors. The Python SDK's [guide](python-sdk.md) is kept for reference.
+The API is clean — JSON in/out, RFC 7807 errors. See the [Python SDK page](python-sdk.md).
 
 **Related docs:**
-- [Python SDK](python-sdk.md) — on hold; kept for reference
+- [Python SDK](python-sdk.md) — install and a short example
 - [API Reference](api.md) — every endpoint, request/response shapes, error codes, rate limits
 - [Getting Started: Developer](getting-started-developer.md) — building an agent that authenticates with AgentWrit
 
@@ -102,9 +102,9 @@ While the broker is down, your services cannot validate tokens and no agent can 
 
 ### Where's the end-to-end example? Show an agent getting a credential, calling a real API, credential expiring.
 
-Built and on hold. Two end-to-end demos, MedAssist (healthcare) and Support Tickets (three-agent pipeline), are on hold until the Python SDK is reworked. An LLM picks tools, the app spawns scoped agents on demand, and you watch scope denials, delegation, and TTL expiry on real traffic.
+Shipped. Two end-to-end demos, MedAssist (healthcare) and Support Tickets (three-agent pipeline), run with Docker Compose against a broker. An LLM picks tools, the app spawns scoped agents on demand, and you watch scope denials, delegation, and TTL expiry on real traffic.
 
-- [Demos](demos.md) — what each one proves; on hold
+- [Demos](demos.md) — run steps and what each one proves
 - [Real-World Scenarios](scenarios.md) — the components in production contexts
 
 ---
@@ -131,7 +131,7 @@ The [EAC v1.4 pattern](https://github.com/devonartis/AI-Security-Blueprints/blob
 
 ### "The identity layer is done. The last mile is not."
 
-Fair summary. The identity plane is solid — challenge-response registration, SPIFFE identities, scope attenuation, 4-level revocation, tamper-evident audit, delegation chains. The Python SDK and its demos are on hold. The broker has no bridge to the credentials of other services.
+Fair summary. The identity plane is solid — challenge-response registration, SPIFFE identities, scope attenuation, 4-level revocation, tamper-evident audit, delegation chains. The broker has no bridge to the credentials of other services.
 
 AgentWrit was purpose-built for agents — not retrofitted from human IAM. Traditional IAM was designed for humans and long-running services. Agents are ephemeral, work task by task, and delegate to each other. That's a different lifecycle, and it needs a different credential system.
 

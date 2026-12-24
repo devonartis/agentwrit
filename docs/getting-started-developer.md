@@ -26,7 +26,7 @@ The registration flow gives you full control over your keys. You manage the cryp
   - Python 3.8+ with `requests` and `cryptography`
   - Go 1.24+ with the standard library
 
-The [AgentWrit Python SDK](python-sdk.md) is on hold: its v0.3.0 cannot register agents with the current broker. This guide covers the raw HTTP API for any language.
+Using Python? The [AgentWrit Python SDK](python-sdk.md) (0.4.0 or later) does these steps for you. This guide covers the raw HTTP API for any language.
 
 ---
 
