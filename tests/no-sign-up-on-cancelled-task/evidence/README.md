@@ -9,22 +9,22 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 35 of 35 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 35 of 35 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both modes) |
 |---|---|---|---|
 | C1 | Two apps with a task of the same name, and their agents, work | Operator, apps, agents, outside service | PASS |
 | C2 | An agent invited before the cancel is refused, told why, and its invitation is not used up | Operator, agent | PASS |
 | C3 | An agent invited after the cancel is refused in the same way | App, agent | PASS |
 | C4 | The other app, and the app's other tasks, carry on | Agents, outside service | PASS |
 | C5 | All of it holds after a restart | Agents, outside service | PASS |
-| C6 | 6 tasks are cancelled during 240 sign-ups: whoever slipped in is stopped, and the log and counters match | Operator, agents, outside service | PASS |
+| C6 | Tasks are cancelled while their agents are signing up: whoever slipped in is stopped, and the log and counters match | Operator, agents, outside service | PASS |
 | C7 | A cancelled app gets the same answer, a removed app its old one | Operator, agents | PASS |
 | C8 | Searching the log for the task finds the refusals, and the log is intact and holds no secret | Operator, auditor | PASS |
 
-**How long C6 runs:** it cancels tasks until at least 50 agents got in and 50 were refused, so the speed of the machine does not decide the result. After 60 tasks it gives up and fails, and says so. In this run no agent happened to be refused by the last check, after its invitation was used up. An earlier run of 20 tasks had 3 of those among 689 refusals, and unit tests cover that moment.
+**How long C6 runs:** it cancels tasks until at least 50 agents got in and 50 were refused, so the speed of the machine does not decide the result. After 60 tasks it gives up and fails, and says so. In the container, 7 tasks were cancelled: 62 agents got in and 218 were refused. As a bare binary, 5 tasks: 54 got in and 146 were refused. In neither run was an agent refused by the last check, after its invitation was used up. An earlier run of 20 tasks had 3 of those among 689 refusals, and unit tests cover that moment.
 
-**Does the test notice a broken broker?** Three brokers were broken on purpose and tested in a container. Each run failed:
+**Does the test notice a broken broker?** While the fix was built, three brokers were broken on purpose and tested in a container. Each run failed:
 
 | What was broken | Result | What C6 said |
 |---|---|---|

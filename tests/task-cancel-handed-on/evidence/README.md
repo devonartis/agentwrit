@@ -9,7 +9,7 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 64 of 64 passed | [container.md](container.md) |
-| Bare binary | 64 of 64 passed (run before sign-up on a cancelled task was refused; T7 then expected a 200) | [binary.md](binary.md) |
+| Bare binary | 64 of 64 passed | [binary.md](binary.md) |
 
 | Story | What it shows | Persona | Verdict (both modes) |
 |---|---|---|---|

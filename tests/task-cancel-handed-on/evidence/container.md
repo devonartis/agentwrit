@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/task-cancel-handed-on/live.py container`  
 **Expected:** the cancelled task's agents are refused everywhere, also after a restart, nobody can lend them access again, and the other tasks carry on. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 401 its code for refused and 403 its code for not allowed.  
-Run 2026-12-23 20:38 at commit 69dedae.
+Run 2026-12-23 22:38 at commit e8415da.
 
 ## T1 [PRECONDITION]: an app and its agents
 
@@ -137,9 +137,9 @@ Run 2026-12-23 20:38 at commit 69dedae.
 | the helper's refused tries, before and after the restart | 4 renew, 4 delegate | 4 renew, 4 delegate | PASS |
 
 ```
-token_revoked [success] revoked at level=task target=helper-7a9db8 app_id=app-crew-7a9db8-10b9cc
-scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-7a9db8/d9e6bfefc7f6cc98 | target=spiffe://agentwrit.local/agent/ops/helper-7a9db8/3df0980645a5523e | the receiving agent, its task or the access being handed on has been revoked
-token_revoked_access [denied] revoked token used | path=/v1/token/renew | jti=c1a4055996fd5cf6ddd656e1025599b6
+token_revoked [success] revoked at level=task target=helper-c5ea07 app_id=app-crew-c5ea07-72c0c5
+scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-c5ea07/165dc0a96ad44ee9 | target=spiffe://agentwrit.local/agent/ops/helper-c5ea07/dcb2d9277dbf02c5 | the receiving agent, its task or the access being handed on has been revoked
+token_revoked_access [denied] revoked token used | path=/v1/token/renew | jti=c4a2bed9c1a357545c979e3a0aef0cb9 | canceled_tasks=[helper-c5ea07]
 ```
 
 **Result: 64 of 64 passed.**
