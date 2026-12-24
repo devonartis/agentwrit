@@ -2024,7 +2024,7 @@ A log of a million events needs about 2.5 GB of memory to check.
 9. **Recognize a filtered search.** If you found a problem, or a log that cannot be checked in step 8, but no event changed in step 3, and more than half of the events differ in step 4, gaps included, the log cannot be checked.
 10. **If you kept the `id` and `hash` of an event,** look for it. If no event has both, the log was rewritten or cut off: a problem. If it is there, but when you reach it an event under the old rule, that one or an earlier one, has no seal that fits yet, the log cannot be checked, unless you found a problem: a seal written later could be anybody's. If the line came from an earlier check that found no problems, this means the file was changed.
 
-If nothing above refused the file, the answer is: problems if you found one, else cannot be checked if step 8 or 10 said so, else no problems.
+If nothing above refused the file, the answer is: cannot be checked if step 9 said so, else problems if you found one, else cannot be checked if step 8 or 10 said so, else no problems.
 
 Without a kept `id` and `hash` the end of the log stays open: somebody can change the last events this way and add a seal, also after removing the events that followed them. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) explains these events and gives an example to test your program with.
 

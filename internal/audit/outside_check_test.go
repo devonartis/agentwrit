@@ -386,10 +386,18 @@ func TestOutsideCheck_CannotBeChecked(t *testing.T) {
 	entry := func(more string) []byte {
 		return page(`[{"id":"evt-000001","timestamp":"2026-12-23T19:00:00Z","event_type":"x","detail":"","hash":"","prev_hash":""`+more+`}]`, "1", "0")
 	}
+	// The broker writes its report of a failed check before the seal, so a file can
+	// end between the two. The report is no proof that an entry before it, one that
+	// cannot be read included, was changed.
+	reported := appendOld(nil, "a", "bad\xffbyte", "b")
+	report := AuditEvent{ID: entryID(len(reported) + 1), Timestamp: reported[len(reported)-1].Timestamp, EventType: EventLogCheckFailed,
+		Detail: "changed=0 missing=1 bad_seals=0 first=evt-000001", Outcome: "denied", PrevHash: reported[len(reported)-1].Hash}
+	report.Hash = computeHash(report)
 	tests := []struct {
 		name    string
 		content []byte
 	}{
+		{"ends between the broker's report and its seal", exported(t, append(reported, report))},
 		{"filtered, new entries", exported(t, only(log, func(e AuditEvent) bool { return e.EventType == EventTokenIssued && e.DelegDepth%2 == 0 }))},
 		{"filtered, one entry", exported(t, log[len(log)-1:])},
 		{"filtered, old entries only", exported(t, only(log, func(e AuditEvent) bool { return e.EventType == EventScopeViolation }))},
