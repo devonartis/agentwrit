@@ -2,16 +2,16 @@
 
 **Who:** an operator, an application with two agents, and an outside data service.
 **What:** an agent swaps its token for a new one every few minutes. Every token has a serial number, which identifies it but does not work as one. The log now says which token each new one replaced, and which token was tried when a renewal is refused.
-**Why:** without this link, an operator who finds a token's serial number after a theft cannot tell which of an agent's many tokens it was, or what was done before and after with the others.
+**Why:** without this, an operator who sees a refused renewal after a theft cannot tell which of an agent's many tokens was tried, and has to work out by hand which token came before which.
 **How to run:** `uv run --no-project tests/renewal-names-old-token/live.py container` (or `binary`), after building `./bin/broker`, `./bin/awrit` and `./bin/edsign`.
 **Expected:** using `awrit audit events` only, the operator gets from each agent's sign-up to the token it holds now, places every serial number the outside service noted, and sees which token each refused renewal used.
 
 | Run | Result | File |
 |---|---|---|
 | Container | 58 of 58 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 58 of 58 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | T1 | Two agents work on one task | Operator, app, agents, outside service | PASS |
 | T2 | Agents renew and get the same answers as before | Agents, outside service | PASS |

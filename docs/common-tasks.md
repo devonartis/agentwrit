@@ -1698,7 +1698,7 @@ awrit audit events --event-type token_renewed --since 2026-12-23T19:40:00Z --age
 
 The exact name is what counts: the broker matches it letter for letter. For an agent's own token, it must be the newest JTI, because renewing replaces the older ones. For a handed-on token, it is that token's own JTI. A renewal dated more than a moment after the cancel means that the cancel missed. Seeing no renewal is not proof by itself, because the agent may not have tried yet, and a handed-on token is never renewed.
 
-Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. Refusals at outside services are not recorded at all.
+Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. When an outside service has a token checked and it is refused because it was cancelled, nothing is recorded.
 
 If the name was wrong, cancel again with the right one.
 
