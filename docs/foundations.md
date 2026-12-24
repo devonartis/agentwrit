@@ -43,10 +43,10 @@ An API key is a random string that the server looks up in a database. If the str
 |----------|---------|-----------------------|
 | **Lifetime** | Permanent until rotated | Minutes. Expires automatically |
 | **Permissions** | Whatever the key is configured for — usually everything | Explicit scope list embedded in the token |
-| **Verification** | Database lookup on every request | Cryptographic signature check — no database needed |
+| **Verification** | Database lookup on every request | Cryptographic signature check, plus the revocation list, which only the broker has |
 | **Revocation** | Delete from database | In-memory check, 4 granularity levels |
 | **Identity** | "service-account-prod" — shared across all agents | Unique per agent instance — SPIFFE ID with task and orchestrator context |
-| **Audit** | "service-account-prod did something" | "agent spiffe://domain/agent/orch-456/task-789/a1b2c3d4 did something" |
+| **Audit** | "service-account-prod did something" | "agent spiffe://domain/agent/orch-456/task-789/a1b2c3d4 renewed its token" |
 
 The critical failure: twenty agents sharing one API key means you can't tell which agent did what. You can't revoke one without revoking all. You can't scope one without scoping all. You can't even tell how many agents are using it.
 
@@ -60,7 +60,7 @@ A good token has five properties:
 
 The token carries its own data — who the holder is, what they're allowed to do, when the token expires. The server doesn't need to look anything up to verify it. It checks the cryptographic signature, reads the embedded claims, and makes a decision.
 
-In AgentWrit, this is a JWT (JSON Web Token) signed with Ed25519. The server holds the private key (signs tokens). Anyone with the public key can verify them — including external services that need to check agent credentials without calling back to the broker.
+In AgentWrit, this is a JWT (JSON Web Token) signed with Ed25519. The server holds the private key (signs tokens). Anyone with the public key can verify them. The broker does not publish that key: a service checks a token by asking the broker (`POST /v1/token/validate`), which also covers revocation and the key proof. An operator can take the public key from the broker's key file (`openssl pkey -in signing.key -pubout`), but a service that only checks the signature sees neither a revocation nor a missing proof.
 
 ### 2. Short-lived
 
@@ -86,13 +86,13 @@ write:logs:*              — write to any log
 admin:revoke:*            — revoke any credential
 ```
 
-The token's scope list is embedded in the JWT claims. Every protected endpoint checks that the token's scopes cover what the endpoint requires. If they don't: 403 Forbidden.
+The token's scope list is embedded in the JWT claims. The operator and app endpoints check that the token's scopes cover what the endpoint requires. If they don't: 403 Forbidden. Renew, release and delegate need no scope of their own, because they act on the token they are called with. The services your agents call must compare the scopes themselves.
 
 ### 4. Individually identifiable
 
 Every token has a unique ID (`jti` — JWT ID). Every agent has a unique identity (`sub` — subject, in SPIFFE format). This means:
 
-- The audit trail shows exactly which token and which agent did what
+- The audit trail shows which agent did what at the broker, and names the token for each issue, renewal and release
 - You can revoke one specific token without affecting any other
 - You can trace the complete authorization chain: operator → app → launch token → agent → delegation
 
@@ -128,7 +128,7 @@ header.payload.signature
 }
 ```
 
-`EdDSA` means Ed25519 signatures — fast, small (64 bytes), and uses only Go standard library. No RSA, no HMAC, no third-party crypto. The `kid` (Key ID) lets external verifiers know which public key to use, which matters when keys are rotated.
+`EdDSA` means Ed25519 signatures — fast, small (64 bytes), and uses only Go standard library. No RSA, no HMAC, no third-party crypto. The `kid` (Key ID) names the signing key. The broker refuses a token that names another key.
 
 **Payload** — the claims (who you are, what you can do, when it expires):
 ```json
@@ -155,18 +155,18 @@ header.payload.signature
 |-------|----------------|
 | `iss` | Issuer — the broker's identity, set by the operator via `AA_ISSUER`. Empty by default; when set, tokens with a mismatched `iss` are rejected, and when empty the issuer check is skipped (mirrors the audience contract) |
 | `sub` | Subject — who this token represents. `"admin"` for operators, `"app:{id}"` for apps, SPIFFE URI for agents |
-| `aud` | Audience — who this token is intended for. Checked if configured |
+| `aud` | Audience — who this token is intended for. Set by the operator via `AA_AUDIENCE`. When it is set, the broker's own routes that need a token refuse one without it. It is one value for the whole broker. A service should compare `aud`, in the claims it gets from validate, with the value of `AA_AUDIENCE` |
 | `exp` | Expiration — Unix timestamp. Token is dead after this |
 | `nbf` | Not Before — Unix timestamp. Token isn't valid yet before this (prevents pre-dated tokens) |
 | `iat` | Issued At — Unix timestamp. Used to derive TTL: `exp - iat` = token lifetime |
-| `jti` | JWT ID — unique identifier. Used for revocation targeting and replay prevention |
+| `jti` | JWT ID — unique identifier. Used to revoke one token and to find it in the audit trail |
 | `scope` | Permission list — what this token holder is allowed to do |
 | `task_id` | Which task this agent was created for (agents only); set by the app on the launch token |
 | `orch_id` | Which orchestrator launched this agent (agents only); set by the app on the launch token |
 | `sid` | Session ID (agents only). Set at registration, carried unchanged through renewals |
 | `session_exp` | Session end — Unix timestamp (agents only): registration time + `AA_MAX_SESSION_TTL` (default 3600 s). No token of the session ends after it, and renewal cannot move it |
 | `delegation_chain` | Who delegated to whom, with what scope, signed by the broker |
-| `chain_hash` | SHA-256 of the delegation chain — tamper detection |
+| `chain_hash` | SHA-256 of the delegation chain. For information: the broker does not check it, because the token's signature already covers the chain |
 | `app_id` | Which app the agent belongs to (agents only). Removing the app stops every token that names it |
 
 **Signature** — Ed25519 signature over `header.payload`:
@@ -185,7 +185,7 @@ Tokens are not magic. Understanding their limits is as important as understandin
 
 **A token cannot enforce what you do with the data.** A token with `read:data:customers` proves the holder is allowed to read customer data. It doesn't prevent the holder from leaking that data somewhere else. Token-based authorization is about access control, not data loss prevention.
 
-**A token cannot prove the holder is the original recipient.** If Agent A's token is stolen and used by an attacker, the token itself doesn't know. This is why AgentWrit uses challenge-response registration (proving key possession) and why mutual authentication exists — to verify both ends of a communication. The agent token names the key the agent registered with (`cnf.jkt`), and using it needs a fresh proof signed with that key (a `DPoP` header), at the broker and at any service that checks with `POST /v1/token/validate` ([limits](api.md#key-proof-limits)). A copy is still accepted by a service that only checks the signature itself.
+**A token cannot prove the holder is the original recipient.** If Agent A's token is stolen and used by an attacker, the token itself doesn't know. This is why AgentWrit uses challenge-response registration (proving key possession). The agent token names the key the agent registered with (`cnf.jkt`), and using it needs a fresh proof signed with that key (a `DPoP` header), at the broker and at any service that checks with `POST /v1/token/validate` ([limits](api.md#key-proof-limits)). A copy is still accepted by a service that only checks the signature itself.
 
 **A token cannot revoke itself automatically.** When a task finishes, the token doesn't disappear. The agent should call `POST /v1/token/release` (with a key proof) to self-revoke. If the agent crashes without releasing, the token remains valid until it expires. This is acceptable because the TTL is short (minutes, not hours).
 
@@ -216,8 +216,8 @@ stateDiagram-v2
     end note
 
     note right of Expired
-        Background pruner removes
-        expired JTIs every 60s
+        Refused from its exp time on.
+        No audit event is recorded.
     end note
 ```
 

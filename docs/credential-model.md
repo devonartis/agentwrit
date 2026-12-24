@@ -56,7 +56,7 @@ Requested:  ["read:data:customers", "admin:revoke:*"] → ✗ admin:revoke:* not
 This check (`authz.ScopeIsSubset`) runs at every trust boundary in the system:
 - When an app creates a launch token (requested scope vs app's ceiling)
 - When an agent renews (the token's scope vs the app's current ceiling) or delegates (the delegated scope vs the same)
-- When an agent registers (requested scope vs launch token's allowed scope)
+- When an agent registers (requested scope vs launch token's allowed scope, and vs the app's current ceiling)
 - When an agent delegates (delegated scope vs delegator's scope)
 - When a request hits a protected endpoint (required scope vs token's scope)
 
@@ -68,8 +68,8 @@ This check (`authz.ScopeIsSubset`) runs at every trust boundary in the system:
 | `admin:revoke:*` | Admin JWT | Revoke credentials at any of 4 levels |
 | `admin:audit:*` | Admin JWT | Query the audit trail |
 | `app:launch-tokens:*` | App JWT | Create launch tokens for agents (within ceiling) |
-| `app:agents:*` | App JWT | Manage agents under this app |
-| `app:audit:read` | App JWT | Read audit events for own agents |
+| `app:agents:*` | App JWT | Reserved: opens no route today |
+| `app:audit:read` | App JWT | Reserved: opens no route today |
 | `read:data:*`, `write:logs:*`, etc. | Agent JWT | Task-specific permissions — whatever the launch token allows |
 
 Admin and app scopes are fixed at issuance. Agent scopes are dynamic — they're whatever the launch token's `allowed_scope` permits, further constrained by what the agent requests at registration.
@@ -128,7 +128,7 @@ graph TD
 - Rejected at startup if empty or matches the weak secret denylist (`"change-me-in-production"`)
 - Plaintext is wiped from the config struct after hashing
 - Compared using bcrypt (constant-time, resistant to brute force)
-- The auth endpoint is rate-limited to prevent credential stuffing
+- The auth endpoint is rate-limited per address to slow down guessing. Put the broker behind a reverse proxy that sets `X-Forwarded-For` itself
 
 **How it dies:** It doesn't. Rotation requires restarting the broker with a new secret.
 
@@ -172,7 +172,7 @@ graph TD
 **How the app authenticates:**
 1. App calls `POST /v1/app/auth` with `client_id` + `client_secret`
 2. Broker verifies via bcrypt, returns App JWT
-3. This endpoint is rate-limited per client_id to prevent credential stuffing
+3. This endpoint is rate-limited per client_id to slow down guessing
 
 **Scopes granted:** `app:launch-tokens:*`, `app:agents:*`, `app:audit:read`
 
@@ -252,7 +252,7 @@ sequenceDiagram
     Broker-->>Agent: agent_id + access_token + expires_in
 ```
 
-**The challenge-response step matters:** The agent proves it holds an Ed25519 private key by signing a nonce. This cryptographically binds the agent's identity to a key pair — the agent can't impersonate another agent, and the broker can verify the agent's identity in future mutual-auth handshakes. The agent token names that key (`cnf.jkt`), and the agent keeps the private key: renewing, releasing or handing on the token needs a fresh proof signed with it, so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)).
+**The challenge-response step matters:** The agent proves it holds an Ed25519 private key by signing a nonce. This cryptographically binds the agent's identity to a key pair, so the agent can't register as the holder of a key it does not have. The agent token names that key (`cnf.jkt`), and the agent keeps the private key: renewing, releasing or handing on the token needs a fresh proof signed with it, so a copied token cannot be renewed, released or handed on ([limits](api.md#key-proof-limits)).
 
 **How it dies:** Consumed on first successful registration, or expired after its TTL (at most 30 seconds). If the agent never registers, the token simply expires.
 
@@ -273,12 +273,12 @@ sequenceDiagram
 | `task_id` | `"task-789"` | Which task this agent was created for, as named by the app in the launch token — revocation target |
 | `orch_id` | `"orch-456"` | Which orchestrator launched this agent, as named by the app in the launch token — traceability |
 | `app_id` | `"app-my-pipeline-a1b2c3"` | Which app this agent belongs to, taken from the launch token. Removing the app stops every token that names it |
-| `jti` | `"a1b2c3d4..."` | Unique token ID — revocation target, prevents replay |
+| `jti` | `"a1b2c3d4..."` | Unique token ID, used to revoke it |
 | `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, which is at most the app's `token_ttl`; clamped by global MaxTTL and never later than `session_exp`). On renewal and delegation the app's `token_ttl` as it is then is the limit |
 | `sid` | `"9f2c4e7a..."` | The agent's session, started at registration. The same on every renewal, so one agent's renewals can be followed as one session |
 | `session_exp` | Unix timestamp | Hard end of the session: registration time + `AA_MAX_SESSION_TTL` (default 3600 s). Signed into the token, so a restart or a changed setting cannot move it |
 | `delegation_chain` | `[]` | Empty for directly-issued tokens. Populated when delegated |
-| `chain_hash` | `""` | SHA-256 of the delegation chain. Empty when no delegation |
+| `chain_hash` | `""` | SHA-256 of the delegation chain, for information: the token's signature is what protects the chain. Empty when no delegation |
 | `cnf.jkt` | `"kPrK_qmx..."` | RFC 7638 thumbprint of the key the agent registered with. Renew, release and delegate need a proof signed with this key (`DPoP` header, see [API: Key proof](api.md#key-proof-dpop-header)) |
 
 **What the agent can do with this token:**
@@ -319,7 +319,7 @@ stateDiagram-v2
 |--------|----------|-------------|
 | **Validate** | `POST /v1/token/validate` | External apps submit this token to check if it's valid before granting resource access. Public endpoint — no auth required on the endpoint itself |
 | **Renew** | `POST /v1/token/renew` (with key proof) | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid`, `session_exp`, `cnf`, `app_id` and the original TTL, shortened to the app's current `token_ttl` and so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 when the scope is above the app's current ceiling (not revoked). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then). Needs a proof signed with the agent's key |
-| **Release** | `POST /v1/token/release` (with key proof) | Agent self-revokes. Task is done, surrender the credential. Idempotent. Needs a proof signed with the agent's key |
+| **Release** | `POST /v1/token/release` (with key proof) | Agent self-revokes. Task is done, surrender the credential. A second release answers 401. Needs a proof signed with the agent's key |
 | **Delegate** | `POST /v1/delegate` (with key proof) | Create a token with the same or narrower scope, inside the app's current ceiling, for another registered agent (see Credential 6). Needs a proof signed with the agent's key |
 
 **How it dies:** Expiry, self-release, admin revocation (at 4 levels), removal of its app, or superseded by renewal (old token revoked before new one issued).
@@ -369,9 +369,9 @@ graph TD
 | `agent` | Delegator's SPIFFE ID |
 | `scope` | Scope the delegator held at time of delegation |
 | `delegated_at` | UTC timestamp |
-| `signature` | Ed25519 signature by the broker's key over the three fields above |
+| `signature` | Ed25519 signature by the broker's key over the three fields above (not checked later; the token's signature protects the chain) |
 
-The complete chain is hashed (SHA-256) into the `chain_hash` claim. If anyone tampers with the chain, the hash won't match.
+The complete chain is hashed (SHA-256) into the `chain_hash` claim. That hash needs no key, so anyone can compute it: on its own it does not show that a chain is genuine. What protects the chain is the broker's signature on the token, which covers the chain and the hash. The broker refuses a token in which either was changed. It does not check the hash or the record signatures separately.
 
 **Constraints:**
 - Scope can never expand — `authz.ScopeIsSubset(delegated, delegator)` enforced (same or narrower, never wider)
@@ -456,7 +456,7 @@ flowchart TB
     class APP_REG,APP_JWT,LAUNCH_P,AGENT_P,DELEG prod
 ```
 
-At every arrow, the scope can never expand — same or narrower, never wider. Every credential is audited, every credential has a defined lifetime, and every credential can be killed by the operator. That's the design.
+At every arrow, the scope can never expand — same or narrower, never wider. Issuing a credential is recorded, every token has a defined lifetime, and the operator can revoke any token and remove any app. That's the design.
 
 ---
 
