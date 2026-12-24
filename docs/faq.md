@@ -133,7 +133,7 @@ The [EAC v1.4 pattern](https://github.com/devonartis/AI-Security-Blueprints/blob
 
 Fair summary. The identity plane is solid — challenge-response registration, SPIFFE identities, scope attenuation, 4-level revocation, tamper-evident audit, delegation chains. The Python SDK and both demos have shipped. The bridge to real service credentials is the next planned capability.
 
-AgentWrit was purpose-built for agents — not retrofitted from human IAM. Traditional IAM was designed for humans and long-running services. Agents are ephemeral, task-scoped, and delegate to each other. That's a different lifecycle, and it needs a different credential system.
+AgentWrit was purpose-built for agents — not retrofitted from human IAM. Traditional IAM was designed for humans and long-running services. Agents are ephemeral, work task by task, and delegate to each other. That's a different lifecycle, and it needs a different credential system.
 
 The big NHI vendors (Okta, CyberArk, Astrix) are working on this same problem at enterprise scale and enterprise prices. AgentWrit is working on it at the scale where most teams actually live.
 

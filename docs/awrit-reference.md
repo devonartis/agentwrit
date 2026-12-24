@@ -264,6 +264,8 @@ Revoke tokens at various granularity levels. Supports four revocation scopes:
 
 Revocation is idempotent: revoking already-revoked tokens or targets returns success.
 
+**A mistyped `--target` also returns success.** The broker saves the cancel for any target and checks only the app given with `--app`. The real agent then keeps working. Copy the name from the audit trail and [check that the cancel hit the right agent](common-tasks.md#check-that-a-cancel-hit-the-right-agent).
+
 **Flags:**
 
 | Flag | Type | Default | Description |
@@ -282,11 +284,11 @@ Only this one token was stopped. Tokens handed on from it keep working. To stop 
 
 | Column | Description |
 |--------|-------------|
-| REVOKED | true if any tokens were revoked; false if none were found |
+| REVOKED | Always true: the cancel was saved. It does not say that the target exists |
 | LEVEL | Revocation level used |
 | TARGET | The target identifier that was revoked |
 | APP | The app whose task was revoked, as the broker answered it. Only for `--level task`. Empty means that the broker is older than this `awrit`: it ignored `--app` and revoked the task in every app |
-| COUNT | Number of tokens revoked |
+| COUNT | Always 1: one cancel was saved. It is not a number of tokens |
 
 **Output (JSON):**
 
@@ -295,7 +297,7 @@ Only this one token was stopped. Tokens handed on from it keep working. To stop 
   "revoked": true,
   "level": "agent",
   "target": "spiffe://example.com/agent/crawler",
-  "count": 3
+  "count": 1
 }
 ```
 
@@ -343,8 +345,8 @@ For `--level task` the body also holds `"app_id"`.
 
 **Status Codes:**
 
-- `200 OK` — Revocation processed (may have revoked 0 or more tokens)
-- `400 Bad Request` — Invalid level or malformed target
+- `200 OK` — The cancel was saved, whether or not the target exists
+- `400 Bad Request` — Invalid level
 - `404 Not Found` — The broker never had the app given with `--app`; nothing was revoked
 - `401 Unauthorized` — Admin secret missing or invalid
 
@@ -780,10 +782,10 @@ ADMIN_SECRET=$2a$12$...bcrypt.hash.here...
    ```bash
    awrit audit events --agent-id "spiffe://example.com/agent/crawler" --event-type token_revoked
    ```
-   Confirm that revocation events appear in the audit trail.
+   This shows that the cancel was recorded for the name you typed. A mistyped name is recorded too, so step 1 must have shown events for exactly the same `--agent-id` ([more checks](common-tasks.md#check-that-a-cancel-hit-the-right-agent)).
 
 4. **(Optional) Check if the agent can still authenticate:**
-   Attempt to use the agent. It should receive a 401 Unauthorized on the next request, and the audit log should show `token_revoked_access`.
+   Attempt to use the agent. It should receive a 401 Unauthorized on its next call to the broker (renew, release or delegate), and the audit log should show `token_revoked_access` for that agent.
 
 ### Token Lifecycle Monitoring
 

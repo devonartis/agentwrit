@@ -62,9 +62,9 @@ This represents a massive attack surface where stolen credentials remain valid l
 AgentWrit implements the **Ephemeral Agent Credentialing** pattern, a security architecture built on six principles:
 
 1. **Identity Ephemeral by Default** -- Every agent instance receives a unique, non-reusable identity
-2. **Task-Scoped Authorization** -- Credentials grant access only to resources required for the specific task
+2. **Task-Scoped Authorization** -- The app gives each agent only the permissions its task needs. The permissions are the limit, not the task's name ([what limits a token](#what-limits-a-token))
 3. **Zero-Trust Enforcement** -- Every request is authenticated and authorized independently
-4. **Automatic Expiration** -- Credentials expire with the task, not on a fixed schedule
+4. **Automatic Expiration** -- Credentials expire on their own within minutes by default, and an agent can release its token as soon as the task is done
 5. **Immutable Accountability** -- All agent actions are logged in tamper-proof audit trails
 6. **Delegation Chain Integrity** -- Multi-agent workflows maintain cryptographic proof of authorization lineage
 
@@ -181,6 +181,19 @@ stateDiagram-v2
 - Scope attenuation enforced at registration, delegation, and app-authenticated launch token creation
 - Token renewal via `POST /v1/token/renew` (with key proof) issues fresh timestamps while preserving identity, scope, key binding and original TTL (clamped by MaxTTL)
 - Token release via `POST /v1/token/release` (with key proof) signals task completion (optional but recommended for audit clarity)
+
+#### What limits a token
+
+A token is limited by its permissions (`scope`) and its lifetime. **It is not limited to one task.** `task_id` says which task the agent was registered for. The broker uses it for the agent's ID, the audit trail and task-level revocation, and does not compare it with what the token is being used for. A token with `read:customers:*` can read every customer, as often as its holder likes, until it expires or is revoked. To keep an agent to one job, give it only the permissions that job needs, such as `read:customers:12345`.
+
+What someone who steals an agent token can do depends on whether they also have the agent's private key:
+
+| The thief has | At the broker | At a service that sends the token and proof to `POST /v1/token/validate` | At a service that only checks the signature itself |
+|---|---|---|---|
+| The token only | Cannot renew it, release it or hand it on | Refused | Accepted for everything its permissions allow, until it expires. Such a service does not see a revocation either |
+| The token and the key | Can renew it until the agent's session ends (1 hour after registration by default) and hand its access to other agents of the same app | Accepted for everything its permissions allow, until the session ends or it is revoked | Accepted for everything its permissions allow, until the session ends |
+
+A handed-on token cannot be renewed, so it ends at its own expiry in every case. The first row has a few exceptions, such as tokens issued before key binding: see [key proof limits](api.md#key-proof-limits). Operator and app tokens name no key, so whoever copies one can use it until it expires or is revoked.
 
 ---
 
@@ -449,9 +462,9 @@ Understanding what AgentWrit defends against -- and what it does not -- is essen
 
 | Threat | How AgentWrit Mitigates |
 |--------|------------------------|
-| **Credential theft** | Short-lived tokens (minutes, not hours). Stolen credentials become useless quickly. |
-| **Compromised agents** | Task-scoped credentials limit blast radius. Unique identity per instance prevents cross-agent access. Revocation enables immediate invalidation. |
-| **Lateral movement** | Scope boundaries prevent accessing resources outside the task. Zero-trust validation on every request. |
+| **Credential theft** | The broker, and services that check with it, refuse a copied agent token without the agent's key. Where a copy is accepted, short lifetimes (minutes by default) limit how long. See [what limits a token](#what-limits-a-token). |
+| **Compromised agents** | The agent's permissions limit what it can reach. Unique identity per instance prevents cross-agent access. Revocation enables immediate invalidation. |
+| **Lateral movement** | Scope boundaries prevent accessing resources outside the token's permissions. Zero-trust validation on every request. |
 | **Agent impersonation** | Mutual authentication verifies both sides. Anti-spoofing checks match token identity to declared identity. |
 | **Delegation exploitation** | Scope attenuation is one-way (narrow only). Chain signing prevents forgery. Depth limit (5) prevents unbounded chains. |
 | **Malicious insiders** | Immutable audit trail creates accountability. Scope enforcement limits what even authorized users can issue. |
@@ -520,7 +533,7 @@ flowchart TB
 | Capability | Shared Service Accounts | OAuth 2.0 (15-min tokens) | Cloud IAM (AWS/Azure/GCP) | AgentWrit |
 |------------|------------------------|---------------------------|---------------------------|-----------|
 | Unique identity per agent | No -- all agents share one identity | Possible but not default | Possible with workload identity | Yes -- every instance gets a SPIFFE ID |
-| Task-scoped credentials | No -- broad permissions | Token scope exists but rarely task-specific | IAM conditions can scope | Yes -- `action:resource:identifier` per task |
+| Narrowly scoped credentials | No -- broad permissions | Token scope exists but rarely task-specific | IAM conditions can scope | Yes -- `action:resource:identifier`, chosen for each agent |
 | Credential lifetime | Months or years | 15-60 minutes | 1-12 hours | 1-15 minutes (default 5) |
 | Immediate revocation | Rotate shared secret (breaks everything) | Token revocation (not always supported) | IAM policy change (propagation delay) | 4-level revocation (token, agent, task, chain) |
 | Per-agent audit trail | No (shared identity, no attribution) | Partial (if tokens are unique) | Yes (via CloudTrail/Activity Log) | Yes -- hash-chained, per-agent, tamper-evident |
@@ -608,9 +621,9 @@ In December 2025, CVE-2025-68664 (CVSS 9.3, Critical) was disclosed in langchain
 | Without Ephemeral Credentialing | With Ephemeral Credentialing |
 |--------------------------------|------------------------------|
 | Static API keys in environment variables | No credentials stored in agent environment -- obtained at runtime |
-| Cloud credentials with broad permissions | Task-scoped credentials: only access to current task's resources |
+| Cloud credentials with broad permissions | Narrow credentials: access only to what the agent's permissions allow |
 | Credentials valid indefinitely | Credentials expire in minutes -- exfiltrated tokens become useless |
-| Single compromise exposes all resources | Compromise limited to current task scope |
+| Single compromise exposes all resources | Compromise limited to the agent's permissions, until its session ends or it is revoked |
 | No visibility into credential usage | Full audit trail detects anomalous access patterns |
 
 The core lesson: agents should never hold long-lived secrets in their environment. With ephemeral credentialing, even a successful exploitation of CVE-2025-68664 would yield credentials that expire in minutes and only grant access to a narrow slice of resources.

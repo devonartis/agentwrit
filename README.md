@@ -23,21 +23,21 @@
 
 ## What is AgentWrit?
 
-**AgentWrit gives AI agents temporary, task-scoped credentials instead of long-lived API keys.**
+**AgentWrit gives AI agents temporary, narrowly scoped credentials instead of long-lived API keys.**
 
-When an AI agent needs to do something — read a customer record, call a vendor API, run a query — it asks the AgentWrit broker for a token. The token works for that specific task, expires in minutes, and can be yanked at four different levels the moment anything feels wrong. The agent never touches your long-lived credentials at all.
+When an AI agent needs to do something — read a customer record, call a vendor API, run a query — it asks the AgentWrit broker for a token. The token carries only the permissions it was given for that job, expires in minutes, and can be yanked at four different levels the moment anything feels wrong. The agent never touches your long-lived credentials at all.
 
 Think of it as an issuer of legal **writs** for software: narrow authority, time-limited, revocable at the source.
 
 ### Why this matters
 
-Traditional IAM was built for humans and long-running services — not for AI agents that spin up, do one task, and disappear. Agents are ephemeral, task-scoped, and delegate to other agents. They need credentials that match that lifecycle. AgentWrit was purpose-built for it.
+Traditional IAM was built for humans and long-running services — not for AI agents that spin up, do one task, and disappear. Agents are ephemeral, work task by task, and delegate to other agents. They need credentials that match that lifecycle. AgentWrit was purpose-built for it.
 
 | Traditional IAM for agents | AgentWrit |
 |---|---|
-| Agents get static API keys or service account credentials designed for long-running services | Each agent requests a token scoped to one task |
+| Agents get static API keys or service account credentials designed for long-running services | Each agent gets its own short-lived token, limited to the permissions it was given |
 | Credentials are over-permissioned because scoping per-task is manual and fragile | Scope attenuation is automatic — permissions cannot widen, only equal or narrower |
-| Leaked credential exposes everything the service account can access | Leaked token exposes one task, already expiring in minutes |
+| Leaked credential exposes everything the service account can access | A copied agent token is refused by the broker, and by services that check it with the broker, unless the thief also has the agent's key. Where it is accepted, it opens only what its permissions allow, until it expires ([details](docs/concepts.md#what-limits-a-token)) |
 | Revoking a static key means rotating it everywhere it's used | Revocation is instant at 4 levels — token, agent, task, or delegation chain |
 | No visibility into which agent used which credential for which task | Every credential event is audited per-agent, per-task in a tamper-evident hash chain |
 | No native concept of agent-to-agent delegation | Delegation is built in — Agent A can delegate scope-attenuated tokens to Agent B (equal or narrower) with full chain tracking |
