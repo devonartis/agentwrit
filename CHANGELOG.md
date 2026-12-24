@@ -15,7 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `degraded` now has two reasons. `audit_unsaved_events` above 0 still means that events cannot be saved.
 - Gaps that early versions left when a save failed are logged as a warning and not counted. Health stays `ok`.
 - The broker log now holds the number of saved events and the last one's `id` and `hash` at every start and clean stop. Send it to another machine: it shows changes that no check of the log alone can find.
-- An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events. It is reported like any other changed event.
+- An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events, and neither does a missing value or a number far too high. The broker reports the event if it no longer says what was written.
+- An event the database accepts without adding it, for example because of a trigger, now counts in `audit_unsaved_events` and is tried again.
 - The start takes about a second longer for a million events.
 - SECURITY.md and the docs no longer call the audit log immutable or tamper-proof. It is tamper-evident, and `docs/concepts.md` lists what cannot be detected.
 

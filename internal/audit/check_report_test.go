@@ -102,6 +102,8 @@ func TestCheck_ReportsEveryChangeAtEveryStart(t *testing.T) {
 		{"last entry given a long id", edit(9, func(e *AuditEvent) { e.ID = strings.Repeat("z", 5000) }), "changed=1 missing=1 bad_seals=1 first=" + strings.Repeat("z", 64) + "..."},
 		{"last entry without an id", edit(9, func(e *AuditEvent) { e.ID = "" }), "changed=1 missing=1 bad_seals=1 first=\"\""},
 		{"last entry given a far number", edit(9, func(e *AuditEvent) { e.ID = "evt-000500" }), "changed=1 missing=0 bad_seals=0 first=evt-000500"},
+		{"last entry given a number too far ahead", edit(9, func(e *AuditEvent) { e.ID = "evt-999999999999999999" }), "changed=1 missing=1 bad_seals=1 first=evt-999999999999999999"},
+		{"last entry given a number no int holds", edit(9, func(e *AuditEvent) { e.ID = "evt-99999999999999999999" }), "changed=1 missing=1 bad_seals=1 first=evt-99999999999999999999"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -241,5 +243,52 @@ func TestLogLastSaved_LeavesOutUnsavedEntries(t *testing.T) {
 	}
 	if text = logged(t, func() { NewAuditLog(g).LogLastSaved("stop") }); !strings.Contains(text, "entries=0") {
 		t.Errorf("empty log: %q", text)
+	}
+}
+
+// The next id comes from the highest number the broker can have reached, in
+// whatever order the entries are loaded.
+func TestNewAuditLogWithEvents_NextNumber(t *testing.T) {
+	tests := []struct {
+		name string
+		ids  []string
+		next string
+	}{
+		{"order of the database does not matter", []string{"evt-000003", "evt-1000000", "evt-000001", "evt-999999"}, "evt-1000001"},
+		{"a gap of a billion is a gap", []string{"evt-000001", "evt-1000000001"}, "evt-1000000002"},
+		{"one more is not a number the broker reached", []string{"evt-000001", "evt-1000000002"}, "evt-000002"},
+		{"also for the first entry", []string{"evt-1000000001"}, "evt-000001"},
+		{"one row that is far ahead does not hide the rest", []string{"evt-000001", "evt-5000000000", "evt-000002"}, "evt-000003"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var saved []AuditEvent
+			for _, id := range tt.ids {
+				saved = append(saved, AuditEvent{ID: id, EventType: "t"})
+			}
+			al := NewAuditLogWithEvents(nil, saved)
+			record(al, 1)
+			if got := al.events[len(al.events)-1].ID; got != tt.next {
+				t.Errorf("next id = %s, want %s", got, tt.next)
+			}
+			for i, id := range tt.ids {
+				if saved[i].ID != id {
+					t.Error("the caller's slice was changed")
+				}
+			}
+		})
+	}
+}
+
+// A log with thousands of problems must not make a line of thousands of ids.
+func TestCheck_NamesAtMostFiveEntries(t *testing.T) {
+	al, g := start(nil)
+	record(al, 9)
+	for i := range g.saved {
+		g.saved[i].Detail = "x"
+	}
+	text := logged(t, func() { al, _ = start(g.saved) })
+	if !strings.Contains(text, "first=evt-000001 evt-000002 evt-000003 evt-000004 evt-000005\n") || al.IntegrityProblems() != 9 {
+		t.Errorf("%d problems, log = %q, want 9 and the first five ids", al.IntegrityProblems(), text)
 	}
 }

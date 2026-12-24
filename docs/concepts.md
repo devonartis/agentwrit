@@ -342,15 +342,16 @@ A seal that does not fit protects nothing. The next start then adds a new one, a
 
 If it finds any, it keeps serving, because otherwise anyone able to change one row could turn off every credential. It says so in four places until the log is replaced: `GET /v1/health` answers `degraded` with the number in `audit_integrity_problems`, the gauge `agentwrit_audit_integrity_problems` has the same number, the broker log names the first events it found, and each start adds one `audit_log_check_failed` event. [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out) says what to do. Gaps between events under the old rule are logged as a warning and not counted, for the reason above.
 
-An event whose `id` is not one the broker writes comes first in the log. A time that cannot be read is shown as `0001-01-01T00:00:00Z`. Both are counted as `changed`.
+An event whose `id` is not one the broker writes comes first in the log. So does one whose number is more than 1,000,000,000 above the number before it, so that no single row can use up the numbers for new events. A time that cannot be read is shown as `0001-01-01T00:00:00Z`. All of these are reported as problems.
 
 #### What the chain does not show
 
 The hashes need no key, so anyone can check them, and anyone can compute them:
 
-- Someone who can write to the database file, changes an event and recomputes every hash after it, while the broker is stopped, leaves a log that checks out. The same goes for the seal.
-- Events cut off the end of the log while the broker is stopped leave no trace in it.
+- Someone who can write to the database file, changes an event and recomputes every hash after it, while the broker is stopped or just before it stops, leaves a log that checks out. The same goes for the seal.
+- Events cut off the end of the log while the broker is stopped, or just before it stops, leave no trace in it.
 - Someone who can write to the database file can also add an event at the end.
+- They can also change the table itself, for example with a trigger that alters or deletes events as they are saved. If the database does not add an event, the broker counts it in `audit_unsaved_events`. Anything else shows at the next start at the earliest, within the limits above.
 - Events the broker held and could not save before it stopped are lost ([details](api.md#audit-events-that-cannot-be-saved)).
 - Changes made before the log was sealed cannot be proven.
 - A broker that is itself taken over can write or answer what it likes.

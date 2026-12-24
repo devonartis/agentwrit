@@ -21,9 +21,11 @@
 package audit
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -172,12 +174,16 @@ func NewAuditLog(store AuditStore) *AuditLog {
 }
 
 // NewAuditLogWithEvents rebuilds an audit log from a set of existing events,
-// in id number order, typically loaded from SQLite on broker startup. New events
-// continue after the one with the highest number: by number and not by count,
-// because a database with a missing entry would otherwise be given ids it
-// already has. Pass nil for store to use memory-only mode.
+// typically loaded from SQLite on broker startup. It puts them in number order
+// itself and does not rely on the caller's: in SQLite the order also depends on
+// whether an id is stored as text or as bytes, and an id out of place would send
+// the numbering back to ids that are taken. New events continue after the highest
+// number: by number and not by count, because a database with a missing entry
+// would otherwise be given ids it already has. Pass nil for store to use
+// memory-only mode.
 //
-// An event whose id is not one a broker writes goes in front of all others. Its
+// An event whose id is not one a broker writes, or whose number is more than
+// maxGap above the one before it, goes in front of all others. Its
 // place must be the same at every start, also after new events are added. If it
 // were last, new events would be loaded in front of it, and each start would
 // find more problems than the one before.
@@ -188,9 +194,13 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 		store:    store,
 		saved:    len(events),
 	}
+	if !slices.IsSortedFunc(events, byNumber) {
+		events = slices.Clone(events)
+		slices.SortStableFunc(events, byNumber)
+	}
 	var misnamed []AuditEvent
 	for _, e := range events {
-		if n := entryNumber(e.ID); n > 0 {
+		if n := entryNumber(e.ID); n > 0 && n-al.counter <= maxGap {
 			al.events = append(al.events, e)
 			al.counter = n
 		} else {
@@ -209,9 +219,19 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 // entryID is the id Record gives entry number n.
 func entryID(n int) string { return fmt.Sprintf("evt-%06d", n) }
 
-// entryIDForm is the form of entryID, up to a number that fits an int with room
-// to count on.
-var entryIDForm = regexp.MustCompile(`^evt-(?:[0-9]{6}|[1-9][0-9]{6,17})$`)
+// maxGap is the most ids that can be missing between two entries. Without a limit
+// one row with a number near the highest an int holds would use up all numbers.
+// Early releases lost an id for each failed save, so real gaps are far smaller.
+const maxGap = 1_000_000_000
+
+// byNumber orders ids entryID made by their number, without parsing them. Other
+// ids get a fixed place too.
+func byNumber(a, b AuditEvent) int {
+	return cmp.Or(cmp.Compare(len(a.ID), len(b.ID)), strings.Compare(a.ID, b.ID))
+}
+
+// entryIDForm is the form of entryID.
+var entryIDForm = regexp.MustCompile(`^evt-(?:[0-9]{6}|[1-9][0-9]{6,})$`)
 
 // entryNumber is the number in an id entryID made, or 0 for any other text.
 func entryNumber(id string) int {
@@ -219,7 +239,7 @@ func entryNumber(id string) int {
 		return 0
 	}
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "evt-"))
-	if err != nil { // more than an int holds on a 32-bit system
+	if err != nil { // more than an int holds
 		return 0
 	}
 	return n

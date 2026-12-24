@@ -622,7 +622,9 @@ func (s *SqlStore) migrateAddColumn(db *sql.DB, table, column, colDef string) {
 // an error if InitDB has not been called or the insert fails.
 //
 // The audit log retries a save that reported an error, and that write may have
-// landed. So an entry already stored with the same id and hash is success.
+// landed. So an entry already stored with the same id and hash is success. An
+// insert the database reports as done without adding a row, as a trigger can make
+// it do, is a failure: otherwise the entry would be lost without a word.
 func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 	// HasDB takes the lock: a request still running at shutdown can save while
 	// Close runs.
@@ -649,7 +651,7 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 	}
 	defer done()
 
-	_, err = db.Exec(q,
+	res, err := db.Exec(q,
 		evt.ID,
 		evt.Timestamp.UTC().Format(time.RFC3339Nano),
 		evt.EventType,
@@ -665,6 +667,12 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 		evt.Hash,
 		evt.PrevHash,
 	)
+	if err == nil {
+		var added int64
+		if added, err = res.RowsAffected(); err == nil && added != 1 {
+			err = errors.New("the database did not add the row")
+		}
+	}
 	if err != nil {
 		var stored string
 		if db.QueryRow(`SELECT hash FROM audit_events WHERE id = ?`, evt.ID).Scan(&stored) == nil && stored == evt.Hash {
@@ -684,16 +692,19 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 //
 // A value that cannot be read must not fail the load: then one changed row would
 // stop the broker. A time becomes the zero time, a number what SQLite makes of
-// it, a missing text empty. The entry's hash no longer fits after that, so
-// [audit.AuditLog.Check] reports it. A number that reads as the one the broker
+// it, a missing value empty: whoever can write to the file can also build the
+// table again without NOT NULL. The entry's hash no longer fits after that, so
+// [audit.AuditLog.Check] reports it. A value that reads as the one the broker
 // wrote means the same and is not reported.
 func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 	if s.db == nil {
 		return nil, errors.New("database not initialized: call InitDB first")
 	}
-	const q = `SELECT id, timestamp, event_type, agent_id, task_id, orch_id, detail,
-		resource, outcome, CAST(deleg_depth AS INTEGER), deleg_chain_hash, CAST(bytes_transferred AS INTEGER),
-		hash, prev_hash
+	const q = `SELECT COALESCE(id, ''), COALESCE(timestamp, ''), COALESCE(event_type, ''),
+		COALESCE(agent_id, ''), COALESCE(task_id, ''), COALESCE(orch_id, ''), COALESCE(detail, ''),
+		COALESCE(resource, ''), COALESCE(outcome, ''), COALESCE(CAST(deleg_depth AS INTEGER), 0),
+		COALESCE(deleg_chain_hash, ''), COALESCE(CAST(bytes_transferred AS INTEGER), 0),
+		COALESCE(hash, ''), COALESCE(prev_hash, '')
 		FROM audit_events ORDER BY length(id), id`
 
 	rows, err := s.db.Query(q)
@@ -707,11 +718,11 @@ func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 	var events []audit.AuditEvent
 	for rows.Next() {
 		var evt audit.AuditEvent
-		var id, tsStr, resource, outcome, delegChainHash sql.NullString // SQLite lets this id be NULL
-		var delegDepth, bytesTransferred sql.NullInt64
-		if err := rows.Scan(&id, &tsStr, &evt.EventType, &evt.AgentID, &evt.TaskID,
+		var ts string
+		var delegDepth int64
+		if err := rows.Scan(&evt.ID, &ts, &evt.EventType, &evt.AgentID, &evt.TaskID,
 			&evt.OrchID, &evt.Detail,
-			&resource, &outcome, &delegDepth, &delegChainHash, &bytesTransferred,
+			&evt.Resource, &evt.Outcome, &delegDepth, &evt.DelegChainHash, &evt.BytesTransferred,
 			&evt.Hash, &evt.PrevHash); err != nil {
 			obs.Fail("store", "sqlite", "failed to scan audit event row", "error="+err.Error())
 			obs.DBErrorsTotal.WithLabelValues("scan_audit_event").Inc()
@@ -719,17 +730,12 @@ func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 		}
 		// MarshalText refuses a few times that Parse accepts. One of those would
 		// make every audit query that returns the entry fail.
-		if ts, err := time.Parse(time.RFC3339Nano, tsStr.String); err == nil {
-			if _, err = ts.MarshalText(); err == nil {
-				evt.Timestamp = ts
+		if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
+			if _, err = parsed.MarshalText(); err == nil {
+				evt.Timestamp = parsed
 			}
 		}
-		evt.ID = id.String
-		evt.Resource = resource.String
-		evt.Outcome = outcome.String
-		evt.DelegDepth = int(delegDepth.Int64)
-		evt.DelegChainHash = delegChainHash.String
-		evt.BytesTransferred = bytesTransferred.Int64
+		evt.DelegDepth = int(delegDepth)
 		events = append(events, evt)
 	}
 	if err := rows.Err(); err != nil {

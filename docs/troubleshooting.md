@@ -755,7 +755,7 @@ If it lists nothing, or you never went back, treat the log as changed. If it lis
 
 **What to do:**
 
-1. **Keep the file as evidence.** Stop the broker, copy the database file, and store the copy where nobody can change it. With Docker Compose:
+1. **Keep the file as evidence.** If health also shows `audit_unsaved_events` above 0, [fix saving first](api.md#audit-events-that-cannot-be-saved): stopping the broker loses the events it holds. Then stop the broker, copy the database file, and store the copy where nobody can change it. With Docker Compose:
 
    ```bash
    docker compose stop broker

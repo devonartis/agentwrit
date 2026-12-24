@@ -326,6 +326,23 @@ def changed_file(app, name, statement):
     check("entries added by the second start", ["audit_log_check_failed"], [r["event_type"] for r in rows() if r not in before])
 
 
+def renumbered(app, name, statement, says):
+    table(f"K7 [ACCEPTANCE]: {name}", OPERATOR,
+          "If new entries get numbers that are taken, the broker can save none of them, and they are gone when it stops.")
+    put_back("good.db")
+    signed_up = sum(r["event_type"] == "agent_registered" for r in rows())
+    sql(statement)
+    for n in ("first", "second", "third"):
+        start(THIS)
+        check(f"{n} start: health", says, health()[1])
+        check(f"{n} start: the app and its agents work", WORKS, agents_work(app))
+        check(f"{n} start: entries waiting to be saved", 0, call("/v1/health", method="GET")[1]["audit_unsaved_events"])
+        stop()
+    log = rows()
+    check("sign-ups in the file after three starts", signed_up + 6, sum(r["event_type"] == "agent_registered" for r in log))
+    check("numbers used twice", 0, len(log) - len({r["id"] for r in log}))
+
+
 # The statement docs/troubleshooting.md gives for the one harmless cause.
 WRITTEN_LATER = """SELECT e.id, e.timestamp, s.id AS seal FROM audit_events s JOIN audit_events e
   ON (length(e.id), e.id) < (length(s.id), s.id) AND julianday(e.timestamp) > julianday(s.timestamp)
@@ -380,6 +397,11 @@ def stories():
 
     for name, statement in changes(log):
         changed_file(app, name, statement)
+
+    last = log[-1]["id"]
+    renumbered(app, "the last entry's id is stored as bytes, and still says the same",
+               f"UPDATE audit_events SET id = CAST(id AS BLOB) WHERE id = '{last}'", "ok")
+    renumbered(app, "the last entry gets a number far too high", update(last, id="evt-999999999999999999"), "degraded")
 
     table("K5 [ACCEPTANCE]: back to v1.0.0 on a log with gaps, then forward", "Operator following docs/troubleshooting.md",
           "Nobody touched this log, yet its seal no longer fits. The operator needs to know that this can happen, and what to do.")
