@@ -1940,7 +1940,7 @@ except Exception as e:
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `agent_id` | string | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app; an agent's ID also finds the hand-offs it gave |
-| `task_id` | string | Filter by task ID; for a cancelled task, also finds later tries with access that passed through its agents |
+| `task_id` | string | Filter by task ID; for a cancelled task, also finds later tries at the broker with access that passed through its agents |
 | `event_type` | string | Filter by event type (e.g., `token_issued`, `token_revoked`, `delegation_created`) |
 | `outcome` | string | Filter by outcome: `success` or `denied` |
 | `since` | string | Start time (RFC 3339 format, e.g., `2026-02-15T00:00:00Z`) |

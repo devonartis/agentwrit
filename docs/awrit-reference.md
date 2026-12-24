@@ -103,7 +103,7 @@ Query the broker's audit trail. Events record all meaningful actions: token issu
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent, including access it handed to another agent. `app:<app-id>` shows an app's refused launch token requests and its agents' refused sign-ups. It does not show `launch_token_reused` or `app_auth_failed`, whose agent ID is empty: use `--event-type` for those. |
-| `--task-id` | string | (empty) | Filter by task ID. Shows all events for a specific task. If the task was cancelled, that includes later tries with access its agents had been handed or had handed on. |
+| `--task-id` | string | (empty) | Filter by task ID. Shows all events for a specific task. If the task was cancelled, that includes later tries at the broker with access its agents had been handed or had handed on. |
 | `--event-type` | string | (empty) | Filter by event type (e.g., `token_issued`, `token_revoked`, `scope_narrowed`, `agent_denied`). |
 | `--since` | string | (empty) | Events after this time in RFC3339 format (e.g., `2026-02-27T10:30:00Z`). |
 | `--until` | string | (empty) | Events before this time in RFC3339 format. |
@@ -180,7 +180,7 @@ See what an agent handed on, to whom and for how long (the full detail needs `--
 awrit audit events --event-type delegation_created --agent-id spiffe://example.com/agent/crawler --json
 ```
 
-See who kept trying after a task was cancelled:
+See who kept trying at the broker after a task was cancelled (tries an outside service refused are not in the log):
 ```bash
 awrit audit events --event-type token_revoked_access --task-id task-001 --json
 ```
