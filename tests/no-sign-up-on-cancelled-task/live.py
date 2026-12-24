@@ -40,7 +40,8 @@ SCOPE = "read:data:x"
 TASK = f"invoices-{RUN}"  # both apps picked this name
 REASON = "the launch token's task or the app that created it has been revoked"
 REFUSED = [403, "forbidden", REASON, "no token"]
-ROUNDS, AGENTS, AT_ONCE = 20, 40, 8  # tasks cancelled in C6, agents on each, and how many sign up at the same moment
+AGENTS, AT_ONCE = 40, 8  # agents on each task in C6, and how many sign up at the same moment
+ENOUGH, MOST_ROUNDS = 50, 60  # C6 cancels tasks until this many agents got in and were refused, or gives up
 OUT, RESULTS, PROC = [], [], None
 SENT = [SECRET]  # everything secret this run handles; none of it may be in the log
 
@@ -242,36 +243,41 @@ def carry_on(billing, shipping):
 
 
 def rush(app):
-    """The operator cancels one task after another, each while its agents are signing up."""
+    """The operator cancels one task after another, each while its agents are signing up, until enough got in and were refused."""
     timed = time.time()
     awrit("app", "list")
-    seconds = time.time() - timed
+    wait = time.time() - timed  # the command signs in before it acts, so the agents are sent a little later
     got_in, refused, other, late = [], [], 0, 0
     counted, logged, named = [0, 0, 0], [0, 0, 0], True
-    for n in range(ROUNDS):
-        task = f"rush-{n}-{RUN}"
+    rounds = 0
+    while rounds < MOST_ROUNDS and min(len(got_in), len(refused)) < ENOUGH:
+        rounds += 1
+        task = f"rush-{rounds}-{RUN}"
         agents = everyone(lambda _: Agent(app, task), range(AGENTS))
         before = counters()
         command = subprocess.Popen(["./bin/awrit", *cancel(app, task), "--json"], env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        # The command signs in before it acts. Most agents are sent around the moment it acts.
-        time.sleep(max(0.0, seconds - 0.04 - 0.01 * (n % 8)))
+        time.sleep(wait)
         everyone(Agent.sign_up, agents)
         command.communicate(timeout=20)
         assert command.returncode == 0, "the operator's command failed"
         counted = [c + now - then for c, now, then in zip(counted, counters(), before)]
         mine_in, mine_out = [a for a in agents if a.status == 200], [a for a in agents if a.answer == REFUSED]
         got_in, refused, other = got_in + mine_in, refused + mine_out, other + AGENTS - len(mine_in) - len(mine_out)
+        # Fast or slow, the next round is sent closer to the moment the cancel acts.
+        wait = max(0.0, wait + (0.01 if len(mine_in) > len(mine_out) else -0.01))
         mine = events("--task-id", task)
         of = lambda kind: [e for e in mine if e["event_type"] == kind]
         logged = [a + len(of(kind)) for a, kind in zip(logged, ("agent_registered", "token_issued", "registration_policy_violation"))]
         named = named and {e["agent_id"] for e in of("agent_registered") + of("token_issued")} == {a.id for a in mine_in}
         # Asking again tells which check refused: the last one comes after the invitation is used up.
         late += sum(everyone(lambda a: a.refused()[2] == "launch token: launch token already consumed", mine_out))
-    say(f"| tasks cancelled, with {AGENTS} agents each | (any) | {ROUNDS} | |")
+    say(f"| tasks cancelled, with {AGENTS} agents each | (any) | {rounds} | |")
     say(f"| agents that got in just before | (any) | {len(got_in)} | |")
     say(f"| agents refused with the sentence above | (any) | {len(refused)} | |")
     say(f"| of those, refused after their invitation was used up | (any) | {late} | |")
-    check("at least 50 agents on each side", True, min(len(got_in), len(refused)) >= 50)
+    enough = min(len(got_in), len(refused)) >= ENOUGH
+    check(f"both sides have at least {ENOUGH} agents", "enough", "enough" if enough else
+          f"gave up after {rounds} tasks: {len(got_in)} got in, {len(refused)} were refused. Either the cancel refuses nobody, or no cancel landed during the sign-ups")
     check("agents that got any other answer", 0, other)
     check("agents that got in, refused by the outside service", len(got_in), sum(a == "refused" for a in everyone(Agent.served, got_in)))
     check("log: agent_registered, token_issued and refusals", [len(got_in), len(got_in), len(refused)], logged)
