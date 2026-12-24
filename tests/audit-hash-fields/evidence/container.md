@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/audit-hash-fields/live.py container`  
 **Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. A seal that no longer fits is replaced by a new one and stays visible. Every row PASS.  
 In the tables, 200 is the broker's code for yes. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 20:31 at commit bd097fc. Earlier versions: v1.0.0, last release (739eae6).
+Run 2026-12-23 20:51 at commit 967cf8a. Earlier versions: v1.0.0, last release (739eae6).
 
 ## H1 [PRECONDITION]: a new database
 
@@ -44,7 +44,7 @@ Run 2026-12-23 20:31 at commit bd097fc. Earlier versions: v1.0.0, last release (
 The seal as it was saved:
 
 ```
-evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=346834358098dc17c4639e6e5d48bc0b2d553388168377ecd8e1446051cad565
+evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=cc25573cea98d8f0e392d204505bc4908966df3c7ac67b1acc82a9c08c338e64
 ```
 
 ## H3 [ACCEPTANCE]: work after the upgrade
@@ -104,9 +104,9 @@ evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=346834358
 | v1.0.0 starts again | True | True | PASS |
 | its two new entries, 13 and 14, stand in front of the seal, 17 | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 16, 17] | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 16, 17] | PASS |
 | this version starts | True | True | PASS |
-| entries added by the start | ['audit_log_sealed'] | ['audit_log_sealed'] | PASS |
+| entries added by the start: the broker's own check reports the seal, then a new seal | ['audit_log_check_failed', 'audit_log_sealed'] | ['audit_log_check_failed', 'audit_log_sealed'] | PASS |
 | this version starts once more | True | True | PASS |
-| entries added by that start | 0 | 0 | PASS |
+| entries added by that start: the report, and no seal | ['audit_log_check_failed'] | ['audit_log_check_failed'] | PASS |
 | auditor: the first seal does not fit, the second one does | [['seal 1 does not fit'], 2] | [['seal 1 does not fit'], 2] | PASS |
 
 **Result: 47 of 47 passed.**
