@@ -313,7 +313,18 @@ The length says where each value ends, so two different events never produce the
 
 **Events saved by earlier versions** keep the hash they have. It is the SHA-256 of these 13 values joined with `|`: `prev_hash`, `id`, `timestamp`, `event_type`, `agent_id`, `task_id`, `orch_id`, `detail`, `resource`, `outcome`, `deleg_depth`, `deleg_chain_hash`, `bytes_transferred`, with 0 for a number that is not there. Events carry no mark saying which rule they use: try the new rule first, then the old one. The old rule counts only if `prev_hash` is 64 lowercase hex digits.
 
+Some early events hold bytes that are not valid UTF-8, for example from a request path. The API shows each such byte as `U+FFFD` (`�`), so the old hash of that event cannot be recomputed from what the API returns, and an event nobody touched looks changed. Check it through the seal instead: its line in the seal is made from what the API shows.
+
 **The seal.** An earlier event's own hash is not enough to check it. So at the first start after an upgrade the broker writes one event, `audit_log_sealed`, with the detail `old_entries=<n> old_gaps=<n> sha256=<hash>`. That hash is the SHA-256 of one line for each event before the seal, in order: the event's hash under the new rule, a space, the `hash` it was saved with, and a line feed. A change to any of those events, or a removed one, no longer fits the seal. `old_gaps` counts earlier events that do not link to the one before them. Early versions left an event out when it could not be saved, so a gap that was there before the upgrade is not proof that someone removed one. The seal says nothing about changes made before it was written. If you go back to an earlier version and upgrade again, the next start adds another seal.
+
+A seal that does not fit protects nothing. The next start then adds a new one, and the one that does not fit stays in the log. There are two possible reasons: someone changed the log, or you went back to v1.0.0 on a log with gaps. v1.0.0 can give new events free numbers in front of the seal. In that case the log holds events with numbers below the seal's and times after it. That is a sign of it, not proof that nobody changed the log.
+
+**What the chain does not show.** The hashes need no key, so anyone can check them, and anyone can compute them:
+
+- Someone who can write to the database file, changes an event and recomputes every hash after it leaves a log that checks out. The same goes for the seal.
+- Events cut off the end of the log leave no trace in it.
+
+To detect both, regularly keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. Later, check that the log still has that event with that hash.
 
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256

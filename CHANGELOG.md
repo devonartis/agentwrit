@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
 - **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
 - **Going back to an older broker works.** It writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
+- **Going back to v1.0.0 can make a seal stop fitting on a log nobody touched.** On a log with gaps, v1.0.0 can give new events numbers in front of the seal. The next upgrade adds a new seal that fits. The one that does not fit stays in the log. `docs/concepts.md` says how to recognize this.
+- `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.
 
 ### Security — cancelling a task names the app (2026-12-23)
 

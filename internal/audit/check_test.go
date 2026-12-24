@@ -4,6 +4,8 @@ package audit
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 	"testing"
@@ -53,6 +55,18 @@ func seals(events []AuditEvent) (n int) {
 	return n
 }
 
+// sealOver is the detail suffix a seal must have, by the rule in
+// docs/concepts.md and only from what the API returns.
+func sealOver(t *testing.T, events []AuditEvent) string {
+	t.Helper()
+	text := ""
+	for _, e := range events {
+		text += hashFromJSON(t, e) + " " + e.Hash + "\n"
+	}
+	sum := sha256.Sum256([]byte(text))
+	return " sha256=" + hex.EncodeToString(sum[:])
+}
+
 func wantNoProblems(t *testing.T, events []AuditEvent) walkResult {
 	t.Helper()
 	r := walk(events)
@@ -90,6 +104,9 @@ func TestSeal_UpgradeSealsOnceAndChangesNothing(t *testing.T) {
 	seal := g.saved[len(old)]
 	if seal.EventType != EventLogSealed || seal.Outcome != "success" || !strings.HasPrefix(seal.Detail, "old_entries=4 old_gaps=1 sha256=") {
 		t.Errorf("seal = %+v", seal)
+	}
+	if !strings.HasSuffix(seal.Detail, sealOver(t, old)) {
+		t.Errorf("seal = %q, want it to end in %q", seal.Detail, sealOver(t, old))
 	}
 	if seal.ID != "evt-000006" || seal.PrevHash != old[3].Hash {
 		t.Errorf("the seal does not continue the chain: %s after %.8s", seal.ID, seal.PrevHash)
@@ -201,6 +218,7 @@ func TestWalk_FindsWhatWasChangedAfterTheSeal(t *testing.T) {
 		{"new entry given an old hash", edit(11, func(e *AuditEvent) { e.Detail = "x"; e.Hash = oldHash(*e) }), 0, 1, 0},
 		{"new entry removed", without(log, 6), 0, 1, 1},
 		{"new entry in front of an old one removed", without(log, 7), 0, 0, 1},
+		{"old entry with a prev_hash no release wrote", edit(1, func(e *AuditEvent) { e.PrevHash = "x"; e.Hash = oldHash(*e) }), 1, 1, 2},
 		{"last seal edited", edit(10, func(e *AuditEvent) { e.Detail += "0" }), 1, 0, 0},
 	}
 	for _, tt := range tests {
@@ -211,6 +229,78 @@ func TestWalk_FindsWhatWasChangedAfterTheSeal(t *testing.T) {
 					r.changed, r.missing, r.badSeals, tt.changed, tt.missing, tt.badSeals)
 			}
 		})
+	}
+}
+
+// v1.0.0 numbered entries by counting rows. On a log with entries missing, what
+// it writes after a downgrade gets a free number in front of the seal. Nobody
+// touched that log, but its seal no longer fits and must not count as cover.
+func TestSeal_OlderReleaseWritesInFrontOfTheSeal(t *testing.T) {
+	old := earlierRelease(nil, 7)
+	old = append(old[:3:3], old[6]) // 4-6 were never saved
+	_, g := start(old)              // seal is evt-000008
+	log := g.saved
+	late := earlierRelease(log[:3], 3)[3:] // written last, numbered 4-6
+	late = late[2:]                        // five rows in the file, so v1.0.0 goes on at 6
+	late[0].PrevHash = log[len(log)-1].Hash
+	late[0].Hash = oldHash(late[0])
+	log = append(append(append([]AuditEvent(nil), log[:3]...), late...), log[3:]...)
+
+	if r := walk(log); r.badSeals != 1 || r.unsealed != 5 {
+		t.Fatalf("badSeals=%d unsealed=%d, want 1 and all 5 old entries", r.badSeals, r.unsealed)
+	}
+	al, g := start(log)
+	if got := seals(g.saved); got != 2 {
+		t.Fatalf("%d seals, want a second one that fits", got)
+	}
+	if r := walk(g.saved); r.badSeals != 1 || r.unsealed != 0 || r.changed+r.missing != 0 {
+		t.Errorf("after the second seal: %+v, want the first seal still bad and nothing else", r)
+	}
+	record(al, 1)
+	_, g = start(g.saved)
+	if got := seals(g.saved); got != 2 {
+		t.Errorf("%d seals after another start, want 2", got)
+	}
+}
+
+// The new seal protects the log as it is now. It must not hide that the first
+// one was broken.
+func TestSeal_ChangeBehindASealStaysVisible(t *testing.T) {
+	_, g := start(earlierRelease(nil, 3))
+	log := g.saved
+	log[1].AgentID, log[1].TaskID, log[1].OrchID, log[1].Detail = "agent|task", "orch", "refused ", " path=/v1/x"
+	for i, want := range []int{2, 2, 2} {
+		_, g = start(log)
+		log = g.saved
+		if got := seals(log); got != want {
+			t.Errorf("start %d: %d seals, want %d", i+1, got, want)
+		}
+		if r := walk(log); r.badSeals != 1 {
+			t.Errorf("start %d: badSeals = %d, want 1", i+1, r.badSeals)
+		}
+	}
+}
+
+// v1.0.0 could save bytes that are not text. The API shows U+FFFD instead, so the
+// entry's own old hash cannot be recomputed from outside, but its seal line can.
+func TestSeal_CoversBytesTheAPICannotShow(t *testing.T) {
+	old := earlierRelease(nil, 2)
+	old[1].Detail = "refused | path=/bad\xffbyte"
+	old[1].Hash = oldHash(old[1])
+	_, g := start(old)
+	wantNoProblems(t, g.saved)
+
+	shown := old[1]
+	shown.Detail = strings.ReplaceAll(shown.Detail, "\xff", "\ufffd")
+	if oldHash(shown) == old[1].Hash {
+		t.Error("the old hash can be recomputed from the API after all; correct docs/concepts.md")
+	}
+	if !strings.HasSuffix(g.saved[2].Detail, sealOver(t, old)) {
+		t.Error("the seal cannot be recomputed from the API")
+	}
+	g.saved[1].Detail = "refused | path=/other\xffbyte"
+	if r := walk(g.saved); r.badSeals != 1 {
+		t.Errorf("badSeals = %d after a change to that entry, want 1", r.badSeals)
 	}
 }
 

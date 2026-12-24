@@ -31,7 +31,7 @@ SECRET = secrets.token_urlsafe(32)
 PROJECT = "row78hash"
 ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "AACTL_BROKER_URL": BROKER,
        "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": BROKER, "COMPOSE_PROJECT_NAME": PROJECT}
-# The first release, and what main held just before this change.
+# The first release, and what main held when this change was started.
 EARLIER = {"v1.0.0": "v1.0.0", "last release": "739eae6"}
 THIS = "this version"
 OUT, RESULTS, PROC = [], [], None
@@ -164,9 +164,16 @@ def saved_log():
     return rows
 
 
+def numbers():
+    return [int(r["id"][4:]) for r in saved_log()]
+
+
 def change_file(entry_id, fields):
     quoted = ", ".join("{} = '{}'".format(k, v.replace("'", "''")) for k, v in fields.items())
-    sql = f"UPDATE audit_events SET {quoted} WHERE id = '{entry_id}'"
+    run_sql(f"UPDATE audit_events SET {quoted} WHERE id = '{entry_id}'")
+
+
+def run_sql(sql):
     if MODE == "container":
         in_container(sql)
     else:
@@ -198,7 +205,7 @@ def old_fingerprint(e):
 
 def audit(entries):
     """Follows docs/concepts.md, Component 5, on what the API returned."""
-    found = {"new": 0, "old": 0, "unreadable": 0, "seals": 0, "problems": []}
+    found = {"new": 0, "old": 0, "unreadable": 0, "seals": 0, "gaps": 0, "problems": []}
     before, prev = hashlib.sha256(), "0" * 64
     for e in entries:
         fresh = fingerprint(e)
@@ -214,7 +221,9 @@ def audit(entries):
             found["problems"].append(f"{e['id']} was changed")
         else:
             found[kind] += 1
-        if e["prev_hash"] != prev:
+        if e["prev_hash"] != prev and kind in ("old", "unreadable"):
+            found["gaps"] += 1  # not proof by itself: early versions left entries out. The seal covers it
+        elif e["prev_hash"] != prev:
             found["problems"].append(f"{e['id']} does not follow the entry before it")
         if e["event_type"] == "audit_log_sealed":
             found["seals"] += 1
@@ -246,6 +255,12 @@ def events():
         total = total or page["total"]
         found += page["events"]
     return found[:total]
+
+
+def knock(n):
+    """n refused requests, one entry each."""
+    for _ in range(n):
+        call("/v1/admin/apps/plain", method="GET", headers={"Authorization": "Bearer nobody"})
 
 
 def refused_requests():
@@ -365,17 +380,44 @@ def stories():
     found = audit(log)
     check("auditor: problems", ["seal 1 does not fit", "seal 2 does not fit"], found["problems"])
     check("the app and its agents still work", [200] * 4, agents_work("later"))
-    check("no new seal covers it up", 2, sum(r["event_type"] == "audit_log_sealed" for r in saved_log()))
+    check("a new seal was added, because the old entries had none that fits", 3,
+          sum(r["event_type"] == "audit_log_sealed" for r in saved_log()))
+    check("this version starts again", True, switch(THIS))
+    found = audit(events())
+    check("auditor: the new seal hides nothing, and no other is added", [["seal 1 does not fit", "seal 2 does not fit"], 3],
+          [found["problems"], found["seals"]])
+
+    stop()
+    new_database()
+    table("H6 [ACCEPTANCE]: back to v1.0.0 on a log with gaps", "Operator, an auditor",
+          "v1.0.0 lost entries when a save failed, and numbers new ones by counting. That can put them in front of the seal, which then protects nothing.")
+    check("v1.0.0 starts", True, start("v1.0.0"))
+    knock(10)
+    run_sql("CREATE TRIGGER outage BEFORE INSERT ON audit_events BEGIN SELECT RAISE(ABORT, 'outage'); END")
+    knock(5)
+    run_sql("DROP TRIGGER outage")
+    knock(1)
+    check("numbers in the file: five were lost in an outage", [*range(1, 11), 16], numbers())
+    check("this version starts and seals", True, switch(THIS))
+    check("v1.0.0 starts again", True, switch("v1.0.0"))
+    knock(2)
+    check("its two new entries, 13 and 14, stand in front of the seal, 17", [*range(1, 11), 13, 14, 16, 17], numbers())
+    check("this version starts", True, switch(THIS))
+    check("entries added by the start", ["audit_log_sealed"], [r["event_type"] for r in saved_log()[14:]])
+    check("this version starts once more", True, switch(THIS))
+    check("entries added by that start", 0, len(saved_log()) - 15)
+    found = audit(events())
+    check("auditor: the first seal does not fit, the second one does", [["seal 1 does not fit"], 2], [found["problems"], found["seals"]])
 
 
 def main():
     commit = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], text=True).strip()
     say(f"# One meaning for every audit entry, and a seal over the older ones: live test, {MODE} mode\n")
     say("**Who:** an operator who upgrades, an application and its agents, and an auditor with a program of their own.  ")
-    say("**What:** two earlier versions write a log, the operator upgrades, goes back and upgrades again. The auditor recomputes every entry's fingerprint from what the broker returns. At the end an older entry is changed in the database file.  ")
+    say("**What:** two earlier versions write a log, the operator upgrades, goes back and upgrades again. The auditor recomputes every entry's fingerprint from what the broker returns. Then an older entry is changed in the database file. At the end the operator goes back to v1.0.0 on a log with gaps.  ")
     say("**Why:** the log is what people rely on after an incident. If an entry could be made to read differently without anyone noticing, the wrong person could be blamed, or nobody.  ")
     say(f"**How to run:** `uv run --no-project tests/audit-hash-fields/live.py {MODE}`  ")
-    say("**Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. Every row PASS.  ")
+    say("**Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. A seal that no longer fits is replaced by a new one and stays visible. Every row PASS.  ")
     say("In the tables, 200 is the broker's code for yes. A fingerprint is the entry's `hash`.  ")
     say(f"Run {time.strftime('%Y-%m-%d %H:%M')} at commit {commit}. Earlier versions: " + ", ".join(
         k if k == v else f"{k} ({v})" for k, v in EARLIER.items()) + ".")

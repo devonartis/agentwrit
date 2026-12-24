@@ -16,7 +16,7 @@ import (
 // walkResult is what a walk of the log found.
 type walkResult struct {
 	oldEntries int // entries under the old rule
-	unsealed   int // of those, the ones after the last seal
+	unsealed   int // of those, the ones after the last seal that fits
 	// oldGaps counts entries under the old rule that do not link to the entry
 	// before them. Early releases could drop an entry when a save failed, so
 	// this is not proof of a change by itself.
@@ -63,8 +63,10 @@ func walk(events []AuditEvent) walkResult {
 			}
 		}
 		if isNew && e.EventType == EventLogSealed {
-			r.unsealed = 0
-			if !strings.HasSuffix(e.Detail, " sha256="+hex.EncodeToString(digest.Sum(nil))) {
+			if strings.HasSuffix(e.Detail, " sha256="+hex.EncodeToString(digest.Sum(nil))) {
+				r.unsealed = 0
+			} else {
+				// It covers nothing. The next seal does, and this one stays bad.
 				r.badSeals++
 			}
 		}
@@ -79,9 +81,13 @@ func walk(events []AuditEvent) walkResult {
 }
 
 // SealOldEntries records one [EventLogSealed] entry when the log holds entries
-// under the old rule that no seal covers: at the first start after an upgrade,
-// and again after going back to an earlier release and forward. The broker calls
-// it once at startup, before it serves.
+// under the old rule that no fitting seal covers: at the first start after an
+// upgrade, and again after going back to an earlier release and forward. The
+// broker calls it once at startup, before it serves.
+//
+// A seal can stop fitting on a log nobody touched: v1.0.0 numbers entries by
+// counting rows, so on a log with gaps it writes in front of an existing seal.
+// The old entries then get a new seal, and the old seal stays as it is.
 //
 // Why: the old rule does not mark where a field ends, so an old entry's own hash
 // cannot show every change to it. The seal holds a SHA-256 over one line for

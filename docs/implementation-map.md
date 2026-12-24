@@ -289,7 +289,7 @@ Querying events:
 
 ### Tamper Evidence
 
-Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning. The exact rules are in [Concepts](concepts.md#component-5-immutable-audit-logging).
+Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning. Not detectable from the log alone: someone with write access to the database file who recomputes every later hash, or who cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-immutable-audit-logging).
 
 ---
 

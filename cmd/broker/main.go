@@ -121,14 +121,7 @@ func main() {
 	}
 
 	// Initialize audit log with persistence
-	var auditLog *audit.AuditLog
-	if len(existingEvents) > 0 {
-		auditLog = audit.NewAuditLogWithEvents(sqlStore, existingEvents)
-	} else {
-		auditLog = audit.NewAuditLog(sqlStore)
-	}
-	// Before anything else can add an entry.
-	auditLog.SealOldEntries()
+	auditLog := openAuditLog(sqlStore, existingEvents)
 	tknSvc := token.NewTknSvc(privKey, pubKey, c)
 	revSvc := revoke.NewRevSvc(sqlStore)
 	tknSvc.SetRevoker(revSvc)
@@ -267,6 +260,14 @@ func main() {
 		fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// openAuditLog continues the saved log, and seals entries of an earlier version
+// before anything else can add one.
+func openAuditLog(s audit.AuditStore, saved []audit.AuditEvent) *audit.AuditLog {
+	al := audit.NewAuditLogWithEvents(s, saved)
+	al.SealOldEntries()
+	return al
 }
 
 // seedAdmin issues a seed admin JWT and prints it to stdout. This is for
