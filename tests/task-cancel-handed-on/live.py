@@ -33,6 +33,7 @@ ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "A
        "AA_HOST_PORT": str(PORT), "AA_PUBLIC_URL": BROKER, "COMPOSE_PROJECT_NAME": PROJECT}
 COMPOSE = ["docker", "compose", "-p", PROJECT]
 REASON = "the receiving agent, its task or the access being handed on has been revoked"
+NO_SIGN_UP = "the launch token's task or the app that created it has been revoked"
 OUT, RESULTS, PROC = [], [], None
 
 
@@ -135,7 +136,7 @@ class Agent:
         sig = json.loads(subprocess.check_output(["./bin/edsign", "-key", str(self.key), ch["nonce"]]))
         self.status, reg = call(BROKER + "/v1/register", {"launch_token": lt.get("launch_token", ""), "nonce": ch["nonce"],
                                                           **sig, "requested_scope": ["read:data:*"]})
-        self.id, self.token = reg.get("agent_id", ""), reg.get("access_token", "")
+        self.id, self.token, self.detail = reg.get("agent_id", ""), reg.get("access_token", ""), reg.get("detail")
 
     def send(self, method, url, body=None, token=None):
         """Any call an agent makes carries its token and a fresh signature made with its own key."""
@@ -243,10 +244,12 @@ def stories():
     all_refused()
     check("outside service serves: lead", "served", lead.served())
     # A restarted broker hands access on only between agents that signed up since.
-    new_lead, new_helper = agent("lead"), agent("helper")
-    check("a new lead and a new agent on the cancelled task sign up", [200, 200], [new_lead.status, new_helper.status])
-    check("outside service refuses: the new agent on the cancelled task", "refused", new_helper.served())
-    hand_on_refused(new_lead, new_helper, "new lead to that new agent")
+    new_lead, new_helper, new_backup = agent("lead"), agent("helper"), agent("backup")
+    check("a new agent on the cancelled task cannot sign up, and is told why", [403, NO_SIGN_UP], [new_helper.status, new_helper.detail])
+    check("it gets no token", False, bool(new_helper.token))
+    check("a new lead and a new backup sign up", [200, 200], [new_lead.status, new_backup.status])
+    check("outside service serves: new backup, token from the new lead", "served",
+          new_backup.served(handed("the new lead hands access to the new backup", new_lead, new_backup)))
     check("outside service still serves: backup, token from before the restart", "served", backup.served(lead_to_backup))
     check("operator now cancels the lead's task", True, cancel_task(reg["app_id"], "lead"))
     check("outside service refuses: backup, token from before the restart", "refused", backup.served(lead_to_backup))

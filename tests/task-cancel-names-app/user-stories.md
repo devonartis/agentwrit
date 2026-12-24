@@ -20,6 +20,6 @@ Two apps, "billing" and "shipping", each picked the same name for one of their t
 - N4 [ACCEPTANCE] The operator cancels the task for billing with `awrit revoke --level task --app`. The answer names the app. At once the outside service refuses billing's lead and everything the lead handed on, and those tokens can no longer renew or hand access on (401).
 - N5 [ACCEPTANCE] Shipping's agents on the same task name carry on: the outside service serves them and what they handed on, they renew, and they hand access on again.
 - N6 [ACCEPTANCE] Inside billing nobody can hand access to an agent on the cancelled task (403). Billing's other agents keep working.
-- N7 [ACCEPTANCE] After a broker restart, billing's agents are still refused and shipping's are still served. A new shipping agent on that task name works and can be handed access. A new billing agent on it does not work.
+- N7 [ACCEPTANCE] After a broker restart, billing's agents are still refused and shipping's are still served. A new shipping agent on that task name works and can be handed access. A new billing agent on it cannot sign up (403) and is told why.
 - N8 [ACCEPTANCE] The operator removes shipping and then cancels its task. The cancel is accepted, although the app is gone.
 - N9 [ACCEPTANCE] The audit log shows each cancel once, with the task and the app, and nothing for the refused ones.
