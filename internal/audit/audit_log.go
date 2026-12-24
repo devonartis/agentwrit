@@ -8,7 +8,7 @@
 // (secret, password, private_key, token_value), and linked to the
 // previous event via a SHA-256 hash chain. The genesis event's PrevHash
 // is 64 zero characters. Entries saved by earlier releases used another hash
-// rule; see [AuditLog.SealOldEntries].
+// rule. The broker checks both at every start; see [AuditLog.Check].
 //
 // Events can be queried by agent, task, event type, and time range using
 // [AuditLog.Query] with pagination support (offset + limit).
@@ -21,8 +21,11 @@
 package audit
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -67,13 +70,14 @@ const (
 	EventAppDeregistered       = "app_deregistered"
 	EventAppRateLimited        = "app_rate_limited"
 
-	// EventLogSealed is written by the broker itself, see AuditLog.SealOldEntries.
-	EventLogSealed = "audit_log_sealed"
+	// Written by the broker itself at startup, see AuditLog.Check.
+	EventLogSealed      = "audit_log_sealed"
+	EventLogCheckFailed = "audit_log_check_failed"
 )
 
-// AuditEvent is a single immutable entry in the audit trail. The Hash
-// field chains to PrevHash of the subsequent event, creating a
-// tamper-evident sequence.
+// AuditEvent is a single entry in the audit trail. The broker never changes a
+// recorded entry. The Hash field chains to PrevHash of the subsequent event,
+// creating a tamper-evident sequence.
 type AuditEvent struct {
 	ID               string    `json:"id"`
 	Timestamp        time.Time `json:"timestamp"`
@@ -150,6 +154,8 @@ type AuditLog struct {
 	// unsaved mirrors len(events)-saved so Unsaved never waits for mu, which is
 	// held during a write: shutdown must be able to report it on a hung disk.
 	unsaved atomic.Int64
+	// problems is set once, by Check.
+	problems atomic.Int64
 }
 
 // saveBatch bounds how many waiting entries are saved while the lock is held
@@ -168,30 +174,76 @@ func NewAuditLog(store AuditStore) *AuditLog {
 }
 
 // NewAuditLogWithEvents rebuilds an audit log from a set of existing events,
-// typically loaded from SQLite on broker startup. The counter and prevHash are
-// derived from the last event in the slice, so new events continue the chain
-// seamlessly. The counter is the last event's number, not the slice length: a
-// database with a missing entry would otherwise be given ids it already has.
-// Pass nil for store to use memory-only mode.
+// typically loaded from SQLite on broker startup. It puts them in number order
+// itself and does not rely on the caller's: in SQLite the order also depends on
+// whether an id is stored as text or as bytes, and an id out of place would send
+// the numbering back to ids that are taken. New events continue after the highest
+// number: by number and not by count, because a database with a missing entry
+// would otherwise be given ids it already has. Pass nil for store to use
+// memory-only mode.
+//
+// An event whose id is not one a broker writes, or whose number is more than
+// maxGap above the one before it, goes in front of all others. Its
+// place must be the same at every start, also after new events are added. If it
+// were last, new events would be loaded in front of it, and each start would
+// find more problems than the one before. One exception: an id just over maxGap
+// ahead moves behind the others once new events have brought it within reach.
 func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 	al := &AuditLog{
-		events: make([]AuditEvent, len(events)),
-		store:  store,
-		saved:  len(events),
+		events:   make([]AuditEvent, 0, len(events)),
+		prevHash: genesisHash,
+		store:    store,
+		saved:    len(events),
 	}
-	copy(al.events, events)
-
-	if len(events) > 0 {
-		last := events[len(events)-1]
-		al.prevHash = last.Hash
-		al.counter = len(events)
-		if n, err := strconv.Atoi(strings.TrimPrefix(last.ID, "evt-")); err == nil {
+	if !slices.IsSortedFunc(events, byNumber) {
+		events = slices.Clone(events)
+		slices.SortStableFunc(events, byNumber)
+	}
+	var misnamed []AuditEvent
+	for _, e := range events {
+		if n := entryNumber(e.ID); n > 0 && n-al.counter <= maxGap {
+			al.events = append(al.events, e)
 			al.counter = n
+		} else {
+			misnamed = append(misnamed, e)
 		}
-	} else {
-		al.prevHash = genesisHash
+	}
+	if len(misnamed) > 0 {
+		al.events = append(misnamed, al.events...)
+	}
+	if n := len(al.events); n > 0 {
+		al.prevHash = al.events[n-1].Hash
 	}
 	return al
+}
+
+// entryID is the id Record gives entry number n.
+func entryID(n int) string { return fmt.Sprintf("evt-%06d", n) }
+
+// maxGap is the most ids that can be missing between two entries. Without a limit
+// one row with a number near the highest an int holds would use up all numbers.
+// Early releases lost an id for each failed save, so real gaps are far smaller.
+const maxGap = 1_000_000_000
+
+// byNumber orders ids entryID made by their number, without parsing them. Other
+// ids get a fixed place too.
+func byNumber(a, b AuditEvent) int {
+	return cmp.Or(cmp.Compare(len(a.ID), len(b.ID)), strings.Compare(a.ID, b.ID))
+}
+
+// entryIDForm is the form of entryID.
+var entryIDForm = regexp.MustCompile(`^evt-(?:[0-9]{6}|[1-9][0-9]{6,})$`)
+
+// entryNumber is the number in an id entryID made, or 0 for any other text.
+func entryNumber(id string) int {
+	if !entryIDForm.MatchString(id) {
+		return 0
+	}
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "evt-"))
+	if err != nil { // more than an int holds
+		return 0
+	}
+	return n
 }
 
 // Record appends a new event to the audit log. The detail string is
@@ -211,7 +263,7 @@ func (a *AuditLog) record(eventType, agentID, taskID, orchID, detail string, opt
 	sanitized := sanitizePII(detail)
 
 	evt := AuditEvent{
-		ID:        fmt.Sprintf("evt-%06d", a.counter),
+		ID:        entryID(a.counter),
 		Timestamp: time.Now().UTC(),
 		EventType: eventType,
 		AgentID:   agentID,
