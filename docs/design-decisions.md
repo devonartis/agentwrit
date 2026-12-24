@@ -18,7 +18,7 @@ We also run **many agents simultaneously**. If 50 agents share one API key, we c
 
 ### What We Needed
 
-1. **Short-lived credentials** — die automatically after the task is done
+1. **Short-lived credentials** — die automatically within minutes by default, whether or not the agent cleaned up
 2. **Individually identifiable** — each agent has its own credential, its own identity
 3. **Scoped** — each agent gets only the permissions its task requires
 4. **Revocable** — if something goes wrong, kill it instantly without affecting other agents

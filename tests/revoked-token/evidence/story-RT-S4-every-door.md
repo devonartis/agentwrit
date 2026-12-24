@@ -59,3 +59,30 @@ token_released for this agent: 0
 ## Verdict
 
 PASS in both modes: three refusals, three events each naming its own path, no token_released.
+
+## container mode (2026-12-24T00:44Z, commit a2be1d3)
+
+```
+agent s4 registered
+$ ./bin/awrit revoke --level agent --target spiffe://agentwrit.local/agent/rt-orch/rt-s4/7c552165c9517f35
+REVOKED  LEVEL  TARGET                                                         COUNT
+true     agent  spiffe://agentwrit.local/agent/rt-orch/rt-s4/7c552165c9517f35  1
+[exit 0]
+$ POST /v1/token/renew <token>
+POST /v1/token/renew -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/renew","error_code":"unauthorized","request_id":"a529adb353c10751"}
+$ POST /v1/delegate <token>
+POST /v1/delegate -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/delegate","error_code":"unauthorized","request_id":"22d0d97cf46f6a99"}
+$ POST /v1/token/release <token>
+POST /v1/token/release -> HTTP 401
+{"type":"urn:agentwrit:error:unauthorized","title":"Unauthorized","status":401,"detail":"token verification failed","instance":"/v1/token/release","error_code":"unauthorized","request_id":"174dc8f64d80ba49"}
+token_revoked_access agent=spiffe://agentwrit.local/agent/rt-orch/rt-s4/7c552165c9517f35 task=rt-s4 orch=rt-orch outcome=denied resource=/v1/token/renew detail=revoked token used | path=/v1/token/renew
+token_revoked_access agent=spiffe://agentwrit.local/agent/rt-orch/rt-s4/7c552165c9517f35 task=rt-s4 orch=rt-orch outcome=denied resource=/v1/delegate detail=revoked token used | path=/v1/delegate
+token_revoked_access agent=spiffe://agentwrit.local/agent/rt-orch/rt-s4/7c552165c9517f35 task=rt-s4 orch=rt-orch outcome=denied resource=/v1/token/release detail=revoked token used | path=/v1/token/release
+token_released for this agent: 0
+```
+
+## Verdict, container run at a2be1d3
+
+PASS: three refusals, three events each naming its own path, no token_released.

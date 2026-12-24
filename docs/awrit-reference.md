@@ -187,7 +187,7 @@ awrit token release --token <jwt>
 
 Release (self-revoke) an agent token. The token being released must be provided via the `--token` flag. This endpoint allows agents to revoke their own tokens or operators to test the release flow.
 
-**Key-bound agent tokens cannot be released with this command.** Since key binding, every agent token names the agent's key (`cnf.jkt`), and releasing it needs a proof signed with that key (see [API: Key proof](api.md#key-proof-dpop-header)). `awrit` does not hold the agent's key and sends no proof, so the broker answers 401 (`invalid_key_proof`) and the token stays valid. The agent releases its own token with a key proof; an operator who needs to cancel an agent token uses `awrit revoke --level token --target <jti>`. This command still releases tokens that name no key (agent tokens issued before key binding).
+**Key-bound agent tokens cannot be released with this command.** Since key binding, every agent token names the agent's key (`cnf.jkt`), and releasing it needs a proof signed with that key (see [API: Key proof](api.md#key-proof-dpop-header)). `awrit` does not hold the agent's key and sends the token as `Bearer` without a proof, so the broker answers 401 (`invalid authorization scheme`) and the token stays valid. The agent releases its own token with a key proof; an operator who needs to cancel an agent token uses `awrit revoke --level token --target <jti>`. This command still releases tokens that name no key (agent tokens issued before key binding).
 
 When a token is released, it is added to the revocation list. Subsequent requests with that token are rejected (HTTP 401). On authenticated endpoints they are recorded in the audit log as `token_revoked_access` until the token expires; `/v1/token/validate` records nothing.
 
@@ -264,6 +264,8 @@ Revoke tokens at various granularity levels. Supports four revocation scopes:
 
 Revocation is idempotent: revoking already-revoked tokens or targets returns success.
 
+**A mistyped `--target` also returns success.** The broker saves the cancel for any target and checks only the app given with `--app`. The real agent then keeps working. Copy the name from the audit trail and [check that the cancel hit the right agent](common-tasks.md#check-that-a-cancel-hit-the-right-agent).
+
 **Flags:**
 
 | Flag | Type | Default | Description |
@@ -282,11 +284,11 @@ Only this one token was stopped. Tokens handed on from it keep working. To stop 
 
 | Column | Description |
 |--------|-------------|
-| REVOKED | true if any tokens were revoked; false if none were found |
+| REVOKED | Always true: the cancel was saved. It does not say that the target exists |
 | LEVEL | Revocation level used |
 | TARGET | The target identifier that was revoked |
 | APP | The app whose task was revoked, as the broker answered it. Only for `--level task`. Empty means that the broker is older than this `awrit`: it ignored `--app` and revoked the task in every app |
-| COUNT | Number of tokens revoked |
+| COUNT | Always 1: one cancel was saved. It is not a number of tokens |
 
 **Output (JSON):**
 
@@ -295,7 +297,7 @@ Only this one token was stopped. Tokens handed on from it keep working. To stop 
   "revoked": true,
   "level": "agent",
   "target": "spiffe://example.com/agent/crawler",
-  "count": 3
+  "count": 1
 }
 ```
 
@@ -343,8 +345,8 @@ For `--level task` the body also holds `"app_id"`.
 
 **Status Codes:**
 
-- `200 OK` — Revocation processed (may have revoked 0 or more tokens)
-- `400 Bad Request` — Invalid level or malformed target
+- `200 OK` — The cancel was saved, whether or not the target exists
+- `400 Bad Request` — Invalid level
 - `404 Not Found` — The broker never had the app given with `--app`; nothing was revoked
 - `401 Unauthorized` — Admin secret missing or invalid
 
@@ -780,10 +782,38 @@ ADMIN_SECRET=$2a$12$...bcrypt.hash.here...
    ```bash
    awrit audit events --agent-id "spiffe://example.com/agent/crawler" --event-type token_revoked
    ```
-   Confirm that revocation events appear in the audit trail.
+   This shows that the cancel was recorded for the name you typed. A mistyped name is recorded too, so run `awrit audit events --event-type agent_registered --agent-id "spiffe://example.com/agent/crawler"` with exactly the same ID: it has to show one row. Without the `--agent-id` filter only the oldest 100 matches are listed. See [more checks](common-tasks.md#check-that-a-cancel-hit-the-right-agent).
 
 4. **(Optional) Check if the agent can still authenticate:**
-   Attempt to use the agent. It should receive a 401 Unauthorized on the next request, and the audit log should show `token_revoked_access`.
+   Have the agent renew its current token. It should receive a 401 Unauthorized, and no `token_renewed` event for it may be dated after the cancel. A `token_revoked_access` event alone is no proof: a token the agent had already renewed or released gives the same event.
+
+### Follow One Agent Through Its Renewals
+
+**Scenario:** A token ID (`jti`) turned up in a service's log. Find out which agent it belonged to and what came before and after it.
+
+An agent replaces its token with every renewal, so one piece of work uses many tokens. The audit log links them. A token ID is not the token and cannot be used as one.
+
+**Steps:**
+
+1. **Find the agent.** Put the token ID in place of `<jti>`:
+   ```bash
+   awrit audit events --limit 1000 --json | jq -r '.events[] | select(.event_type == "token_issued" or .event_type == "token_renewed") | select(.detail | contains("<jti>")) | [.timestamp, .event_type, .agent_id] | @tsv'
+   ```
+   Only these two events are searched, because in others the ID can be something a caller typed. One request returns the oldest 1000 matches, so on a busy broker add `--since` with a time before the token was issued. No result can also mean an operator or app token, whose sign-in does not record an ID, or a token handed on by another agent. A handed-on token starts at `delegation_created`, not at `token_issued`, and is never renewed. If those events hold `jti=`, search them for the ID in the same way; if not, find the agent by task and time.
+
+2. **List that agent's tokens in order:**
+   ```bash
+   awrit audit events --agent-id "<agent-id>" --limit 1000 --json | jq -r '.events[] | select(.event_type == "token_issued" or .event_type == "token_renewed") | [.timestamp, .detail] | @tsv'
+   ```
+   `token_issued` gives the first token as `jti=`. Each `token_renewed` gives the replaced token as `old_jti=` and the new one as `new_jti=`.
+
+3. **Look for refused attempts:**
+   ```bash
+   awrit audit events --agent-id "<agent-id>" --outcome denied --limit 1000 --json | jq -r '.events[] | [.timestamp, .event_type, .detail] | @tsv'
+   ```
+   In this list `token_renewal_failed`, `key_proof_failed`, `token_revoked_access` and `token_auth_failed` hold `jti=`, the token that was tried. Other refusals, such as `scope_violation`, need not name a token.
+
+Use `--json`: the table cuts the detail at 60 characters. One request returns at most 1000 events, the oldest first; page through more with `--offset`, or narrow with `--since` and `--until`.
 
 ### Token Lifecycle Monitoring
 

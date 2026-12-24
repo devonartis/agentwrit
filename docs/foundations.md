@@ -181,7 +181,7 @@ This is why the token is self-contained: the signature proves the claims are aut
 
 Tokens are not magic. Understanding their limits is as important as understanding their properties.
 
-**A token cannot be un-leaked.** If an agent's JWT appears in a log file, anyone who finds that log can use the token until it expires or is revoked. This is why tokens are short-lived — the damage window is bounded.
+**A token cannot be un-leaked.** If an agent's JWT appears in a log file, whoever finds it has the token for as long as it lives. The broker, and services that check with it, refuse the copy without the agent's key, but a service that only checks the signature accepts it for everything its permissions allow until it expires ([what limits a token](concepts.md#what-limits-a-token)). An operator or app token names no key, so a copy works until it expires or is revoked. This is why tokens are short-lived — the damage window is bounded.
 
 **A token cannot enforce what you do with the data.** A token with `read:data:customers` proves the holder is allowed to read customer data. It doesn't prevent the holder from leaking that data somewhere else. Token-based authorization is about access control, not data loss prevention.
 

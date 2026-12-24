@@ -95,6 +95,17 @@ func TestSanitizeHidesAllThatDevelopHid(t *testing.T) {
 	}
 }
 
+// A refused renewal names its owner and then a reason. A real secret in the
+// reason stays masked, whatever the owner is called.
+func TestSanitizeMasksSecretAfterOwner(t *testing.T) {
+	for _, owner := range []string{"spiffe://d/agent/o/t/i", "spiffe://d/agent/reset-password/rotate-secrets/i", "app:app-secret-x-0a1b"} {
+		d := "token renewal failed for agent=" + owner + " | password: hunter2 jti=0a1b"
+		if got := sanitizePII(d); strings.Contains(got, "hunter2") {
+			t.Errorf("stored %q", got)
+		}
+	}
+}
+
 // Text the broker writes around a word such as "secret" stays.
 func TestSanitizeKeepsBrokerFields(t *testing.T) {
 	for _, d := range []string{
@@ -104,6 +115,8 @@ func TestSanitizeKeepsBrokerFields(t *testing.T) {
 		"client_id=x reason=wrong_secret app_id=a",
 		"issued for agent=secret scope=[read:data:*] max_ttl=300",
 		"app=secret-app client_id=sa-1 scopes=[read:data:*] token_ttl=60",
+		"token renewal refused for owner=app:app-secret-x-0a1b | only agent tokens can be renewed jti=0a1b",
+		"token renewal failed for agent=spiffe://d/agent/reset-password/rotate-secrets/i | session limit reached sid=1 jti=2",
 		"delegation from spiffe://d/agent/o/secret/i to x scope=[read:data:x] depth=1",
 		"scope_violation | required=a:b:c | path=/v1/secrets | reason=caller_kind",
 	} {

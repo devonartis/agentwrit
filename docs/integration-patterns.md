@@ -1537,7 +1537,7 @@ class AuditQueryManager:
         self.admin_token = admin_token
 
     def verify_revocation(self, target: str, level: str) -> Dict[str, Any]:
-        """Verify that tokens were revoked."""
+        """Check that the cancel was recorded. A mistyped target is recorded too, so this does not prove a hit."""
         try:
             headers = {"Authorization": f"Bearer {self.admin_token}"}
 

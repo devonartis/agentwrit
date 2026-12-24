@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — a renewal names the token it replaced (2026-12-23)
+
+- The `token_renewed` audit event now ends with `old_jti=`, the ID of the token that was replaced. Together with `jti=` in `token_issued` and `new_jti=`, an operator can follow an agent from registration through every renewal with `awrit audit events` alone. Before this, the log showed which session a renewal belonged to but not which token it replaced.
+- A refused renewal now names the token that was tried: `jti=` in `token_renewal_failed`, `key_proof_failed`, `token_revoked_access`, and `token_auth_failed` for a wrong authorization scheme or audience. The last three name it on every route, not only at renewal.
+- A token that fails the signature or format check is still not named, because its ID is only what the caller says. An expired token is not named either.
+- **Changed text:** `token_renewal_failed` now has ` | ` instead of `: ` between the owner and the reason (`token renewal failed for agent=<id> | <reason> jti=<token ID>`). Before this, the reason was masked when the app, task or orchestrator name held a word such as `secret` or `password`.
+- The log holds token IDs, never tokens. Event names, the other existing text and the order of the existing fields are unchanged, and so are all answers to callers. Anything that matches a whole `detail` text exactly needs to expect the added IDs.
+- Events already saved are not changed, so renewals made before upgrading do not name the old token.
+
+### Tests — the revoked-token stories prove the revocation again (2026-12-23)
+
+- Three stories in `tests/revoked-token/` (S1, S7, S9) still expected answers from before agent tokens needed a key proof. They now show the token working with a valid proof, revoke it, and check that the revocation is what stops it.
+- `live.sh` has `up` and `down`, and `down` removes only what the test made. The broker and `awrit` are unchanged.
+
+### Documentation — what limits a token, and what a cancel answers (2026-12-23)
+
+- The README and guides no longer say that a token is limited to one task. A token is limited by its permissions and its lifetime. [Concepts](docs/concepts.md#what-limits-a-token) says what a stolen agent token opens, with and without the agent's key.
+- The guides now warn that a revocation with a mistyped name also answers 200, because only the app of a task revocation is checked. [Common Tasks](docs/common-tasks.md#check-that-a-cancel-hit-the-right-agent) shows how to look the name up first and how to see that the agent was stopped.
+- Corrected answers: `POST /v1/revoke` never answers 409, and its `count` is always 1. A handed-on token can never be renewed, not even by its receiver. The OpenAPI file lists the 404 of `POST /v1/delegate`.
+- The incident example in Bash stops when a call fails, and limits the whole app only when `RESTRICT_APP="yes"` is set. The Python example no longer fails on audit events that name no agent.
+- The broker and `awrit` are unchanged.
+
 ### Security — cancelling a task names the app (2026-12-23)
 
 - **Breaking for operators: a `task` revocation must name the app.** Use `awrit revoke --level task --app <app-id> --target <task>`, or add `app_id` to `POST /v1/revoke`. Without it the answer is 400 and nothing is cancelled, so update scripts and runbooks before you need them. `awrit app list` shows the IDs.

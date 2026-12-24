@@ -153,7 +153,9 @@ func (c *KeyProofChecker) CheckRemote(claims *token.TknClaims, tokenStr, proof, 
 	return c.refused(err, claims, "/v1/token/validate")
 }
 
-// refused audits and logs a failed check and returns err unchanged.
+// refused audits and logs a failed check and returns err unchanged. The jti it
+// records is the token's, which the broker signed, never the proof's, which the
+// caller chose.
 func (c *KeyProofChecker) refused(err error, claims *token.TknClaims, route string) error {
 	if err == nil {
 		return nil
@@ -161,7 +163,7 @@ func (c *KeyProofChecker) refused(err error, claims *token.TknClaims, route stri
 	reason := proofReason[err]
 	if c.auditLog != nil {
 		c.auditLog.Record(audit.EventKeyProofFailed, claims.Sub, claims.TaskId, claims.OrchId,
-			"key proof refused | route="+audit.Value(route)+" | reason="+reason,
+			"key proof refused | route="+audit.Value(route)+" | reason="+reason+" | jti="+claims.Jti,
 			audit.WithOutcome("denied"), audit.WithResource(route))
 	}
 	obs.Warn("KEYPROOF", "check", "key proof refused", "agent="+claims.Sub, "route="+route, "reason="+reason)
