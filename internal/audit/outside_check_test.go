@@ -236,6 +236,17 @@ func TestOutsideCheck_FindsAChangeWithoutTheBrokersReport(t *testing.T) {
 	}
 }
 
+// The verdict alone could come from the seal, which does not say which entry it is.
+func TestOutsideCheck_NamesAnEntryWithAnUnreadableID(t *testing.T) {
+	log := mixedLog(t)
+	log[len(log)-1].ID = "evt-0000\xff\xfe"
+	al, _ := start(log)
+	exit, stdout, stderr := runScript(t, exported(t, al.Events()))
+	if exit != 1 || !strings.Contains(stdout, `"evt-0000\ufffd\ufffd": `) {
+		t.Errorf("exit %d, want 1 and the entry's id\n%s%s", exit, stdout, stderr)
+	}
+}
+
 // The script must not put a file in order: then it would accept one the broker
 // did not write.
 func TestOutsideCheck_FileOutOfOrder(t *testing.T) {

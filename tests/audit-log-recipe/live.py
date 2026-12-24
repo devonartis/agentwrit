@@ -426,7 +426,6 @@ def stories():
             ln.startswith(("note: ", "PROBLEM: ", "last: ")) or " entries, " in ln for ln in lines) and sum(" entries, " in ln for ln in lines) == 1)
         shown.append(f"# {name}\n" + "\n".join(ln for ln in lines if ln.startswith("PROBLEM")))
         stop()
-    show("\n\n".join(shown))
     put_back("good.db")
     sql(f"UPDATE audit_events SET id = CAST(id AS BLOB) WHERE id IN ('{log[2]['id']}', '{log[-2]['id']}')")
     start(THIS)
@@ -435,6 +434,7 @@ def stories():
           [health(), run_script("audit.json")[0]])
     check("the export has every entry of E2 in the same order", True, events()[:len(log)] == log)
     stop()
+    show("\n\n".join(shown))
 
     table("E5 [ACCEPTANCE]: what only an earlier result can show", "Somebody who knows how the log works; the auditor, who kept the last line of E2",
           "Without a kept line, a careful forger is not found. The docs say so, and say what to keep.")
