@@ -186,7 +186,8 @@ func NewAuditLog(store AuditStore) *AuditLog {
 // maxGap above the one before it, goes in front of all others. Its
 // place must be the same at every start, also after new events are added. If it
 // were last, new events would be loaded in front of it, and each start would
-// find more problems than the one before.
+// find more problems than the one before. One exception: an id just over maxGap
+// ahead moves behind the others once new events have brought it within reach.
 func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 	al := &AuditLog{
 		events:   make([]AuditEvent, 0, len(events)),

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"strings"
@@ -15,9 +16,15 @@ import (
 	"github.com/devonartis/agentwrit/internal/audit"
 )
 
-type keepStore struct{ saved []audit.AuditEvent }
+type keepStore struct {
+	saved []audit.AuditEvent
+	down  bool
+}
 
 func (k *keepStore) SaveAuditEvent(e audit.AuditEvent) error {
+	if k.down {
+		return errors.New("disk full")
+	}
 	k.saved = append(k.saved, e)
 	return nil
 }
@@ -53,7 +60,10 @@ func TestCloseDatabase_NamesTheLastSavedEntry(t *testing.T) {
 	k := &keepStore{}
 	al := audit.NewAuditLog(k)
 	al.Record("e", "", "", "", "d")
-	last := al.Events()[0]
+	k.down = true
+	al.Record("e", "", "", "", "held")
+	k.down = false
+	last := al.Events()[1]
 
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -68,11 +78,42 @@ func TestCloseDatabase_NamesTheLastSavedEntry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if !idle || k.saved[len(k.saved)-1].ID != "closed" {
-		t.Errorf("idle = %v, saved = %+v, want the store closed", idle, k.saved)
+	if !idle || len(k.saved) != 3 || k.saved[1].Hash != last.Hash || k.saved[2].ID != "closed" {
+		t.Errorf("idle = %v, saved = %+v, want the held entry saved, then the store closed", idle, k.saved)
 	}
 	_, after, _ := strings.Cut(string(text), "database closed")
-	if want := "saved audit log | entries=1, last_id=evt-000001, last_hash=" + last.Hash; !strings.Contains(after, want) {
+	if want := "saved audit log | entries=2, last_id=evt-000002, last_hash=" + last.Hash; !strings.Contains(after, want) {
 		t.Errorf("log = %q, want %q after the database is closed", text, want)
+	}
+}
+
+type closeFlag struct{ closed bool }
+
+func (c *closeFlag) Close() error { c.closed = true; return nil }
+
+// Closing waits for a write under way. If that write never returns, the broker
+// must exit without closing.
+func TestCloseDatabase_LeavesAStuckWriteAlone(t *testing.T) {
+	s := stuckStore{release: make(chan struct{})}
+	al := audit.NewAuditLog(s)
+	recorded := make(chan struct{})
+	go func() { al.Record("e", "", "", "", "d"); close(recorded) }()
+	defer func() { close(s.release); <-recorded }()
+	for al.Unsaved() == 0 { // until the save is under way
+		time.Sleep(time.Millisecond)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	var db closeFlag
+	result := make(chan bool, 1)
+	go func() { result <- closeDatabase(ctx, &db, al, func() {}) }()
+	select {
+	case idle := <-result:
+		if idle || db.closed {
+			t.Errorf("idle = %v, closed = %v, want neither", idle, db.closed)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("closeDatabase did not return")
 	}
 }
