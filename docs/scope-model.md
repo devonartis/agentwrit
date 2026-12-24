@@ -4,7 +4,7 @@
 
 A scope is a permission statement. It says: **this credential holder is allowed to perform this action on this resource.**
 
-Every credential in AgentWrit carries a list of scopes. Every protected endpoint checks that the caller's scopes cover what the endpoint requires. If they don't, the request is denied with a 403.
+Every credential in AgentWrit carries a list of scopes. The broker's operator and app endpoints check that the caller's scopes cover what the endpoint requires. If they don't, the request is denied with a 403. Renew, release and delegate need no scope of their own: they act on the token they are called with. For your own services, the broker says which scopes a token holds (`POST /v1/token/validate`); comparing them with the request is up to the service.
 
 ### Format: `action:resource:identifier`
 
@@ -31,11 +31,11 @@ app:launch-tokens:*
 
 The `*` wildcard in the identifier position means "any instance of this resource." So `read:data:*` covers `read:data:customers`, `read:data:orders`, `read:data:anything`.
 
-The wildcard only works in the identifier position. `*:*:*` is technically valid but grants everything — that's the scope you'd see on a dev/testing launch token, never in production.
+The wildcard only works in the identifier position. In the action or resource position `*` is accepted but matches only a literal `*`. So `*:*:*` does not mean everything: an app with only that ceiling cannot create a launch token for `read:data:customers`.
 
 ### What Makes a Scope Valid?
 
-A scope string is valid if it has exactly three non-empty colon-separated parts. That's it. The broker doesn't maintain a registry of "known" scopes — any three-part string is accepted. This means:
+A scope string is valid if it has three non-empty parts separated by colons. The third part may contain more colons: in `read:data:eu:customers` the identifier is `eu:customers`. There are no levels inside an identifier, so `read:data:eu` does not cover `read:data:eu:customers`. The broker doesn't maintain a registry of "known" scopes — any string in this form is accepted. This means:
 
 - `read:data:customers` — valid
 - `write:logs:project-42` — valid
@@ -106,7 +106,7 @@ Carried by: **Admin JWT** (issued when operator authenticates with admin secret)
 
 | Scope | What it unlocks |
 |-------|----------------|
-| `admin:launch-tokens:*` | Create launch tokens, register/list/update/deregister apps |
+| `admin:launch-tokens:*` | Register, list, update and deregister apps (the name is historical: only apps create launch tokens) |
 | `admin:revoke:*` | Revoke credentials at 4 levels (token, agent, task, chain) |
 | `admin:audit:*` | Query the audit trail |
 
@@ -119,8 +119,8 @@ Carried by: **App JWT** (issued when app authenticates with client_id + client_s
 | Scope | What it unlocks |
 |-------|----------------|
 | `app:launch-tokens:*` | Create launch tokens for agents (within scope ceiling) |
-| `app:agents:*` | Manage agents under this app (future) |
-| `app:audit:read` | Read audit events for own agents (future) |
+| `app:agents:*` | Reserved: opens no route today |
+| `app:audit:read` | Reserved: opens no route today |
 
 These are also fixed — every App JWT gets all three. But what the app can put INTO a launch token is constrained by the scope ceiling (see below).
 
@@ -157,9 +157,9 @@ As a second lock, routes that need an admin scope also require the caller to be 
 
 ---
 
-## Where Scopes Are Checked (The Four Enforcement Points)
+## Where Scopes Are Checked (The Enforcement Points)
 
-This is where the design gets concrete. Scopes are checked at four distinct points, and each point enforces the attenuation invariant: permissions can never expand (same or narrower, never wider).
+This is where the design gets concrete. Scopes are checked when an app creates a launch token, when an agent registers, delegates or renews, and when a token is used on an operator or app endpoint. Each point enforces the attenuation invariant: permissions can never expand (same or narrower, never wider).
 
 ### Enforcement Point 1: App Creates Launch Token
 
@@ -205,7 +205,7 @@ sequenceDiagram
 
 **Where:** `IdSvc.Register`
 
-**What's checked:** The agent's `requested_scope` must be a subset of the launch token's `allowed_scope`.
+**What's checked:** The agent's `requested_scope` must be a subset of the launch token's `allowed_scope`, and of the app's scope ceiling as it is now.
 
 ```
 Launch token allowed_scope:   [read:data:customers]
@@ -226,7 +226,7 @@ Audit event:                  registration_policy_violation, agent_id app:<app_i
 
 **Where:** `DelegSvc.Delegate`
 
-**What's checked:** The delegated scope must be a subset of the delegator's scope.
+**What's checked:** The delegated scope must be a subset of the delegator's scope, and of the app's scope ceiling as it is now (see [below](#when-the-operator-lowers-the-ceiling)).
 
 ```
 Delegator scope:     [read:data:*, write:logs:*]
@@ -395,7 +395,7 @@ The question was what to do about it. These were the options:
 - Scopes are three-part permission strings: `action:resource:identifier`
 - `*` in the identifier position is a wildcard covering all instances
 - `ScopeIsSubset` is the single function that enforces all permission checks
-- Scopes are checked at four enforcement points: app→launch token, launch token→agent, agent→delegate, and every endpoint access
+- Scopes are checked at these points: app→launch token, launch token→agent, agent→delegate, renewal, and access to the operator and app endpoints. Registration, delegation and renewal also check the app's ceiling as it is now
 - At every step, scope can never expand (same or narrower) — the attenuation invariant
 - Admin scopes (`admin:*:*`), app scopes (`app:*:*`), and task scopes are three distinct families
 - The operator can no longer create launch tokens: the admin route that bypassed EP1 was removed (TD-013, closed December 2026), so every launch token passes the app's ceiling check

@@ -30,7 +30,7 @@ AgentWrit works the same way for AI agents:
 | Shared across agents | Unique per agent instance |
 | Broad permissions | Scoped to specific actions on specific resources |
 | Revoke one = rotate the shared key = outage | Revoke one agent, others keep working |
-| "service-account-prod did something" | "agent `spiffe://acme.co/agent/orch-456/task-789/a1b2c3d4` read `customers`" |
+| "service-account-prod did something" | "agent `spiffe://acme.co/agent/orch-456/task-789/a1b2c3d4` renewed its token" |
 
 ---
 
@@ -48,7 +48,7 @@ Here's how they connect — the **attenuation chain**:
 
 ```mermaid
 flowchart TB
-    SECRET["🔑 Admin Secret<br/><i>Root of trust — never travels, never expires</i>"]
+    SECRET["🔑 Admin Secret<br/><i>Root of trust — sent to the broker only at sign-in, never expires</i>"]
     ADMIN["🛡️ Admin Token<br/><i>5 min · admin:* scopes</i>"]
     APP["📦 App Token<br/><i>30 min · app:* scopes</i>"]
     LAUNCH["🎫 Launch Token<br/><i>30 sec · single-use</i>"]
