@@ -8,9 +8,9 @@ App "reports" may read and write. It has three agents that are already running: 
 
 | Prerequisite | Purpose | Smoke test story | Status |
 |---|---|---|---|
-| Docker with compose | Container mode | A1 | NOT VERIFIED |
-| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | A1 | NOT VERIFIED |
-| `uv` with Python 3 | Runs the test and the outside service | A1 | NOT VERIFIED |
+| Docker with compose | Container mode | A1 | VERIFIED (container run, 2026-12-23) |
+| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | A1 | VERIFIED (container run, 2026-12-23) |
+| `uv` with Python 3 | Runs the test and the outside service | A1 | VERIFIED (container run, 2026-12-23) |
 
 **Mode, every story:** container first, then compiled binary.
 
