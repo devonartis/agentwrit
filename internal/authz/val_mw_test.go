@@ -92,7 +92,7 @@ func TestWrap_VerificationFailed_AuditsEvent(t *testing.T) {
 
 func TestWrap_RevokedToken_AuditsEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/t/a1", TaskId: "task-1", OrchId: "orch-1"}
+	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/t/a1", TaskId: "task-1", OrchId: "orch-1", Jti: "0a1b"}
 	mw := NewValMw(&mockVerifier{err: revoked}, al, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
@@ -113,7 +113,7 @@ func TestWrap_RevokedToken_AuditsEvent(t *testing.T) {
 	e := events[0]
 	if e.EventType != audit.EventTokenRevokedAccess || e.AgentID != revoked.Sub || e.TaskID != "task-1" ||
 		e.OrchID != "orch-1" || e.Outcome != "denied" || e.Resource != "/test/path" ||
-		e.Detail != "revoked token used | path=/test/path" {
+		e.Detail != "revoked token used | path=/test/path | jti=0a1b" {
 		t.Errorf("event = %+v", e)
 	}
 }
@@ -123,11 +123,11 @@ func TestWrap_RevokedToken_AuditsEvent(t *testing.T) {
 // before the list; put after it, every canceled task becomes unfindable.
 func TestRefuseRevoked_CanceledTasksStayLast(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/task-b/a1", TaskId: "task-a", CanceledTasks: []string{"task-b", "task-c"}}
+	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/task-b/a1", TaskId: "task-a", Jti: "0a1b", CanceledTasks: []string{"task-b", "task-c"}}
 	RefuseRevoked(httptest.NewRecorder(), httptest.NewRequest("GET", "/test/path", nil), al, revoked)
 
-	if d := al.Events()[0].Detail; !strings.HasSuffix(d, " | canceled_tasks=[task-b task-c]") {
-		t.Errorf("detail = %q, want the canceled tasks last", d)
+	if d := al.Events()[0].Detail; d != "revoked token used | path=/test/path | jti=0a1b | canceled_tasks=[task-b task-c]" {
+		t.Errorf("detail = %q, want path, jti and the canceled tasks last", d)
 	}
 	for _, task := range []string{"task-a", "task-b", "task-c"} {
 		if _, total := al.Query(audit.QueryFilters{TaskID: task}); total != 1 {
@@ -239,7 +239,8 @@ func TestWrap_AudienceRejectsWrongAud(t *testing.T) {
 		Scope: []string{"read:data:*"},
 		Aud:   []string{"other-service"},
 	}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, "my-broker")
+	al := audit.NewAuditLog(nil)
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "my-broker")
 	handler := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("handler should not be called")
 	}))
@@ -251,6 +252,9 @@ func TestWrap_AudienceRejectsWrongAud(t *testing.T) {
 
 	if rec.Code != 401 {
 		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+	if e := al.Events(); len(e) != 1 || !strings.HasSuffix(e[0].Detail, " | path=/test | jti=jti-1") {
+		t.Errorf("entries %+v, want one that names the token", e)
 	}
 }
 

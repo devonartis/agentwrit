@@ -87,3 +87,44 @@ token_revoked_access agent=spiffe://agentwrit.local/agent/p02-test/r-bare/90afda
 ## Verdict
 
 PASS in both modes: both retries exit 0 with the "not active" line; two token_revoked_access events.
+
+## container mode (2026-12-24T00:44Z, commit a2be1d3)
+
+```
+$ rt_client agent r-container
+== Agent r-container joins  [app, then agent]
+   sent:    POST /v1/app/launch-tokens  agent_name=r-container scope=['read:data:*'] max_ttl=300
+   sent:    POST /v1/register  public key fingerprint 66CB1D1xKfJdDBFdjJ37K3vZ4oQa-E-nWYZRlt0DpnQ, signed challenge
+   answer:  HTTP 200, new token eyJhbGciOi…(745 chars)
+   note:    agent id spiffe://agentwrit.local/agent/p02-test/r-container/868a37b094feb5d7
+   note:    expires_in 300; key fingerprint 66CB1D1xKfJdDBFdjJ37K3vZ4oQa-E-nWYZRlt0DpnQ
+   note:    token cnf.jkt: 66CB1D1xKfJdDBFdjJ37K3vZ4oQa-E-nWYZRlt0DpnQ
+   note:    cnf.jkt matches this agent's key: yes
+   check:   HTTP status: expected 200, got 200: MATCH
+   check:   cnf.jkt matches this agent's key: expected yes, got yes: MATCH
+
+RESULT: all 2 checks matched
+[exit 0]
+$ rt_client release r-container
+== r-container releases its token, sending own proof  [agent]
+   sent:    POST /v1/token/release  token eyJhbGciOi…(745 chars); proof signed by r-container's own key (eyJ0eXAiOi…(476 chars))
+   answer:  HTTP 204
+   check:   HTTP status: expected 204, got 204: MATCH
+   check:   token no longer valid: expected no, got no: MATCH
+
+RESULT: all 2 checks matched
+[exit 0]
+validate -> {"valid":false,"error":"token is invalid or expired"}
+$ ./bin/awrit token release --token <token>
+Token is not active (already released, revoked or expired) — nothing to release.
+[exit 0]
+$ ./bin/awrit token release --token <token>
+Token is not active (already released, revoked or expired) — nothing to release.
+[exit 0]
+token_revoked_access agent=spiffe://agentwrit.local/agent/p02-test/r-container/868a37b094feb5d7 task=r-container orch=p02-test outcome=denied resource=/v1/token/release detail=revoked token used | path=/v1/token/release
+token_revoked_access agent=spiffe://agentwrit.local/agent/p02-test/r-container/868a37b094feb5d7 task=r-container orch=p02-test outcome=denied resource=/v1/token/release detail=revoked token used | path=/v1/token/release
+```
+
+## Verdict, container run at a2be1d3
+
+PASS: both retries exit 0 with the "not active" line; two token_revoked_access events.

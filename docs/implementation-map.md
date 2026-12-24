@@ -40,8 +40,8 @@ POST /v1/register
 
 | File | What it does |
 |------|-------------|
-| `internal/identity/id_svc.go:123` | `Register()` — 10-step registration flow |
-| `internal/identity/id_svc.go:80` | `NewSpiffeId()` — SPIFFE URI generation |
+| `internal/identity/id_svc.go:130` | `Register()` — 10-step registration flow |
+| `internal/identity/spiffe.go:19` | `NewSpiffeId()` — SPIFFE URI generation |
 | `internal/handler/challenge_hdl.go` | HTTP handler for `GET /v1/challenge` |
 | `internal/handler/reg_hdl.go` | HTTP handler for `POST /v1/register` |
 | `internal/store/sql_store.go` | Nonce and launch token storage |
@@ -100,10 +100,10 @@ Token Renewal:
 
 | File | What it does |
 |------|-------------|
-| `internal/token/tkn_svc.go:199` | `Issue()` — token creation with TTL clamping |
-| `internal/token/tkn_svc.go:281` | `Verify()` — 6-step verification pipeline |
-| `internal/token/tkn_svc.go:377` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
-| `internal/token/tkn_svc.go:136` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
+| `internal/token/tkn_svc.go:200` | `Issue()` — token creation with TTL clamping |
+| `internal/token/tkn_svc.go:282` | `Verify()` — 6-step verification pipeline |
+| `internal/token/tkn_svc.go:378` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
+| `internal/token/tkn_svc.go:137` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
 | `internal/token/tkn_claims.go:61` | `Validate()` — claim-level checks (exp, nbf, iss, sub, jti) |
 | `internal/token/revoker.go` | `Revoker` interface — breaks circular dependency |
 | `internal/cfg/cfg.go:63` | `MaxTTL` field — `AA_MAX_TTL` env var (default 86400) |
@@ -258,7 +258,7 @@ Querying events:
     ← Returns paginated AuditEvent array
 ```
 
-### 27 Event Types
+### 29 Event Types
 
 | Category | Events |
 |----------|--------|
@@ -269,16 +269,16 @@ Querying events:
 | Enforcement | `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `key_proof_failed` |
 | Delegation | `delegation_created` |
 | Resource access | `resource_accessed` |
-| App lifecycle | `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited` |
+| App lifecycle | `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited` |
 | Config | `scopes_ceiling_updated` |
 
 ### Key Files
 
 | File | What it does |
 |------|-------------|
-| `internal/audit/audit_log.go:168` | `Record()` — append event with hash chain |
-| `internal/audit/audit_log.go:32-61` | 27 event type constants |
-| `internal/audit/audit_log.go:65` | `AuditEvent` struct — 14 fields including hash chain |
+| `internal/audit/audit_log.go:199` | `Record()` — append event with hash chain |
+| `internal/audit/audit_log.go:39-70` | 29 event type constants |
+| `internal/audit/audit_log.go:75` | `AuditEvent` struct — 14 fields including hash chain |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
 
 ### Tamper Evidence

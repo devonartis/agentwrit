@@ -62,9 +62,9 @@ This represents a massive attack surface where stolen credentials remain valid l
 AgentWrit implements the **Ephemeral Agent Credentialing** pattern, a security architecture built on six principles:
 
 1. **Identity Ephemeral by Default** -- Every agent instance receives a unique, non-reusable identity
-2. **Task-Scoped Authorization** -- Credentials grant access only to resources required for the specific task
+2. **Task-Scoped Authorization** -- The app gives each agent only the permissions its task needs. The permissions are the limit, not the task's name ([what limits a token](#what-limits-a-token))
 3. **Zero-Trust Enforcement** -- Every request is authenticated and authorized independently
-4. **Automatic Expiration** -- Credentials expire with the task, not on a fixed schedule
+4. **Automatic Expiration** -- Credentials expire on their own within minutes by default, and an agent can release its token as soon as the task is done
 5. **Immutable Accountability** -- All agent actions are logged in tamper-proof audit trails
 6. **Delegation Chain Integrity** -- Multi-agent workflows maintain cryptographic proof of authorization lineage
 
@@ -181,6 +181,19 @@ stateDiagram-v2
 - Scope attenuation enforced at registration, delegation, and app-authenticated launch token creation
 - Token renewal via `POST /v1/token/renew` (with key proof) issues fresh timestamps while preserving identity, scope, key binding and original TTL (clamped by MaxTTL)
 - Token release via `POST /v1/token/release` (with key proof) signals task completion (optional but recommended for audit clarity)
+
+#### What limits a token
+
+A token is limited by its permissions (`scope`) and its lifetime. **It is not limited to one task.** `task_id` says which task the agent was registered for; a handed-on token carries the task of the agent that started the chain. The broker uses it for the agent's ID, the audit trail and task-level revocation, and does not compare it with what the token is being used for. A token with `read:customers:*` can read every customer, as often as its holder likes, until it expires or is revoked. To keep an agent to one job, give it only the permissions that job needs, such as `read:customers:12345`.
+
+What someone who steals an agent token can do depends on whether they also have the agent's private key:
+
+| The thief has | At the broker | At a service that sends the token and proof to `POST /v1/token/validate` | At a service that only checks the signature itself |
+|---|---|---|---|
+| The token only | Cannot renew it, release it or hand it on | Refused | Accepted for everything its permissions allow, until it expires. Such a service does not see a revocation either |
+| The token and the key | Can renew it until the agent's session ends (1 hour after registration by default) and hand its access to other agents of the same app | Accepted for everything its permissions allow, until the session ends or it is revoked | Accepted for everything its permissions allow, until the session ends. A revocation stops renewal, so access then ends when the current token expires |
+
+A handed-on token cannot be renewed, so it ends at its own expiry in every case. The first row has a few exceptions, such as tokens issued before key binding: see [key proof limits](api.md#key-proof-limits). Operator and app tokens name no key, so whoever copies one can use it until it expires or is revoked.
 
 ---
 
@@ -299,7 +312,7 @@ Each hash is computed over 13 fields: `prev_hash | event_id | timestamp | event_
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
 - Audit events persist to SQLite (configured via `AA_DB_PATH`); if no database path is set, events are stored in memory only
-- 27 event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`
+- 29 event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited`
 - Structured audit fields include: `resource` (resource being accessed), `outcome` (`success` or `denied`), `deleg_depth` (delegation chain depth), `deleg_chain_hash` (chain integrity hash), `bytes_transferred` (data size)
 - PII sanitization automatically redacts values associated with `secret`, `password`, `token_value`, and `private_key`; a list made only of well-formed permissions (`action:resource:identifier`) is stored as written, whatever a permission is named; inside any other value the caller chose it masks to the end of that value or list and keeps the rest of the entry, elsewhere a sensitive word before the first `=` or `: ` masks everything after it
 - Text a caller chose is quoted in `detail` unless it is plain, and unprintable characters are escaped (see [API Reference](api.md))
@@ -449,9 +462,9 @@ Understanding what AgentWrit defends against -- and what it does not -- is essen
 
 | Threat | How AgentWrit Mitigates |
 |--------|------------------------|
-| **Credential theft** | Short-lived tokens (minutes, not hours). Stolen credentials become useless quickly. |
-| **Compromised agents** | Task-scoped credentials limit blast radius. Unique identity per instance prevents cross-agent access. Revocation enables immediate invalidation. |
-| **Lateral movement** | Scope boundaries prevent accessing resources outside the task. Zero-trust validation on every request. |
+| **Credential theft** | The broker, and services that check with it, refuse a copied agent token without the agent's key. Where a copy is accepted, short lifetimes (minutes by default) limit how long. See [what limits a token](#what-limits-a-token). |
+| **Compromised agents** | The agent's permissions limit what it can reach. Unique identity per instance prevents cross-agent access. Revocation enables immediate invalidation. |
+| **Lateral movement** | Scope boundaries prevent accessing resources outside the token's permissions. Zero-trust validation on every request. |
 | **Agent impersonation** | Mutual authentication verifies both sides. Anti-spoofing checks match token identity to declared identity. |
 | **Delegation exploitation** | Scope attenuation is one-way (narrow only). Chain signing prevents forgery. Depth limit (5) prevents unbounded chains. |
 | **Malicious insiders** | Immutable audit trail creates accountability. Scope enforcement limits what even authorized users can issue. |
@@ -520,7 +533,7 @@ flowchart TB
 | Capability | Shared Service Accounts | OAuth 2.0 (15-min tokens) | Cloud IAM (AWS/Azure/GCP) | AgentWrit |
 |------------|------------------------|---------------------------|---------------------------|-----------|
 | Unique identity per agent | No -- all agents share one identity | Possible but not default | Possible with workload identity | Yes -- every instance gets a SPIFFE ID |
-| Task-scoped credentials | No -- broad permissions | Token scope exists but rarely task-specific | IAM conditions can scope | Yes -- `action:resource:identifier` per task |
+| Narrowly scoped credentials | No -- broad permissions | Token scope exists but rarely task-specific | IAM conditions can scope | Yes -- `action:resource:identifier`, chosen for each agent |
 | Credential lifetime | Months or years | 15-60 minutes | 1-12 hours | 1-15 minutes (default 5) |
 | Immediate revocation | Rotate shared secret (breaks everything) | Token revocation (not always supported) | IAM policy change (propagation delay) | 4-level revocation (token, agent, task, chain) |
 | Per-agent audit trail | No (shared identity, no attribution) | Partial (if tokens are unique) | Yes (via CloudTrail/Activity Log) | Yes -- hash-chained, per-agent, tamper-evident |
@@ -608,12 +621,12 @@ In December 2025, CVE-2025-68664 (CVSS 9.3, Critical) was disclosed in langchain
 | Without Ephemeral Credentialing | With Ephemeral Credentialing |
 |--------------------------------|------------------------------|
 | Static API keys in environment variables | No credentials stored in agent environment -- obtained at runtime |
-| Cloud credentials with broad permissions | Task-scoped credentials: only access to current task's resources |
-| Credentials valid indefinitely | Credentials expire in minutes -- exfiltrated tokens become useless |
-| Single compromise exposes all resources | Compromise limited to current task scope |
+| Cloud credentials with broad permissions | Narrow credentials: access only to what the agent's permissions allow |
+| Credentials valid indefinitely | Tokens expire in minutes. With the agent's key they can be renewed, but only until the agent's session ends |
+| Single compromise exposes all resources | Compromise limited to the agent's permissions, until its session ends or it is revoked |
 | No visibility into credential usage | Full audit trail detects anomalous access patterns |
 
-The core lesson: agents should never hold long-lived secrets in their environment. With ephemeral credentialing, even a successful exploitation of CVE-2025-68664 would yield credentials that expire in minutes and only grant access to a narrow slice of resources.
+The core lesson: agents should never hold long-lived secrets in their environment. With ephemeral credentialing, even a successful exploitation of CVE-2025-68664 would yield credentials that end with the agent's session at the latest and only grant access to a narrow slice of resources.
 
 ---
 

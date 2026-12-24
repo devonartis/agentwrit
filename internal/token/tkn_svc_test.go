@@ -750,6 +750,9 @@ func TestVerify_RejectsRevokedToken(t *testing.T) {
 	if re.Sub != claims.Sub || re.TaskId != claims.TaskId || re.OrchId != claims.OrchId {
 		t.Errorf("owner = %q %q %q, want the token's", re.Sub, re.TaskId, re.OrchId)
 	}
+	if re.Jti != claims.Jti {
+		t.Errorf("jti = %q, want the token's %q", re.Jti, claims.Jti)
+	}
 
 	// A token the broker cannot trust never names an owner, or a forgery
 	// could put someone else's name in the audit log.

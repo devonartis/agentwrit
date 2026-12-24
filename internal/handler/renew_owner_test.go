@@ -319,8 +319,8 @@ func TestRenew_LosingCopyIsAnsweredLikeACanceledToken(t *testing.T) {
 	if want.Code != http.StatusUnauthorized || len(wantEvents) != 1 {
 		t.Fatalf("canceled token: %d with %d audit entries, want 401 and 1", want.Code, len(wantEvents))
 	}
-	if d := wantEvents[0].Detail; d != "revoked token used | path=/v1/token/renew | canceled_tasks=[task-2]" {
-		t.Errorf("detail = %q, want the canceled task named", d)
+	if d := wantEvents[0].Detail; d != "revoked token used | path=/v1/token/renew | jti="+issued.Claims.Jti+" | canceled_tasks=[task-2]" {
+		t.Errorf("detail = %q, want the token and the canceled task named", d)
 	}
 	for name, rev := range map[string]token.Revoker{"lost at the second check": earlyRevoker{}, "lost at the save": lateRevoker{}} {
 		t.Run(name, func(t *testing.T) {

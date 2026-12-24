@@ -146,6 +146,10 @@ func TestRevokedUse_IsFoundUnderTheCanceledTask(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			used, err := tkns.Verify(last.AccessToken)
+			if err != nil {
+				t.Fatal(err)
+			}
 			for i := 0; i < len(tc.cancel); i += 2 {
 				if tc.cancel[i] == "task" {
 					_, err = revs.RevokeTask("app-a", tc.cancel[i+1])
@@ -166,7 +170,7 @@ func TestRevokedUse_IsFoundUnderTheCanceledTask(t *testing.T) {
 			}
 
 			ev := al.Events()
-			if d, want := ev[len(ev)-1].Detail, "revoked token used | path=/v1/delegate"+tc.list; d != want {
+			if d, want := ev[len(ev)-1].Detail, "revoked token used | path=/v1/delegate | jti="+used.Jti+tc.list; d != want {
 				t.Errorf("detail = %q, want %q", d, want)
 			}
 			count := func(f audit.QueryFilters) int {

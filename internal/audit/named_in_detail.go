@@ -49,7 +49,7 @@ func aboutTask(evt AuditEvent, taskID string) bool {
 
 // namesCanceledTask reads only a list that ends the detail. The request path
 // before it is the caller's text: one that spells out such a list is quoted by
-// [Value], so the detail then ends in a quote, not in the list.
+// [Value], and what follows the quote is the broker's own text.
 func namesCanceledTask(detail, taskID string) bool {
 	if !strings.HasSuffix(detail, "]") {
 		return false

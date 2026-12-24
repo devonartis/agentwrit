@@ -148,7 +148,9 @@ paths:
         401 with error_code invalid_key_proof and the header
         WWW-Authenticate: DPoP error="invalid_dpop_proof", and the token is
         not revoked. An agent token without cnf (issued before key binding)
-        gets 401 "token renewal failed". The renewed token keeps cnf.
+        gets 401 "token renewal failed". The renewed token keeps cnf. The audit
+        event token_renewed names the replaced token (old_jti) and the new one
+        (new_jti).
       operationId: renewToken
       security:
         - dpopAuth: []
@@ -214,7 +216,8 @@ paths:
         key proof in the DPoP header signed with that key, checked before the
         body is read; a missing or invalid proof gets 401 with error_code
         invalid_key_proof. The new token's cnf.jkt names the receiving agent's
-        registered key.
+        registered key. A receiving agent that is not registered, or belongs to
+        another app, gets 404 not_found.
       operationId: delegateToken
       security:
         - dpopAuth: []
@@ -240,6 +243,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /v1/revoke:
     post:
@@ -256,6 +261,9 @@ paths:
           the app and is required. An app the broker does not know answers 404; a removed app is
           accepted
         - level=chain: revoke the root agent's own token and every token handed down from it
+
+        A mistyped target also answers 200: the cancel is saved for any target, and only
+        app_id is checked. Cancelling the same target again answers 200 too.
       operationId: revokeTokens
       security:
         - bearerAuth: ["admin:revoke:*"]
@@ -300,8 +308,9 @@ paths:
           schema:
             type: string
           description: >
-            Filter by agent ID. Also finds delegation_created events in which
-            this agent is the giver.
+            Filter by agent ID, or app:{app_id} for the refusals recorded against
+            one app. An agent's ID also finds delegation_created events in which it
+            is the giver.
         - name: task_id
           in: query
           schema:
@@ -1021,7 +1030,7 @@ components:
       properties:
         revoked:
           type: boolean
-          description: Whether revocation was successful
+          description: Always true. The cancel was saved; it does not say that the target exists
         level:
           type: string
           description: Revocation level applied
@@ -1033,7 +1042,7 @@ components:
           description: The app whose task was revoked (level=task only)
         count:
           type: integer
-          description: Number of tokens revoked
+          description: Always 1. One cancel was saved; it is not a number of tokens
 
     # =========================================================================
     # Audit
@@ -1058,6 +1067,9 @@ components:
                 type: string
               agent_id:
                 type: string
+                description: >
+                  Agent SPIFFE ID. For a refusal before an agent has one,
+                  app:{app_id}, or admin for the operator.
               task_id:
                 type: string
               orch_id:

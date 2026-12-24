@@ -347,7 +347,7 @@ If any row cannot be verified, live testing stops and the owner is told.
   3. `jq -r '.events[] | [.event_type, .outcome, .resource, .detail] | @tsv' "$P02_WORK/s15-audit.json"`
   4. `p02_broker_log > "$P02_WORK/s15-broker.log"`
   5. `p02 scan "$P02_WORK/s15-audit.json" "$P02_WORK/s15-broker.log"`
-- **Expected:** Step 1 lists at least one `key_proof_failed`, outcome `denied`, for s4's agent id. Step 3 shows resource `/v1/token/renew` and detail `key proof refused | route=/v1/token/renew | reason=missing`. Step 5: "full tokens found: 0, proofs found: 0, private keys found: 0".
+- **Expected:** Step 1 lists at least one `key_proof_failed`, outcome `denied`, for s4's agent id. Step 3 shows resource `/v1/token/renew` and detail `key proof refused | route=/v1/token/renew | reason=missing | jti=<token ID>`. Step 5: "full tokens found: 0, proofs found: 0, private keys found: 0".
 
 ## Acceptance stories — upgrading fails closed (US-6)
 

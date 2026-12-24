@@ -55,7 +55,7 @@ Scopes only go in one direction: down. Every boundary narrows. No one in the cha
 
 ### Is there scope drift detection — granted vs actually-used?
 
-Not yet. AgentWrit audits everything it *issues* — 26 event types in a tamper-evident hash chain. But it can't see what the agent *does* with the token at the resource server. A scope-usage audit that compares granted vs actually-used scopes would require resource servers to report back to the broker.
+Not yet. AgentWrit audits everything it *issues* — 29 event types in a tamper-evident hash chain. But it can't see what the agent *does* with the token at the resource server. A scope-usage audit that compares granted vs actually-used scopes would require resource servers to report back to the broker.
 
 This is a real gap and a great feature idea. The audit infrastructure is already in place — the open question is the resource-server reporting half. Either way, the "silent 403 for days because the agent had readonly when it needed write" scenario is exactly what it would catch.
 
@@ -133,7 +133,7 @@ The [EAC v1.4 pattern](https://github.com/devonartis/AI-Security-Blueprints/blob
 
 Fair summary. The identity plane is solid — challenge-response registration, SPIFFE identities, scope attenuation, 4-level revocation, tamper-evident audit, delegation chains. The Python SDK and both demos have shipped. The bridge to real service credentials is the next planned capability.
 
-AgentWrit was purpose-built for agents — not retrofitted from human IAM. Traditional IAM was designed for humans and long-running services. Agents are ephemeral, task-scoped, and delegate to each other. That's a different lifecycle, and it needs a different credential system.
+AgentWrit was purpose-built for agents — not retrofitted from human IAM. Traditional IAM was designed for humans and long-running services. Agents are ephemeral, work task by task, and delegate to each other. That's a different lifecycle, and it needs a different credential system.
 
 The big NHI vendors (Okta, CyberArk, Astrix) are working on this same problem at enterprise scale and enterprise prices. AgentWrit is working on it at the scale where most teams actually live.
 

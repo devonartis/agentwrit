@@ -508,10 +508,10 @@ curl -s "https://broker.payments.internal:8080/v1/audit/events?task_id=batch-729
 |-------------------|---------------|
 | Shared API key across all agents | Each agent has unique SPIFFE identity |
 | Key lives forever until manually rotated | Tokens expire in 60-120 seconds |
-| Compromised agent can freeze any account | Account freezer can ONLY freeze, and only for 60 seconds |
+| Compromised agent can freeze any account | Account freezer can ONLY freeze, and only until its session ends or it is revoked |
 | No audit trail of which agent did what | Hash-chained audit with task_id, agent_id, timestamps |
 | Revoking the shared key kills ALL agents | Revoke one agent, one task, or one chain — granular |
-| Blast radius: total | Blast radius: one agent's scope for its remaining TTL |
+| Blast radius: total | Blast radius: one agent's scope, until its session ends or it is revoked |
 
 ---
 
@@ -612,7 +612,7 @@ requests.post(f"{BROKER}/v1/revoke",
 | Component | Bank Value |
 |-----------|-----------|
 | 1. Ephemeral Identity | Every branch agent has a unique SPIFFE ID: `spiffe://bank.internal/agent/compliance/q4-audit/boston-abc` |
-| 2. Short-Lived Tokens | Branch tokens: 300s. Regional: 600s. If a branch laptop is stolen, tokens expire in minutes. |
+| 2. Short-Lived Tokens | Branch tokens: 300s. Regional: 600s. If a branch laptop is stolen, a handed-on token still ends in minutes. A thief who also has the agent's key can renew the agent's own token until its session ends, so revoke the agent. |
 | 3. Zero-Trust | Boston agent cannot read NYC compliance data. Period. The broker enforces this on every request. |
 | 4. Revocation | Revoke one branch, one region (`agent` level), or everything handed down from central (`chain` level). Granular incident response. |
 | 5. Audit Trail | Regulator asks "who authorized the Boston agent to access compliance data?" — the chain proves Central → Northeast → Boston with signatures. |

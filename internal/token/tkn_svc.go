@@ -28,15 +28,16 @@ var (
 )
 
 // RevokedError is what Verify and Renew return for a revoked token. ValMw reads it so
-// the audit log can name whose token was presented (ADR 023); the caller of
-// the API is told nothing more than for any bad token. It carries only these
-// owner fields, never the claims, so a failed check grants nothing. Verify
-// returns it only after the signature and lifetime checks pass, so a forged
+// the audit log can name whose token was presented (ADR 023) and which one
+// (P2-6); the caller of the API is told nothing more than for any bad token. It
+// carries only these fields, never the claims, so a failed check grants nothing.
+// Verify returns it only after the signature and lifetime checks pass, so a forged
 // token cannot put another agent's name in the log.
 type RevokedError struct {
 	Sub    string
 	TaskId string
 	OrchId string
+	Jti    string
 	// CanceledTasks can name other tasks than TaskId, which is the one that
 	// started the chain: a token handed on stops with any holder's task.
 	CanceledTasks []string
@@ -45,7 +46,7 @@ type RevokedError struct {
 // revokedError is for a token whose signature was checked and that s.revoker
 // has just refused.
 func (s *TknSvc) revokedError(c *TknClaims) *RevokedError {
-	return &RevokedError{Sub: c.Sub, TaskId: c.TaskId, OrchId: c.OrchId, CanceledTasks: s.revoker.CanceledTasks(c)}
+	return &RevokedError{Sub: c.Sub, TaskId: c.TaskId, OrchId: c.OrchId, Jti: c.Jti, CanceledTasks: s.revoker.CanceledTasks(c)}
 }
 
 func (e *RevokedError) Error() string { return ErrTokenRevoked.Error() }

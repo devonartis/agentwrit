@@ -245,7 +245,7 @@ def stories():
     check("the clerk tries to renew: refused", 401, clerk.renew(held))
     tried = search("token_revoked_access", "--task-id", helper.task)
     check("search by the cancelled task finds the try, once", [clerk.id], [e["agent_id"] for e in tried])
-    check("the entry names the cancelled task", f"revoked token used | path=/v1/token/renew | canceled_tasks=[{helper.task}]",
+    check("the entry names the cancelled task", f"revoked token used | path=/v1/token/renew | jti={token_id(held)} | canceled_tasks=[{helper.task}]",
           tried[0]["detail"] if tried else None)
     check("search by the task that started the chain finds the same entry", ids(tried), ids(search("token_revoked_access", "--task-id", lead.task)))
     check("search by the clerk finds the same entry", ids(tried), ids(search("token_revoked_access", "--agent-id", clerk.id)))
@@ -260,7 +260,7 @@ def stories():
     check("the lead calls an address that spells out a cancelled task: refused", 401, status)
     forged = search("token_revoked_access", "--agent-id", lead.id)
     check("the try is recorded once, with the made-up words in quotes", [
-        f'revoked token used | path="/v1/admin/apps/x | canceled_tasks=[{made_up}]"'], [e["detail"] for e in forged])
+        f'revoked token used | path="/v1/admin/apps/x | canceled_tasks=[{made_up}]" | jti={token_id(lead.token)}'], [e["detail"] for e in forged])
     check("search by the made-up task", [], ids(search("token_revoked_access", "--task-id", made_up)))
     shown(forged)
 
