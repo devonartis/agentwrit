@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Tests — the revoked-token stories prove the revocation again (2026-12-23)
+
+- Three stories in `tests/revoked-token/` (S1, S7, S9) still expected answers from before agent tokens needed a key proof. They now show the token working with a valid proof, revoke it, and check that the revocation is what stops it.
+- `live.sh` has `up` and `down`, and `down` removes only what the test made. The broker and `awrit` are unchanged.
+
 ### Security — cancelling a task names the app (2026-12-23)
 
 - **Breaking for operators: a `task` revocation must name the app.** Use `awrit revoke --level task --app <app-id> --target <task>`, or add `app_id` to `POST /v1/revoke`. Without it the answer is 400 and nothing is cancelled, so update scripts and runbooks before you need them. `awrit app list` shows the IDs.
