@@ -6,15 +6,18 @@
 #
 # Needs ./bin/broker, ./bin/awrit and ./bin/edsign (story RT-PC1), curl, jq, uv.
 # No secret is in this file: a random admin secret is generated into $RT_WORK (mode 600).
-# Personas: Operator steps run ./bin/awrit in the story; App steps use these curl helpers, or the
-# P0-2 client where a live token needs a signed proof of the agent's key.
+# Personas: Operator steps run ./bin/awrit in the story; App steps use these curl helpers, which
+# sign a proof of the agent's key with ./bin/edsign, or the P0-2 client.
 
-export BROKER_URL="${BROKER_URL:-http://127.0.0.1:8080}"
+# The test stack has its own project and port, so a restart (S9) never touches the default stack.
+export BROKER_URL="${BROKER_URL:-http://127.0.0.1:18294}"
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-revokedtoken}" AA_HOST_PORT="${BROKER_URL##*:}"
+export AA_PUBLIC_URL="$BROKER_URL"  # a proof names this address; the port inside a container differs
 export RT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 export RT_WORK="${RT_WORK:-${TMPDIR:-/tmp}/fix1-revoked-token-work}"
 export RT_CLIENT="tests/p0-2-key-bound-tokens/client/p02_client.py"
 
-( umask 077; mkdir -p "$RT_WORK/client" "$RT_WORK/vps" )
+( umask 077; mkdir -p "$RT_WORK/client" "$RT_WORK/vps" "$RT_WORK/keys" )
 [ -s "$RT_WORK/admin-secret" ] || ( umask 077; openssl rand -base64 32 > "$RT_WORK/admin-secret" )
 AA_ADMIN_SECRET="$(cat "$RT_WORK/admin-secret")"
 export AA_ADMIN_SECRET AACTL_ADMIN_SECRET="$AA_ADMIN_SECRET" AACTL_BROKER_URL="$BROKER_URL"
@@ -56,14 +59,15 @@ rt_login() {
   echo "app signed in"
 }
 
-# rt_agent NAME ORCH TASK [MAX_TTL] - a bearer-only agent (its key is thrown away). Sets TOKEN, ID.
+# rt_agent NAME ORCH TASK [MAX_TTL] - registers an agent. Sets TOKEN, ID and KEY (its key file).
 rt_agent() {
+  KEY="$RT_WORK/keys/$1-$(openssl rand -hex 4)"
   local lt nonce sig resp
   lt="$(curl -s -X POST "$BROKER_URL/v1/app/launch-tokens" -H "Authorization: Bearer $APP_TOKEN" \
     -H 'Content-Type: application/json' \
     -d "$(jq -nc --arg n "$1" --arg o "$2" --arg t "$3" --argjson m "${4:-300}" '{agent_name:$n,orch_id:$o,task_id:$t,allowed_scope:["read:data:*"],max_ttl:$m}')" | jq -r .launch_token)"
   nonce="$(curl -s "$BROKER_URL/v1/challenge" | jq -r .nonce)"
-  sig="$(./bin/edsign "$nonce")"
+  sig="$(./bin/edsign -key "$KEY" "$nonce")"
   resp="$(curl -s -X POST "$BROKER_URL/v1/register" -H 'Content-Type: application/json' \
     -d "$(jq -nc --arg l "$lt" --arg n "$nonce" --arg o "$2" --arg t "$3" --argjson k "$sig" \
       '{launch_token:$l,nonce:$n,public_key:$k.public_key,signature:$k.signature,orch_id:$o,task_id:$t,requested_scope:["read:data:*"]}')")"
@@ -80,12 +84,35 @@ rt_held() {
   ID="$(jq -r .agent_id "$P02_CLIENT_WORK/holdings/$1.json")"
 }
 
-# rt_call PATH TOKEN [JSON] - one POST; prints status and body (access tokens hidden).
+# rt_proof METHOD URL TOKEN KEY - a fresh proof that the caller holds the agent's key.
+rt_proof() {
+  ( umask 077; printf '%s' "$3" > "$RT_WORK/token" )
+  ./bin/edsign -key "$4" -proof "$1" "$2" "$RT_WORK/token"
+}
+# rt_validate TOKEN [KEY] - what an outside service is told; with KEY it passes on the agent's proof.
+rt_validate() {
+  local url=https://service.test/data proof=""
+  [ -n "${2:-}" ] && proof="$(rt_proof GET "$url" "$1" "$2")"
+  curl -s -X POST "$BROKER_URL/v1/token/validate" -H 'Content-Type: application/json' \
+    -d "$(jq -nc --arg t "$1" --arg p "$proof" --arg u "$url" '{token:$t} + if $p == "" then {} else {proof:$p,method:"GET",url:$u} end')"
+}
+
+# rt_call_proved PATH TOKEN KEY - one POST as the agent itself makes it: token as DPoP, with a proof.
+rt_call_proved() {
+  rt_send "$1" -H "Authorization: DPoP $2" -H "DPoP: $(rt_proof POST "$BROKER_URL$1" "$2" "$3")"
+}
+# rt_call PATH TOKEN [JSON] - one POST with the token as Bearer and no proof.
 rt_call() {
-  local args=(-s -o "$RT_WORK/body" -w '%{http_code}' -X POST "$BROKER_URL$1")
+  local args=()
   [ -n "$2" ] && args+=(-H "Authorization: Bearer $2")
   [ -n "${3:-}" ] && args+=(-H 'Content-Type: application/json' -d "$3")
-  echo "POST $1 -> HTTP $(curl "${args[@]}")"
+  rt_send "$1" ${args[@]+"${args[@]}"}
+}
+# rt_send PATH [curl args] - sends it; prints status and body (access tokens hidden), and keeps
+# both in $RT_WORK/status and $RT_WORK/body for the checks.
+rt_send() {
+  curl -s -o "$RT_WORK/body" -w '%{http_code}' -X POST "$BROKER_URL$1" "${@:2}" > "$RT_WORK/status"
+  echo "POST $1 -> HTTP $(cat "$RT_WORK/status")"
   jq -c 'if .access_token then .access_token="<hidden>" else . end' "$RT_WORK/body" 2>/dev/null || cat "$RT_WORK/body"
 }
 

@@ -8,7 +8,7 @@
 
 **How to run:** `bash tests/revoked-token/live.sh <container|bare> s1` with a broker running (see `user-stories.md`).
 
-**Expected:** Refused with 401, no new pass, validate says invalid without saying revoked.
+**Expected:** With a valid proof of the agent's key: accepted before the cancel; after it, refused with 401, no new pass, never the word revoked, and the log names the owner.
 
 ## container mode (2026-12-23T06:26Z, commit 1870b8e)
 

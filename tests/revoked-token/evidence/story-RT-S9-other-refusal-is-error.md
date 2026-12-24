@@ -2,13 +2,13 @@
 
 **Who:** Operator
 
-**What:** The broker is restarted expecting a different audience; the operator releases a live pass.
+**What:** The broker is restarted expecting a different audience. The agent releases its live pass with its key, and the operator releases a live app pass, which names no key. The broker is restored and the agent's pass cancelled.
 
 **Why:** Calling that "nothing to release" would hide a live pass.
 
 **How to run:** `bash tests/revoked-token/live.sh <container|bare> s9` with a broker running (see `user-stories.md`).
 
-**Expected:** An error with token audience mismatch; after restoring the broker the pass is valid.
+**Expected:** Both refused with token audience mismatch, never nothing to release; after restoring the broker both passes work. After the cancel the same release gets the cancelled answer, and the log names the owner.
 
 ## container mode (2026-12-23T06:27Z, commit 1870b8e)
 

@@ -2,13 +2,13 @@
 
 **Who:** Operator
 
-**What:** The operator runs awrit token release on a live pass.
+**What:** The operator runs awrit token release on a live pass, then cancels the pass and runs it again.
 
 **Why:** Saying "nothing to release" about a live pass would leave it in use.
 
 **How to run:** `bash tests/revoked-token/live.sh <container|bare> s7` with a broker running (see `user-stories.md`).
 
-**Expected:** An error naming invalid_key_proof; the pass stays valid.
+**Expected:** Live pass: an error (invalid authorization scheme; without a proof, invalid_key_proof) and the pass still works. Cancelled pass: nothing to release, refused everywhere, and the log names the owner.
 
 ## container mode (2026-12-23T06:27Z, commit 1870b8e)
 
