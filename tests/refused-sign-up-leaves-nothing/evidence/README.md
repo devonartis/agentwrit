@@ -9,9 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 36 of 36 passed | [container.md](container.md) |
-| Bare binary | not run yet | |
+| Bare binary | 36 of 36 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | S1 | An app and its agent work | Operator, app, agent, outside service | PASS |
 | S2 | A sign-up that succeeds leaves the same entries and counts as before | Agent, operator | PASS |
@@ -20,7 +20,7 @@
 | S5 | The same when a permission is taken away, and the app can go on within its new limit | Operator, apps, agents, outside service | PASS |
 | S6 | It holds after a restart, the log is intact and holds no secret | Operator, auditor | PASS |
 
-**What the numbers also show:** 55 of the 461 agents that got in before a removal, and 74 of the 480 before a narrowing, have a success entry that comes after the operator's change in the log. The broker had accepted them before the change and wrote the entry a moment later. The removed ones are stopped all the same (S4).
+**What the numbers also show:** in the container, 55 of the 454 agents that got in before a removal, and 63 of the 445 before a narrowing, have a success entry that comes after the operator's change in the log. The broker had accepted them before the change and wrote the entry a moment later. The removed ones are stopped all the same (S4). As a bare binary, 7 of the 653 agents refused at a narrowing had already used up their invitation: the last check caught those, and they left no success either.
 
 **Earlier runs.** The same test on the broker before the change failed: 7 agents got in and the log named 14. The first run after the change stopped on a fault in the test's own outside service. The second gave 34 of 36, because it waited for refusals at a moment that is now too short to hit reliably; the story was corrected and the broker was not changed. A later run on a busy machine also gave 34 of 36: the test had measured once when to send the agents, and all 2,400 came too late.
 
