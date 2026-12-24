@@ -1684,7 +1684,7 @@ awrit audit events --event-type token_issued --agent-id "spiffe://agentwrit.loca
 awrit audit events --event-type token_renewed --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --limit 1000 --json
 ```
 
-No events means that the name is wrong, or that this broker's audit trail does not go back that far. A handed-on token's JTI is not in the audit trail; read it from the token itself.
+No events means that the name is wrong, or that this broker's audit trail does not go back that far. For a handed-on token, look for `jti=` in its `delegation_created` event. If it is not there, read it from the token itself.
 
 After the cancel, check two things. For `--since`, use a time just before the cancel, in UTC:
 
@@ -1696,7 +1696,7 @@ awrit audit events --event-type token_revoked --since 2026-12-23T19:40:00Z --jso
 awrit audit events --event-type token_renewed --since 2026-12-23T19:40:00Z --agent-id "spiffe://agentwrit.local/agent/orch/task/instance" --json
 ```
 
-The exact name is what counts: the broker matches it letter for letter. For a token, it must be the agent's newest JTI, because renewing replaces the older ones. A renewal dated more than a moment after the cancel means that the cancel missed. No renewal alone proves nothing, because the agent may not have tried yet, and a handed-on token is never renewed.
+The exact name is what counts: the broker matches it letter for letter. For an agent's own token, it must be the newest JTI, because renewing replaces the older ones. For a handed-on token, it is that token's own JTI. A renewal dated more than a moment after the cancel means that the cancel missed. Seeing no renewal is not proof by itself, because the agent may not have tried yet, and a handed-on token is never renewed.
 
 Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. Refusals at outside services are not recorded at all.
 
