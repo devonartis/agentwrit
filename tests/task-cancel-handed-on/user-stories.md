@@ -20,5 +20,5 @@ Each agent works on its own task. "Lead" hands access to "helper", and "helper" 
 - T4 [ACCEPTANCE] The lead tries to hand access to the helper again, and to a second agent on the cancelled task. Both are refused (403) with a plain sentence, and no token is given out.
 - T5 [ACCEPTANCE] Everyone else carries on: the lead is served and renews, the backup is served with what it was handed, the reviewer is served with its own token, and the lead hands the work to the reviewer directly.
 - T6 [ACCEPTANCE] In another pair, the operator cancels the giver's task. The giver and what it handed on are refused; the receiver's own token still works.
-- T7 [ACCEPTANCE] After a broker restart, everything refused in T3 is still refused and the lead is still served. A new agent on the cancelled task still cannot be handed access. A cancel made after the restart stops a token handed on before it.
+- T7 [ACCEPTANCE] After a broker restart, everything refused in T3 is still refused and the lead is still served. A new agent on the cancelled task cannot sign up (403) and is told why; new agents on other tasks sign up and hand access on. A cancel made after the restart stops a token handed on before it.
 - T8 [ACCEPTANCE] The audit log shows the cancel, the refused hand-ons with the reason under the lead's name, and the stopped agents' later attempts.

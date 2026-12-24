@@ -19,7 +19,7 @@
 | N4 | Billing's agents stop at once, with everything they lent out | Operator, agents, outside service | PASS |
 | N5 | Shipping's agents on the same task name carry on | Agents, outside service | PASS |
 | N6 | Nobody can lend access to billing's cancelled task, and its other work goes on | Agents, outside service | PASS |
-| N7 | All of it holds after a restart, also for new agents | Agents, outside service | PASS |
+| N7 | All of it holds after a restart. Shipping's new agents work, and billing's cannot sign up on the cancelled task | Agents, outside service | PASS |
 | N8 | The task of a removed app can be cancelled | Operator, outside service | PASS |
 | N9 | The audit log names the app and the task | Operator | PASS |
 

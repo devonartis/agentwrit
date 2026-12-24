@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/task-cancel-handed-on/live.py container`  
 **Expected:** the cancelled task's agents are refused everywhere, also after a restart, nobody can lend them access again, and the other tasks carry on. Every row PASS.  
 In the tables, 200 is the broker's code for yes, 401 its code for refused and 403 its code for not allowed.  
-Run 2026-12-23 15:05 at commit 14b38f9.
+Run 2026-12-23 22:38 at commit e8415da.
 
 ## T1 [PRECONDITION]: an app and its agents
 
@@ -114,11 +114,11 @@ Run 2026-12-23 15:05 at commit 14b38f9.
 | cannot renew: reviewer, token passed on by the helper | 401 | 401 | PASS |
 | cannot hand access on: reviewer, token passed on by the helper | 401 | 401 | PASS |
 | outside service serves: lead | served | served | PASS |
-| a new lead and a new agent on the cancelled task sign up | [200, 200] | [200, 200] | PASS |
-| outside service refuses: the new agent on the cancelled task | refused | refused | PASS |
-| new lead to that new agent: refused | 403 | 403 | PASS |
-| new lead to that new agent: the reason is said plainly | the receiving agent, its task or the access being handed on has been revoked | the receiving agent, its task or the access being handed on has been revoked | PASS |
-| new lead to that new agent: no token is given out | False | False | PASS |
+| a new agent on the cancelled task cannot sign up, and is told why | [403, "the launch token's task or the app that created it has been revoked"] | [403, "the launch token's task or the app that created it has been revoked"] | PASS |
+| it gets no token | False | False | PASS |
+| a new lead and a new backup sign up | [200, 200] | [200, 200] | PASS |
+| the new lead hands access to the new backup | 200 | 200 | PASS |
+| outside service serves: new backup, token from the new lead | served | served | PASS |
 | outside service still serves: backup, token from before the restart | served | served | PASS |
 | operator now cancels the lead's task | True | True | PASS |
 | outside service refuses: backup, token from before the restart | refused | refused | PASS |
@@ -137,9 +137,9 @@ Run 2026-12-23 15:05 at commit 14b38f9.
 | the helper's refused tries, before and after the restart | 4 renew, 4 delegate | 4 renew, 4 delegate | PASS |
 
 ```
-token_revoked [success] revoked at level=task target=helper-95b2fb
-scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-95b2fb/e5ff6c30c79e6deb | target=spiffe://agentwrit.local/agent/ops/helper-95b2fb/bc4f59391baafc05 | the receiving agent, its task or the access being handed on has been revoked
-token_revoked_access [denied] revoked token used | path=/v1/token/renew
+token_revoked [success] revoked at level=task target=helper-c5ea07 app_id=app-crew-c5ea07-72c0c5
+scope_violation [denied] delegation refused | caller=spiffe://agentwrit.local/agent/ops/lead-c5ea07/165dc0a96ad44ee9 | target=spiffe://agentwrit.local/agent/ops/helper-c5ea07/dcb2d9277dbf02c5 | the receiving agent, its task or the access being handed on has been revoked
+token_revoked_access [denied] revoked token used | path=/v1/token/renew | jti=c4a2bed9c1a357545c979e3a0aef0cb9 | canceled_tasks=[helper-c5ea07]
 ```
 
 **Result: 64 of 64 passed.**
