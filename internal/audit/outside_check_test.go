@@ -523,6 +523,19 @@ func TestOutsideCheck_LaterSealIsNoExcuse(t *testing.T) {
 		t.Errorf("kept entry changed: exit %d, want 2\n%s%s", exit, stdout, stderr)
 	}
 
+	// The same holds for several entries at the end, as the docs say.
+	several := append([]AuditEvent(nil), log...)
+	for i := len(several) - 3; i < len(several); i++ {
+		several[i].AgentID, several[i].Detail = "somebody else", "\ufffd"
+	}
+	several = withSeal(t, several)
+	if exit, stdout, stderr = runScript(t, exported(t, several)); exit != 0 {
+		t.Errorf("last entries, no kept line: exit %d, want 0, or change the docs\n%s%s", exit, stdout, stderr)
+	}
+	if exit, stdout, stderr = runScript(t, exported(t, several), "--seen", kept); exit != 2 {
+		t.Errorf("last entries, kept line: exit %d, want 2\n%s%s", exit, stdout, stderr)
+	}
+
 	// The old rule does not say where a field ends, so this one's own hash fits.
 	old := appendOld(log, "a|b")
 	kept = lineOf(old[len(old)-1])
@@ -533,6 +546,23 @@ func TestOutsideCheck_LaterSealIsNoExcuse(t *testing.T) {
 	exit, stdout, stderr = runScript(t, exported(t, withSeal(t, old)), "--seen", kept)
 	if exit != 2 {
 		t.Errorf("kept old entry divided differently: exit %d, want 2\n%s%s", exit, stdout, stderr)
+	}
+}
+
+// The seal holds one line for each entry, made of the fingerprint the script
+// computes and the saved hash. A saved hash that holds more than a hash could
+// carry the lines of entries that were removed, so the seal would still fit.
+func TestOutsideCheck_SavedHashThatIsNotAHash(t *testing.T) {
+	al, _ := start(appendOld(nil, "bad\xffbyte", "one", "two", "three"))
+	record(al, 2)
+	log := al.Events()
+	wantNoProblems(t, log)
+
+	// The next entry is an old one, so its missing link is only a note.
+	changed := without(without(log, 1), 1)
+	changed[0].Hash += "\n" + computeHash(log[1]) + " " + log[1].Hash + "\n" + computeHash(log[2]) + " " + log[2].Hash
+	if exit, stdout, stderr := runScript(t, exported(t, changed)); exit != 1 || !strings.Contains(stdout, "PROBLEM: "+changed[0].ID+": ") {
+		t.Errorf("exit %d, want 1 and the entry\n%s%s", exit, stdout, stderr)
 	}
 }
 

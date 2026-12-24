@@ -2011,9 +2011,11 @@ A log of a million events needs about 2.5 GB of memory to check.
 4. **Check each `audit_log_sealed` event under the new rule.** Its detail ends with `sha256=<hash>`. That is the SHA-256 of one line for each event before it: the event's new hash from step 1, a space, its saved `hash`, and a line feed. If it does not fit, an event before the seal was changed, removed or added. [Going back to v1.0.0](troubleshooting.md#the-saved-audit-log-does-not-check-out) can also be the cause. Every event under the old rule needs a seal after it that fits.
 5. **If you kept the `id` and `hash` of an event,** look for it. The seal that covers the events under the old rule up to that event must not come after it. Seals need no key, so a later one can be anybody's.
 
-An event with the character `U+FFFD` that fits neither rule may be an early one that holds a byte that is not text. Accept it only if a seal after it fits and no event under the new rule comes in between, except `audit_log_check_failed` and other seals: the broker seals such events before it writes anything else. Otherwise the event was changed. Treat it like an event under the old rule in step 5.
+An event with the character `U+FFFD` that fits neither rule may be an early one that holds a byte that is not text. Accept it only if its `hash` is 64 lowercase hex digits, a seal after it fits, and no event under the new rule comes in between, except `audit_log_check_failed` and other seals: the broker seals such events before it writes anything else. Otherwise the event was changed. Treat it like an event under the old rule in step 5.
 
-Without a kept `id` and `hash` the end of the log stays open: somebody can change the last event this way and add a seal, also after removing the events that followed it. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) explains these events and gives an example to test your program with.
+The `hash` must be checked because it goes into the seal as it is: longer text there could stand for the lines of events that were removed.
+
+Without a kept `id` and `hash` the end of the log stays open: somebody can change the last events this way and add a seal, also after removing the events that followed them. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) explains these events and gives an example to test your program with.
 
 ---
 

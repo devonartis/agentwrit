@@ -127,10 +127,12 @@ def check(entries, seen=None):
             is_old = old_hash(e) == e["hash"]
             if is_old:
                 r.unsealed += 1
-            elif any("\ufffd" in str(value) for value in e.values()):
+            elif HASH.fullmatch(e["hash"]) and any("\ufffd" in str(value) for value in e.values()):
                 # Early versions could save bytes that are not text. The API shows U+FFFD in
                 # their place, so the old hash cannot be computed here. A seal can: it is
                 # made from what the API shows.
+                # The saved hash must still be one hash: it goes into the seal as it is, so
+                # longer text could stand for the seal's lines of entries that were removed.
                 is_old = any_unreadable = True
                 unreadable.append(where)
         if is_old:
