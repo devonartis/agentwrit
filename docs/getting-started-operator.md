@@ -381,6 +381,8 @@ volumes:
 
 On startup, the broker loads all existing audit events from SQLite to rebuild the hash chain in memory. The number of events loaded is logged and exposed as the `agentwrit_audit_events_loaded` Prometheus gauge.
 
+The first start after an upgrade from a version with the older hash rule adds one audit event, `audit_log_sealed`, and changes none of the saved ones. This is expected. See [the seal](concepts.md#component-5-immutable-audit-logging).
+
 If an audit event cannot be saved, the broker keeps serving, holds the event in memory and retries it. `GET /v1/health` then reports `degraded`. Events still held when the broker stops are lost, so fix the database before restarting. See [Audit events that cannot be saved](api.md#audit-events-that-cannot-be-saved).
 
 **Note:** The broker persists its Ed25519 signing key to `AA_SIGNING_KEY_PATH`. Both audit events and signing keys survive restarts, so previously issued tokens remain valid. To force key rotation, delete the signing key file and restart.

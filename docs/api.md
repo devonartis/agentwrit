@@ -794,7 +794,7 @@ Each `AuditEvent`:
 |---|---|---|
 | `id` | string | Sequential ID (`evt-000001`) |
 | `timestamp` | string | RFC3339 timestamp |
-| `event_type` | string | One of 29 event types |
+| `event_type` | string | What happened. All event types are listed in [Concepts](concepts.md#component-5-immutable-audit-logging) |
 | `agent_id` | string | Agent SPIFFE ID. For a refusal before an agent has one: `app:<app_id>`, or `admin` for the operator. `launch_token_reused` and `app_auth_failed` leave it empty and name the app or client in the detail |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
@@ -804,14 +804,14 @@ Each `AuditEvent`:
 | `deleg_depth` | int | Delegation chain depth (0 = direct) |
 | `deleg_chain_hash` | string | SHA-256 hash of the delegation chain |
 | `bytes_transferred` | int | Bytes transferred (for metered operations) |
-| `hash` | string | SHA-256 hex hash of this event |
+| `hash` | string | SHA-256 hex hash of this event's other fields. See [how it is computed](concepts.md#component-5-immutable-audit-logging) |
 | `prev_hash` | string | SHA-256 hex hash of the previous event |
 
-**Caller-chosen text.** A name, permission, client id, revoke target, delegation target or request path is written as it is when it holds only letters, digits and `. _ - : / * @` and does not end in `:`. Otherwise it is written as a quoted ASCII string with backslash escapes (for example `agent="data reader"`), so that it cannot be read as part of the broker's own words. Treat everything between the quotes as the caller's text. A refused reserved permission (`reserved=`, `reserved permission`) is always quoted. Unprintable characters and invalid UTF-8 in `detail`, `agent_id`, `task_id`, `orch_id` and `resource` are written as escapes. Events saved by earlier versions are not rewritten.
+**Caller-chosen text.** A name, permission, client id, revoke target, delegation target or request path is written as it is when it holds only letters, digits and `. _ - : / * @` and does not end in `:`. Otherwise it is written as a quoted ASCII string with backslash escapes (for example `agent="data reader"`), so that it cannot be read as part of the broker's own words. Treat everything between the quotes as the caller's text. A refused reserved permission (`reserved=`, `reserved permission`) is always quoted. Unprintable characters and invalid UTF-8 in any text field are written as escapes. Events saved by earlier versions are not rewritten.
 
 **Permissions are not hidden.** A list of permissions is stored as written when every entry in it is a well-formed `action:resource:identifier`, even if a permission holds a word such as `secret` or `password`, so the list shows everything that was granted or asked for. Never put a password or key inside a permission: it is readable in the audit log, in the token and in the app record. A list holding anything that is not a well-formed permission (possible only in a refused request) is still masked from the separator after such a word to the end of that list.
 
-The 29 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
+The event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
 | Event Type | Description |
 |---|---|
@@ -829,6 +829,8 @@ The 29 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `token_renewal_failed` | A renewal was refused; the detail gives the owner, the reason and the token that was tried (`jti=…`), outcome `denied`. A renewal can also be refused as `token_auth_failed`, `token_revoked_access` or `key_proof_failed` |
 | `key_proof_failed` | Renew, release or delegate of a token that names a key, or a check of one at `POST /v1/token/validate`, was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word> \| jti=<token ID>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
 | `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
+
+**After an upgrade.** `audit_log_sealed` is written by the broker itself, at the first start on a log that an earlier version wrote. It covers the events before it, so that a later change to one of them can be found. A new log has none. See [the seal](concepts.md#component-5-immutable-audit-logging).
 
 **Following an agent through its renewals.** A `jti` is a token's ID. It is not the token and cannot be used as one. `token_issued` gives the first token's `jti=`. Each `token_renewed` gives the replaced token as `old_jti=` and the new one as `new_jti=`, so every `old_jti` is the `jti` or `new_jti` of an earlier event. `sid=` is the same in all of them. A token handed on by another agent starts at `delegation_created` instead and is never renewed. Renewals saved by versions before this had no `old_jti`. See [the awrit reference](awrit-reference.md#follow-one-agent-through-its-renewals) for the command.
 
