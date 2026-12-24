@@ -8,7 +8,7 @@
 
 | Run | Result | File |
 |---|---|---|
-| Container | 49 of 49 passed | [container.md](container.md) |
+| Container | 58 of 58 passed | [container.md](container.md) |
 | Bare binary | not run yet | |
 
 | Story | What it shows | Persona | Verdict (container) |
@@ -17,7 +17,7 @@
 | T2 | Agents renew and get the same answers as before | Agents, outside service | PASS |
 | T3 | The operator gets from sign-up to the newest token, for each agent | Operator | PASS |
 | T4 | Serial numbers noted by the outside service are traced to the right agent | Outside service, operator | PASS |
-| T5 | Six kinds of refused renewal each name the token that was tried | Operator | PASS |
+| T5 | Seven kinds of refused renewal each name the token that was tried, also when a name holds "secret" | Operator | PASS |
 | T6 | A made-up serial number is not repeated in the log | Operator | PASS |
 | T7 | The history is unbroken after a restart | Agent, operator | PASS |
 | T8 | No token can be found in the log | Operator | PASS |
