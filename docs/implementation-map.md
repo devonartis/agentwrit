@@ -249,9 +249,13 @@ Recording an event:
     1. Create AuditEvent with all fields (type, agent_id, task_id, orch_id, detail, outcome, resource, etc.)
     2. PII sanitization: redact values matching "secret", "password", "token_value", "private_key" (lists of well-formed permissions are kept whole); escape unprintable characters
        (caller-chosen values arrive already formatted by audit.Value / audit.Values)
-    3. Compute SHA-256 hash: H(prev_hash || event_type || agent_id || timestamp || detail)
-    4. Link to previous event's hash (chain integrity)
+    3. Link to previous event's hash (prev_hash)
+    4. Compute SHA-256 over every field, each with its name and length: internal/audit/hash.go:computeHash()
     5. Persist to SQLite via store.SaveAuditEvent()
+
+Sealing events saved by an earlier version (at startup, before serving):
+  → internal/audit/check.go:SealOldEntries()
+    Records one audit_log_sealed event if old events are not covered by one yet
 
 Querying events:
   → internal/handler/audit_hdl.go:ServeHTTP()
@@ -260,7 +264,7 @@ Querying events:
     ← Returns paginated AuditEvent array
 ```
 
-### 29 Event Types
+### Event Types
 
 | Category | Events |
 |----------|--------|
@@ -273,19 +277,21 @@ Querying events:
 | Resource access | `resource_accessed` |
 | App lifecycle | `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited` |
 | Config | `scopes_ceiling_updated` |
+| The log itself | `audit_log_sealed` |
 
 ### Key Files
 
 | File | What it does |
 |------|-------------|
-| `internal/audit/audit_log.go:199` | `Record()` — append event with hash chain |
-| `internal/audit/audit_log.go:39-70` | 29 event type constants |
-| `internal/audit/audit_log.go:75` | `AuditEvent` struct — 14 fields including hash chain |
+| `internal/audit/audit_log.go` | `Record()` — append event with hash chain |
+| `internal/audit/audit_log.go` | Event type constants and the `AuditEvent` struct |
+| `internal/audit/hash.go` | The hash rule for new events, and the old one for checking saved events |
+| `internal/audit/check.go` | Walk of the saved log and the seal over older events |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
 
 ### Tamper Evidence
 
-Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning.
+Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning. Not detectable from the log alone: someone with write access to the database file who recomputes every later hash, or who cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-immutable-audit-logging).
 
 ---
 

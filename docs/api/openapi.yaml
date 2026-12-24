@@ -1118,7 +1118,7 @@ components:
                 description: Bytes transferred (for metered operations)
               hash:
                 type: string
-                description: SHA-256 hex hash of this event
+                description: SHA-256 hex hash of this event's other fields. docs/concepts.md says how it is computed.
               prev_hash:
                 type: string
                 description: SHA-256 hex hash of the previous event

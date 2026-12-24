@@ -17,6 +17,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Each refusal leaves one audit entry with the app, the agent, the token's ID, what was asked for and the limit: `token_renewal_failed` for a renewal, `delegation_attenuation_violation` for a hand-off. `awrit audit events` finds it by the agent and by `--agent-id app:<app-id>`.
 - Agent tokens issued before the `app_id` claim name no app, so their renewal is not checked. They end at their session end at the latest.
 
+### Security — an audit event's hash covers each field separately, and older events are sealed (2026-12-23)
+
+- **If you recompute audit hashes yourself, add the new rule.** New events are hashed as one `name:length:value` line for each field, sorted by name, so an event can be read in only one way. Before this, the fields were joined with `|`, a character that values may contain. The exact text, an example to test with and the old rule are in `docs/concepts.md`, Component 5.
+- Events already saved are not changed and keep their old hash. Events do not say which rule they use: try the new one, then the old one.
+- **One new event after upgrading.** At its first start on a log from an earlier version the broker writes `audit_log_sealed`, which holds a hash over everything before it. Check it along with the older events: their own hashes are not enough. A new database gets no such event, and a second start adds none.
+- The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
+- Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
+- **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
+- **Going back to an older broker works, except to v1.0.0 on a log with gaps.** The older broker writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
+- **v1.0.0 on a log with gaps:** it numbers new events by counting the saved ones. Some then get numbers in front of the seal, so the seal stops fitting on a log nobody touched, and events whose number is already taken are not saved. The next upgrade adds a new seal that fits, and the one that does not fit stays in the log. `docs/concepts.md` says how to tell this from a change.
+- `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.
+
 ### Security — the audit log shows the whole hand-off (2026-12-23)
 
 - A `delegation_created` event now also says how long access was asked for (`requested_ttl=`), how long was given (`ttl=`), and the task of the giver and of the receiver (`giver_task=`, `receiver_task=`). Before this, only the caller saw that a request had been shortened.
