@@ -56,7 +56,7 @@ func renewCopies(tkn *token.TknSvc, tok string, n int) []error {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, errs[i] = tkn.Renew(tok)
+			_, errs[i] = tkn.Renew(tok, 0)
 		}()
 	}
 	close(start)
@@ -162,7 +162,7 @@ func TestRenew_OperatorCancelDuringRenewalWins(t *testing.T) {
 			}))
 			resp := issue(t, tkn)
 			done := make(chan error, 1)
-			go func() { _, err := tkn.Renew(resp.AccessToken); done <- err }()
+			go func() { _, err := tkn.Renew(resp.AccessToken, 0); done <- err }()
 			<-started
 			if _, err := revs.Revoke("token", resp.Claims.Jti); err != nil {
 				t.Fatal(err)
