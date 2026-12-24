@@ -1,12 +1,12 @@
 # One meaning for every audit entry, and a seal over the older ones: live test, container mode
 
 **Who:** an operator who upgrades, an application and its agents, and an auditor with a program of their own.  
-**What:** two earlier versions write a log, the operator upgrades, goes back and upgrades again. The auditor recomputes every entry's fingerprint from what the broker returns. At the end an older entry is changed in the database file.  
+**What:** two earlier versions write a log, the operator upgrades, goes back and upgrades again. The auditor recomputes every entry's fingerprint from what the broker returns. Then an older entry is changed in the database file. At the end the operator goes back to v1.0.0 on a log with gaps.  
 **Why:** the log is what people rely on after an incident. If an entry could be made to read differently without anyone noticing, the wrong person could be blamed, or nobody.  
 **How to run:** `uv run --no-project tests/audit-hash-fields/live.py container`  
-**Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. Every row PASS.  
+**Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. A seal that no longer fits is replaced by a new one and stays visible. Every row PASS.  
 In the tables, 200 is the broker's code for yes. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 20:04 at commit b4197e7. Earlier versions: v1.0.0, last release (739eae6).
+Run 2026-12-23 20:21 at commit afd2428. Earlier versions: v1.0.0, last release (739eae6).
 
 ## H1 [PRECONDITION]: a new database
 
@@ -44,7 +44,7 @@ Run 2026-12-23 20:04 at commit b4197e7. Earlier versions: v1.0.0, last release (
 The seal as it was saved:
 
 ```
-evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=0b6b103a26113a72c325e42ba4f54a020adc4b230999c3dcfe3de7918772faa6
+evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=d19f6b119ba72dc0c92918cfdb4dec639eac0b9783df25939cbff5311b3e5a9f
 ```
 
 ## H3 [ACCEPTANCE]: work after the upgrade
@@ -87,6 +87,26 @@ evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=0b6b103a2
 | its own old fingerprint still fits | True | True | PASS |
 | auditor: problems | ['seal 1 does not fit', 'seal 2 does not fit'] | ['seal 1 does not fit', 'seal 2 does not fit'] | PASS |
 | the app and its agents still work | [200, 200, 200, 200] | [200, 200, 200, 200] | PASS |
-| no new seal covers it up | 2 | 2 | PASS |
+| a new seal was added, because the old entries had none that fits | 3 | 3 | PASS |
+| this version starts again | True | True | PASS |
+| auditor: the new seal hides nothing, and no other is added | [['seal 1 does not fit', 'seal 2 does not fit'], 3] | [['seal 1 does not fit', 'seal 2 does not fit'], 3] | PASS |
 
-**Result: 35 of 35 passed.**
+## H6 [ACCEPTANCE]: back to v1.0.0 on a log with gaps
+
+**Who:** Operator, an auditor  
+**Why it matters:** v1.0.0 lost entries when a save failed, and numbers new ones by counting. That can put them in front of the seal, which then protects nothing.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| v1.0.0 starts | True | True | PASS |
+| numbers in the file: five were lost in an outage | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16] | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 16] | PASS |
+| this version starts and seals | True | True | PASS |
+| v1.0.0 starts again | True | True | PASS |
+| its two new entries, 13 and 14, stand in front of the seal, 17 | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 16, 17] | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 16, 17] | PASS |
+| this version starts | True | True | PASS |
+| entries added by the start | ['audit_log_sealed'] | ['audit_log_sealed'] | PASS |
+| this version starts once more | True | True | PASS |
+| entries added by that start | 0 | 0 | PASS |
+| auditor: the first seal does not fit, the second one does | [['seal 1 does not fit'], 2] | [['seal 1 does not fit'], 2] | PASS |
+
+**Result: 47 of 47 passed.**

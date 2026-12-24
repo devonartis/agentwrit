@@ -375,7 +375,7 @@ def stories():
     check("the broker starts", True, start(THIS))
     log = events()
     changed = next(e for e in log if e["id"] == victim["id"])
-    check("the entry now reads differently", False, changed == victim)
+    check("the entry now reads differently", True, changed != victim)
     check("its own old fingerprint still fits", True, old_fingerprint(changed) == changed["hash"])
     found = audit(log)
     check("auditor: problems", ["seal 1 does not fit", "seal 2 does not fit"], found["problems"])
