@@ -504,7 +504,7 @@ curl -X POST http://localhost:8080/v1/token/renew \
 
 #### POST /v1/delegate
 
-Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated. The new token names the receiving agent's registered key (`cnf.jkt`), not the giver's: only the receiver can renew, release or hand it on.
+Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated. The new token names the receiving agent's registered key (`cnf.jkt`), not the giver's: only the receiver can release it or hand it on. Nobody can renew it: [renewal](#post-v1tokenrenew) always answers 403 for a delegated token.
 
 **Auth:** `Authorization: DPoP <token>` (validated by `ValMw`) and a [key proof](#key-proof-dpop-header) in the `DPoP` header, checked before the body is read.
 
@@ -683,6 +683,8 @@ If the database was replaced, or restored from before the app was registered, wh
 
 A `chain` cancel stops the tree that starts at the target agent's own access: that agent's own token and every token whose delegation chain starts with it. Other agents' own registration tokens keep working, and so does a token the target was handed by another agent. If the target is in the middle of a chain A → B → C (cancel B), only B's own registration token and what B handed on from it are stopped; what A handed to B, and what B passed to C from that, keep working. To stop those, use `agent`, which covers everything `chain` covers and more.
 
+**A mistyped name also answers 200.** The broker saves a cancel for any `target` and does not check that such a token, agent or task exists. The only name it checks is `app_id`. After a cancel with a wrong name the real agent keeps working, so copy the name from the audit trail and [check that the cancel hit the right agent](common-tasks.md#check-that-a-cancel-hit-the-right-agent). Cancelling something twice also answers 200.
+
 **Auth:** Bearer token with `admin:revoke:*` scope
 
 **Request body:**
@@ -697,11 +699,11 @@ A `chain` cancel stops the tree that starts at the target agent's own access: th
 
 | Field | Type | Description |
 |---|---|---|
-| `revoked` | bool | Always `true` on success |
+| `revoked` | bool | Always `true`: the cancel was saved. It does not say that the target exists |
 | `level` | string | The revocation level applied |
 | `target` | string | The revocation target |
 | `app_id` | string | The app whose task was cancelled (level `task` only) |
-| `count` | int | Number of entries affected |
+| `count` | int | Always `1`: one cancel was saved. It is not a number of tokens |
 
 **Error responses:**
 
