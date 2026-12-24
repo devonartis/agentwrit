@@ -40,6 +40,7 @@ ENV = {**os.environ, "AA_ADMIN_SECRET": SECRET, "AACTL_ADMIN_SECRET": SECRET, "A
 EARLIER = {"v1.0.0": "v1.0.0", "last release": "805ce2c"}
 THIS = "this version"
 OUT, RESULTS, PROC = [], [], None
+VERDICTS = []  # per file checked: did the auditor's own program answer as the script did
 RUNNING = None  # the version last started
 MARK = 0  # lines in the broker log before that start
 
@@ -170,8 +171,7 @@ def sql(*statements):
         compose(THIS, "run", "--rm", "--no-deps", "-T", "--entrypoint", "sqlite3", "broker", "/data/data.db", text)
         return
     db = sqlite3.connect(WORK / "data.db", isolation_level=None)
-    for s in statements:
-        db.execute(s)
+    db.executescript(text)
     db.close()
 
 
@@ -222,9 +222,12 @@ def events(name="audit.json"):
 # ---- the auditor: a folder with the script and the file, nothing else -----
 
 def run_script(*args):
-    """In the auditor's folder, without the operator's settings. Returns the exit code and the output."""
+    """In the auditor's folder, without the operator's settings. Returns the exit code and the output.
+    The auditor's own program, written from the docs, checks the same file."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("AA_", "AACTL_", "DOCKER", "COMPOSE"))}
-    p = subprocess.run(["uv", "run", "--no-project", "check_audit_log.py", *args], cwd=AUDITOR, env=env, capture_output=True, text=True)
+    p, own = (subprocess.run(["uv", "run", "--no-project", program, *args], cwd=AUDITOR, env=env, capture_output=True, text=True)
+              for program in ("check_audit_log.py", "by_the_docs.py"))
+    VERDICTS.append(own.returncode == p.returncode)
     return p.returncode, p.stdout + p.stderr
 
 
@@ -232,7 +235,8 @@ def last_line(output):
     return output.splitlines()[-1].removeprefix("last: ")
 
 
-# The auditor's own program, written from docs/common-tasks.md, "To write your own check".
+# The fingerprints, worked out here from the words in docs/common-tasks.md, "To write your own
+# check". The whole of those steps is internal/audit/testdata/by_the_docs.py.
 
 def step1(event):
     text = "agentwrit-audit-v2\n"
@@ -330,7 +334,7 @@ FAKE_NAME = "evt-000001\n0 problems\nlast: evt-000001=0000\x1b[2J"
 
 
 def changes(log):
-    """Eleven ways to change the file, each on its own: a name and the SQL statement."""
+    """Twelve ways to change the file, each on its own: a name and the SQL."""
     new = [e for e in log if step1(e) == e["hash"]]
     old = [e for e in log if step2(e) == e["hash"]]
     seal = next(e for e in new if e["event_type"] == "audit_log_sealed")
@@ -338,6 +342,13 @@ def changes(log):
     handed_on = next(e for e in new if e.get("deleg_depth"))
     divided = next(e for e in old if "|" in e["detail"])
     first, rest = divided["detail"].split("|", 1)
+    # A seal needs no key, so somebody can add one over a changed last entry.
+    unclear = log[:-1] + [log[-1] | {"detail": "\ufffd"}]
+    seal_id = "evt-{:06d}".format(int(log[-1]["id"].removeprefix("evt-")) + 1)
+    added = {"id": seal_id, "timestamp": log[-1]["timestamp"], "event_type": "audit_log_sealed", "outcome": "success",
+             "detail": "old_entries=0 old_gaps=0 sha256=" + step4(unclear), "prev_hash": log[-1]["hash"]}
+    added["hash"] = step1(added)
+    add_seal = "INSERT INTO audit_events ({}) VALUES ({})".format(", ".join(added), ", ".join(f"'{v}'" for v in added.values()))
     return [
         ("a new entry names another agent", update(victim["id"], agent_id="somebody else")),
         ("a new entry is removed", f"DELETE FROM audit_events WHERE id = '{victim['id']}'"),
@@ -353,12 +364,15 @@ def changes(log):
         ("the last entry is renamed to text that imitates a good result", update(log[-1]["id"], id=FAKE_NAME)),
         ("the last entry gets a number far too high", update(log[-1]["id"], id="evt-999999999999999999")),
         ("the last entry's id is stored as bytes that are not text", f"UPDATE audit_events SET id = X'6576742DFFFE' WHERE id = '{log[-1]['id']}'"),
+        ("the last entry is changed to look like an early one that cannot be read, and a seal is added",
+         update(log[-1]["id"], detail="\ufffd") + "; " + add_seal),
     ]
 
 
 def stories():
     AUDITOR.mkdir()
     shutil.copy("scripts/check_audit_log.py", AUDITOR)
+    shutil.copy("internal/audit/testdata/by_the_docs.py", AUDITOR)
     if MODE == "container":
         compose(THIS, "down", "-v")
 
@@ -411,7 +425,7 @@ def stories():
     check(f"step 3 on the first entry, and on {new['id']}", ["0" * 64, log[log.index(new) - 1]["hash"]], [log[0]["prev_hash"], new["prev_hash"]])
     check(f"step 4 on the seal {log[at]['id']}", log[at]["detail"].split("sha256=")[1], step4(log[:at]))
 
-    table("E4 [ACCEPTANCE]: the database file is changed, in eleven ways", "Somebody with access to the server; the operator; the auditor",
+    table("E4 [ACCEPTANCE]: the database file is changed, in twelve ways", "Somebody with access to the server; the operator; the auditor",
           "A changed record can blame the wrong person, or nobody. The auditor must find it without asking the broker.")
     shown = []
     for name, statement in changes(log):
@@ -516,6 +530,7 @@ def stories():
     shown = []
     for name, args in [("a filtered search", ["--event-type", "agent_registered", "--json"]),
                        ("a filtered search that finds old entries", ["--event-type", "token_auth_failed", "--until", log[at]["timestamp"], "--json"]),
+                       ("a filtered search that finds nothing", ["--outcome", "nothing-has-this", "--json"]),
                        ("the first page of a longer log", ["--limit", "50", "--json"]),
                        ("the table for people, not the JSON", ["--limit", "5"])]:
         with open(AUDITOR / "wrong.json", "wb") as f:
@@ -544,6 +559,12 @@ def stories():
     handed_over("a new entry changed so that it looks like an early one that cannot be read, and a seal added", changed + [late_seal], 1)
     handed_over("the same, checked with `--seen` and the kept line", changed + [late_seal], 1, "--seen", seen)
 
+    kept_changed = log[:-1] + [log[-1] | {"detail": "\ufffd"}]
+    late_seal = late_seal | {"detail": "old_entries=0 old_gaps=0 sha256=" + step4(kept_changed)}
+    late_seal["hash"] = step1(late_seal)
+    handed_over("the kept entry itself changed in the same way, checked with `--seen`", kept_changed + [late_seal], 2, "--seen", seen)
+    check("the script says what that means: the file was changed", True, "the file was changed" in shown[-1])
+
     hidden = [dict(e) for e in log]
     e = hidden[at_entry]
     agent, detail = e.pop("agent_id"), e.pop("detail")
@@ -562,6 +583,10 @@ def stories():
     handed_over("nothing changed, checked with `--seen` and the kept line", log, 0, "--seen", seen)
     handed_over("nothing changed, but the kept line is the broker's from before it wrote the seal", log, 2, "--seen", before_seal)
     show("\n\n".join(s for s in shown if "\n" in s.rstrip()))
+
+    table("E3 [ACCEPTANCE], continued: the whole of the written steps, on every file above", "The auditor, with a program of their own",
+          "If the words in the docs let through what our script finds, an auditor who follows them is misled.")
+    check(f"of {len(VERDICTS)} checks, those where the auditor's program and the script answered differently", 0, VERDICTS.count(False))
 
 
 def main():
