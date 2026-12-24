@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Docs — the Python SDK and demos are back (2026-12-24)
+
+- The README and `docs/` point to the Python SDK again (`agentwrit` 0.4.0, built for key-bound tokens) and to its two demos, and no longer call them on hold.
+- `docs/python-sdk.md` is now a short page: install, one example, and links to the SDK's own guides, in place of the 0.3.0 reference.
+
 ### Security — somebody outside can check the audit log (2026-12-24)
 
 - **The recipe in the docs was wrong.** Anyone who followed it got a mismatch on a log nobody had changed, and the Python example stopped with an error at the first event. If you built a check from `docs/common-tasks.md`, replace it.
