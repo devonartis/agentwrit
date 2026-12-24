@@ -57,3 +57,29 @@ RESULT: all 5 checks matched
 ## Verdict
 
 PASS in both modes: the whole audit log exported, zero matches for any pass or secret used.
+
+## container mode (2026-12-24T00:44Z, commit a2be1d3)
+
+```
+events exported: 162 of 162
+secrets searched for: 30
+matching lines: 0
+$ rt_client scan $RT_WORK/audit.json
+== Scan for secrets  [security reviewer]
+   answer:  full tokens found: 0, proofs found: 0, private keys found: 0
+   note:    known values: 14 tokens, 5 proofs, 5 private keys (from 1 ledger(s))
+   note:    files scanned: 1
+   note:    app client secret found: 0
+   check:   full tokens found: expected 0, got 0: MATCH
+   check:   proofs found: expected 0, got 0: MATCH
+   check:   private keys found: expected 0, got 0: MATCH
+   check:   app client secret found: expected 0, got 0: MATCH
+   check:   files scanned more than 0: expected yes, got yes: MATCH
+
+RESULT: all 5 checks matched
+[exit 0]
+```
+
+## Verdict, container run at a2be1d3
+
+PASS: the whole audit log exported (162 events), zero matches for any pass or secret used.
