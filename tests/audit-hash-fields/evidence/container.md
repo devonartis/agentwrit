@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/audit-hash-fields/live.py container`  
 **Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. A seal that no longer fits is replaced by a new one and stays visible. Every row PASS.  
 In the tables, 200 is the broker's code for yes. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 20:51 at commit 967cf8a. Earlier versions: v1.0.0, last release (739eae6).
+Run 2026-12-23 21:03 at commit 687060f. Earlier versions: v1.0.0, last release (739eae6).
 
 ## H1 [PRECONDITION]: a new database
 
@@ -44,7 +44,7 @@ Run 2026-12-23 20:51 at commit 967cf8a. Earlier versions: v1.0.0, last release (
 The seal as it was saved:
 
 ```
-evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=cc25573cea98d8f0e392d204505bc4908966df3c7ac67b1acc82a9c08c338e64
+evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=3489675b4c98967e82c44c95827fb57dd5d6a93ba72d92b32bbef5c726a0d077
 ```
 
 ## H3 [ACCEPTANCE]: work after the upgrade
