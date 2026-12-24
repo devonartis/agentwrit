@@ -11,8 +11,6 @@
 | Container | 47 of 47 passed | [container.md](container.md) |
 | Bare binary | not run yet | |
 
-After the run, the `|` signs inside one long table row of `container.md` were escaped so that the table displays correctly. Nothing else in it was changed.
-
 | Story | What it shows | Persona | Verdict (container) |
 |---|---|---|---|
 | A1 | Both apps, their agents and the outside service work before the change | Operator, apps, agents, outside service | PASS |
