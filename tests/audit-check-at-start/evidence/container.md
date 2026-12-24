@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/audit-check-at-start/live.py container`  
 **Expected:** the broker always starts and agents keep working. After a change it says so every time: in health, in a metric, in its log and in a new entry. On a log nobody touched it stays quiet. The last story shows what it cannot find, and how an auditor finds it. Every row PASS.  
 In the tables, 200 is the broker's code for yes. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 20:35 at commit 19eeb3f.
+Run 2026-12-23 20:47 at commit 169953c.
 
 ## K1 [PRECONDITION]: a new database
 
@@ -26,9 +26,9 @@ Run 2026-12-23 20:35 at commit 19eeb3f.
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| the log line at the stop names the last entry in the file | ('10', 'evt-000010', '4fdd700a4cbb912e3c451745557d2fa9d7990da38f42efae6287c861554b6065') | ('10', 'evt-000010', '4fdd700a4cbb912e3c451745557d2fa9d7990da38f42efae6287c861554b6065') | PASS |
+| the log line at the stop names the last entry in the file | ('10', 'evt-000010', 'b1b31b3181e86641c31b1a3d7e80a3cc4603714cd0445523de127c7d18b7d455') | ('10', 'evt-000010', 'b1b31b3181e86641c31b1a3d7e80a3cc4603714cd0445523de127c7d18b7d455') | PASS |
 | the broker starts | True | True | PASS |
-| the log line at the start names the same | ('10', 'evt-000010', '4fdd700a4cbb912e3c451745557d2fa9d7990da38f42efae6287c861554b6065') | ('10', 'evt-000010', '4fdd700a4cbb912e3c451745557d2fa9d7990da38f42efae6287c861554b6065') | PASS |
+| the log line at the start names the same | ('10', 'evt-000010', 'b1b31b3181e86641c31b1a3d7e80a3cc4603714cd0445523de127c7d18b7d455') | ('10', 'evt-000010', 'b1b31b3181e86641c31b1a3d7e80a3cc4603714cd0445523de127c7d18b7d455') | PASS |
 | monitoring: health, problems, metric | (200, 'ok', 0, 0) | (200, 'ok', 0, 0) | PASS |
 | log lines about a problem or a gap | 0 | 0 | PASS |
 | entries added by the start | 0 | 0 | PASS |
@@ -212,6 +212,9 @@ Run 2026-12-23 20:35 at commit 19eeb3f.
 | monitoring: health, problems | ('degraded', 1) | ('degraded', 1) | PASS |
 | the log line names a seal and v1.0.0 | [1, True, True] | [1, True, True] | PASS |
 | the statement in the docs finds the entry v1.0.0 wrote after the seal | ['evt-000013'] | ['evt-000013'] | PASS |
+| without that entry the seal fits: no sealed entry was changed or removed | True | True | PASS |
+| the same check when a sealed entry was changed | False | False | PASS |
+| the same check when a sealed entry was removed | False | False | PASS |
 | after starting a new log as the docs say, the broker starts | True | True | PASS |
 | monitoring: health, problems, metric | (200, 'ok', 0, 0) | (200, 'ok', 0, 0) | PASS |
 | the app is still registered, and its agents work | [200, 200, 200, 200] | [200, 200, 200, 200] | PASS |
@@ -227,20 +230,22 @@ Run 2026-12-23 20:35 at commit 19eeb3f.
 | auditor: the kept entry still has the kept fingerprint | False | False | PASS |
 | the last entry cut off: health | ok | ok | PASS |
 | auditor: the kept entry still has the kept fingerprint | False | False | PASS |
+| an entry added at the end: health | ok | ok | PASS |
+| auditor: the line at this start names the entry the line at the last stop named | False | False | PASS |
 
 ## What the broker log said
 
 ```
-old gaps: [AA:audit:WARN] 2026-12-24T01:35:48Z | check | the part of the audit log an earlier version wrote has gaps; those versions could leave one when a save failed, so they are not counted as problems | old_gaps=2
-a new entry names another agent: [AA:audit:FAIL] 2026-12-24T01:35:50Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=0, bad_seals=0, first=evt-000016
-a new entry is removed: [AA:audit:FAIL] 2026-12-24T01:35:53Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=1, bad_seals=0, first=evt-000017
-a new entry is changed and given a fingerprint of the old kind: [AA:audit:FAIL] 2026-12-24T01:35:56Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=1, bad_seals=0, first=evt-000017
-an old entry is removed: [AA:audit:FAIL] 2026-12-24T01:35:59Z | check | the saved audit log does not check out: a seal does not fit the entries before it. Either they were changed, or this broker went back to v1.0.0 for a while on a log with gaps: then there are entries with ids below the seal's and later times. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=0, bad_seals=1, first=evt-000013
-the seal is removed: [AA:audit:FAIL] 2026-12-24T01:36:02Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=1, bad_seals=0, first=evt-000014
-a time is replaced by a word: [AA:audit:FAIL] 2026-12-24T01:36:05Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=0, bad_seals=0, first=evt-000016
-a number is replaced by a word: [AA:audit:FAIL] 2026-12-24T01:36:08Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=0, bad_seals=0, first=evt-000021
-the last entry gets another name: [AA:audit:FAIL] 2026-12-24T01:36:12Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=1, bad_seals=1, first="the last entry" evt-000013
-back to v1.0.0: [AA:audit:FAIL] 2026-12-24T01:36:23Z | check | the saved audit log does not check out: a seal does not fit the entries before it. Either they were changed, or this broker went back to v1.0.0 for a while on a log with gaps: then there are entries with ids below the seal's and later times. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=0, bad_seals=1, first=evt-000017
+old gaps: [AA:audit:WARN] 2026-12-24T01:47:57Z | check | the part of the audit log an earlier version wrote has gaps; those versions could leave one when a save failed, so they are not counted as problems | old_gaps=2
+a new entry names another agent: [AA:audit:FAIL] 2026-12-24T01:47:58Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=0, bad_seals=0, first=evt-000016
+a new entry is removed: [AA:audit:FAIL] 2026-12-24T01:48:02Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=1, bad_seals=0, first=evt-000017
+a new entry is changed and given a fingerprint of the old kind: [AA:audit:FAIL] 2026-12-24T01:48:05Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=1, bad_seals=0, first=evt-000017
+an old entry is removed: [AA:audit:FAIL] 2026-12-24T01:48:08Z | check | the saved audit log does not check out: a seal does not fit the entries before it. Either entries were changed, removed or added, or this broker went back to v1.0.0 for a while on a log with gaps and wrote in front of the seal. The broker keeps serving. Keep the database file as evidence; docs/troubleshooting.md says how to check the sealed entries | changed=0, missing=0, bad_seals=1, first=evt-000013
+the seal is removed: [AA:audit:FAIL] 2026-12-24T01:48:11Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=0, missing=1, bad_seals=0, first=evt-000014
+a time is replaced by a word: [AA:audit:FAIL] 2026-12-24T01:48:14Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=0, bad_seals=0, first=evt-000016
+a number is replaced by a word: [AA:audit:FAIL] 2026-12-24T01:48:17Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=0, bad_seals=0, first=evt-000021
+the last entry gets another name: [AA:audit:FAIL] 2026-12-24T01:48:21Z | check | the saved audit log does not check out: entries were changed or removed. The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md | changed=1, missing=1, bad_seals=1, first="the last entry" evt-000013
+back to v1.0.0: [AA:audit:FAIL] 2026-12-24T01:48:29Z | check | the saved audit log does not check out: a seal does not fit the entries before it. Either entries were changed, removed or added, or this broker went back to v1.0.0 for a while on a log with gaps and wrote in front of the seal. The broker keeps serving. Keep the database file as evidence; docs/troubleshooting.md says how to check the sealed entries | changed=0, missing=0, bad_seals=1, first=evt-000017
 ```
 
-**Result: 116 of 116 passed.**
+**Result: 121 of 121 passed.**
