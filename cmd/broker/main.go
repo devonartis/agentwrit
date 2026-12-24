@@ -127,6 +127,8 @@ func main() {
 	} else {
 		auditLog = audit.NewAuditLog(sqlStore)
 	}
+	// Before anything else can add an entry.
+	auditLog.SealOldEntries()
 	tknSvc := token.NewTknSvc(privKey, pubKey, c)
 	revSvc := revoke.NewRevSvc(sqlStore)
 	tknSvc.SetRevoker(revSvc)

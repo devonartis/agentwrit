@@ -7,7 +7,8 @@
 // increasing ID, timestamped in UTC, sanitized for sensitive keywords
 // (secret, password, private_key, token_value), and linked to the
 // previous event via a SHA-256 hash chain. The genesis event's PrevHash
-// is 64 zero characters.
+// is 64 zero characters. Entries saved by earlier releases used another hash
+// rule; see [AuditLog.SealOldEntries].
 //
 // Events can be queried by agent, task, event type, and time range using
 // [AuditLog.Query] with pagination support (offset + limit).
@@ -21,8 +22,6 @@ package audit
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strconv"
 	"strings"
@@ -65,6 +64,9 @@ const (
 	EventAppUpdated       = "app_updated"
 	EventAppDeregistered  = "app_deregistered"
 	EventAppRateLimited   = "app_rate_limited"
+
+	// EventLogSealed is written by the broker itself, see AuditLog.SealOldEntries.
+	EventLogSealed = "audit_log_sealed"
 )
 
 // AuditEvent is a single immutable entry in the audit trail. The Hash
@@ -156,7 +158,7 @@ const saveBatch = 100
 func NewAuditLog(store AuditStore) *AuditLog {
 	return &AuditLog{
 		events:   make([]AuditEvent, 0),
-		prevHash: "0000000000000000000000000000000000000000000000000000000000000000",
+		prevHash: genesisHash,
 		store:    store,
 	}
 }
@@ -183,7 +185,7 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 			al.counter = n
 		}
 	} else {
-		al.prevHash = "0000000000000000000000000000000000000000000000000000000000000000"
+		al.prevHash = genesisHash
 	}
 	return al
 }
@@ -192,12 +194,15 @@ func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 // automatically sanitized to redact known sensitive keywords. Caller-chosen
 // values in detail must already be formatted with [Value] or [Values];
 // unprintable characters in any text field are escaped here. The event's
-// Hash is computed as SHA-256(prevHash | id | timestamp | fields) to
-// maintain chain integrity.
+// Hash covers every other field, including the hash of the entry before it.
 func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opts ...RecordOption) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.record(eventType, agentID, taskID, orchID, detail, opts...)
+}
 
+// record is Record for a caller that holds mu.
+func (a *AuditLog) record(eventType, agentID, taskID, orchID, detail string, opts ...RecordOption) {
 	a.counter++
 	sanitized := sanitizePII(detail)
 
@@ -219,11 +224,11 @@ func (a *AuditLog) Record(eventType, agentID, taskID, orchID, detail string, opt
 
 	// Before hashing, so what is saved is what the hash covers. Saved entries
 	// from earlier versions are loaded as they are and never rewritten.
-	for _, f := range []*string{&evt.AgentID, &evt.TaskID, &evt.OrchID, &evt.Detail, &evt.Resource} {
+	for _, f := range []*string{&evt.EventType, &evt.AgentID, &evt.TaskID, &evt.OrchID, &evt.Detail,
+		&evt.Resource, &evt.Outcome, &evt.DelegChainHash} {
 		*f = printable(*f)
 	}
 
-	// Hash chain: H(prev_hash + event_data)
 	evt.Hash = computeHash(evt)
 	a.prevHash = evt.Hash
 	a.events = append(a.events, evt)
@@ -366,13 +371,4 @@ func (a *AuditLog) Events() []AuditEvent {
 	result := make([]AuditEvent, len(a.events))
 	copy(result, a.events)
 	return result
-}
-
-func computeHash(evt AuditEvent) string {
-	data := fmt.Sprintf("%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%d|%s|%d",
-		evt.PrevHash, evt.ID, evt.Timestamp.Format(time.RFC3339Nano),
-		evt.EventType, evt.AgentID, evt.TaskID, evt.OrchID, evt.Detail,
-		evt.Resource, evt.Outcome, evt.DelegDepth, evt.DelegChainHash, evt.BytesTransferred)
-	h := sha256.Sum256([]byte(data))
-	return hex.EncodeToString(h[:])
 }

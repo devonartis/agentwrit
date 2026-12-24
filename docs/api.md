@@ -787,7 +787,7 @@ Each `AuditEvent`:
 |---|---|---|
 | `id` | string | Sequential ID (`evt-000001`) |
 | `timestamp` | string | RFC3339 timestamp |
-| `event_type` | string | One of 27 event types |
+| `event_type` | string | What happened. All event types are listed in [Concepts](concepts.md#component-5-immutable-audit-logging) |
 | `agent_id` | string | Agent SPIFFE ID (if applicable) |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
@@ -797,14 +797,14 @@ Each `AuditEvent`:
 | `deleg_depth` | int | Delegation chain depth (0 = direct) |
 | `deleg_chain_hash` | string | SHA-256 hash of the delegation chain |
 | `bytes_transferred` | int | Bytes transferred (for metered operations) |
-| `hash` | string | SHA-256 hex hash of this event |
+| `hash` | string | SHA-256 hex hash of this event's other fields. See [how it is computed](concepts.md#component-5-immutable-audit-logging) |
 | `prev_hash` | string | SHA-256 hex hash of the previous event |
 
-**Caller-chosen text.** A name, permission, client id, revoke target, delegation target or request path is written as it is when it holds only letters, digits and `. _ - : / * @` and does not end in `:`. Otherwise it is written as a quoted ASCII string with backslash escapes (for example `agent="data reader"`), so that it cannot be read as part of the broker's own words. Treat everything between the quotes as the caller's text. A refused reserved permission (`reserved=`, `reserved permission`) is always quoted. Unprintable characters and invalid UTF-8 in `detail`, `agent_id`, `task_id`, `orch_id` and `resource` are written as escapes. Events saved by earlier versions are not rewritten.
+**Caller-chosen text.** A name, permission, client id, revoke target, delegation target or request path is written as it is when it holds only letters, digits and `. _ - : / * @` and does not end in `:`. Otherwise it is written as a quoted ASCII string with backslash escapes (for example `agent="data reader"`), so that it cannot be read as part of the broker's own words. Treat everything between the quotes as the caller's text. A refused reserved permission (`reserved=`, `reserved permission`) is always quoted. Unprintable characters and invalid UTF-8 in any text field are written as escapes. Events saved by earlier versions are not rewritten.
 
 **Permissions are not hidden.** A list of permissions is stored as written when every entry in it is a well-formed `action:resource:identifier`, even if a permission holds a word such as `secret` or `password`, so the list shows everything that was granted or asked for. Never put a password or key inside a permission: it is readable in the audit log, in the token and in the app record. A list holding anything that is not a well-formed permission (possible only in a refused request) is still masked from the separator after such a word to the end of that list.
 
-The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
+The event types span the lifecycle events (`admin_auth`, `agent_registered`, `token_issued`, `token_revoked`, `token_renewed`, `delegation_created`, etc.), the app-management events (`app_registered`, `app_authenticated`, `app_updated`, …), and the enforcement audit events below:
 
 | Event Type | Description |
 |---|---|
@@ -815,6 +815,8 @@ The 27 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `token_released` | Agent voluntarily surrendered its credential |
 | `key_proof_failed` | Renew, release or delegate of a token that names a key was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
 | `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
+
+**After an upgrade.** `audit_log_sealed` is written by the broker itself, at the first start on a log that an earlier version wrote. It covers the events before it, so that a later change to one of them can be found. A new log has none. See [the seal](concepts.md#component-5-immutable-audit-logging).
 
 **Error responses:**
 

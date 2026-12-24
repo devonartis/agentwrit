@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — an audit event's hash covers each field separately, and older events are sealed (2026-12-23)
+
+- **If you recompute audit hashes yourself, add the new rule.** New events are hashed as one `name:length:value` line for each field, sorted by name, so an event can be read in only one way. Before this, the fields were joined with `|`, a character that values may contain. The exact text, an example to test with and the old rule are in `docs/concepts.md`, Component 5.
+- Events already saved are not changed and keep their old hash. Events do not say which rule they use: try the new one, then the old one.
+- **One new event after upgrading.** At its first start on a log from an earlier version the broker writes `audit_log_sealed`, which holds a hash over everything before it. Check it along with the older events: their own hashes are not enough. A new database gets no such event, and a second start adds none.
+- The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
+- Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
+- **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
+- **Going back to an older broker works.** It writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
+
 ### Security — cancelling a task names the app (2026-12-23)
 
 - **Breaking for operators: a `task` revocation must name the app.** Use `awrit revoke --level task --app <app-id> --target <task>`, or add `app_id` to `POST /v1/revoke`. Without it the answer is 400 and nothing is cancelled, so update scripts and runbooks before you need them. `awrit app list` shows the IDs.
