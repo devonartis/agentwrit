@@ -4,9 +4,9 @@
 **What:** three versions of the broker write one log. The operator exports it and the auditor checks the file. Then somebody changes the database file in different ways, and the auditor checks again.  
 **Why:** before this, our own instructions gave the wrong answer: an honest log looked forged. After a few false alarms nobody looks any more, and a real forgery passes.  
 **How to run:** `uv run --no-project tests/audit-log-recipe/live.py container`  
-**Expected:** no problems on every honest log. Every change is found: eleven by the script alone, two more with the line the auditor kept. A file that is not a whole log is refused, not judged. Every row PASS.  
+**Expected:** no problems on every honest log. Every change is found: by the script alone, or with the line the auditor kept where the docs say that it is needed. A file that is not a whole log is refused, not judged. Every row PASS.  
 In the tables, 200 is the broker's code for yes. The script exits with 0 for no problems, 1 for problems, 2 for a file it cannot check. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 21:25 at commit c7fea04. Earlier versions: v1.0.0, last release (805ce2c).
+Run 2026-12-24 00:29 at commit ecf5323. Earlier versions: v1.0.0, last release (805ce2c).
 
 ## E1 [PRECONDITION]: a new database
 
@@ -34,13 +34,13 @@ Run 2026-12-23 21:25 at commit c7fea04. Earlier versions: v1.0.0, last release (
 | the file has new and old entries, and one with a byte that is not text | [True, True, 1] | [True, True, 1] | PASS |
 | auditor: the script exits with | 0 | 0 | PASS |
 | auditor: it counts the entries, one old gap and no problems | True | True | PASS |
-| the last id and fingerprint are those in the broker's own log line | evt-000043=85fd550ba11abb230d84c9cc26b73a5f9f270fdbc213ae01d5e680a354917975 | evt-000043=85fd550ba11abb230d84c9cc26b73a5f9f270fdbc213ae01d5e680a354917975 | PASS |
+| the last id and fingerprint are those in the broker's own log line | evt-000043=8210bd435534e0e6b7e1bcb4e43a3140b2773bfeba3404be8f62e1e799a0c81e | evt-000043=8210bd435534e0e6b7e1bcb4e43a3140b2773bfeba3404be8f62e1e799a0c81e | PASS |
 
 ```
 note: evt-000010: entries are missing before it. Early versions could lose some, so this alone proves nothing
 note: evt-000007: holds a byte that is not text, so its own hash cannot be checked. Unchanged since evt-000027
 41 entries, 24 under the old rule, 1 old gaps, 0 problems
-last: evt-000043=85fd550ba11abb230d84c9cc26b73a5f9f270fdbc213ae01d5e680a354917975
+last: evt-000043=8210bd435534e0e6b7e1bcb4e43a3140b2773bfeba3404be8f62e1e799a0c81e
 ```
 
 ## E3 [ACCEPTANCE]: following only the words in the docs
@@ -50,10 +50,10 @@ last: evt-000043=85fd550ba11abb230d84c9cc26b73a5f9f270fdbc213ae01d5e680a35491797
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| step 1 on the new entry evt-000042 | 201ca21f4672ca3c9dab099106e1e4fc0c8a8ef9d721402789b5b01219ee9fa4 | 201ca21f4672ca3c9dab099106e1e4fc0c8a8ef9d721402789b5b01219ee9fa4 | PASS |
-| step 2 on the old entry evt-000026 | f4efe3145f77ea4031443dc02beca4c41816feef71f483863269fc889393bcdd | f4efe3145f77ea4031443dc02beca4c41816feef71f483863269fc889393bcdd | PASS |
-| step 3 on the first entry, and on evt-000042 | ['0000000000000000000000000000000000000000000000000000000000000000', '351c66a7c9f83f867378c143c65f457636f08a7259e55a8f50337efc8e7db1b6'] | ['0000000000000000000000000000000000000000000000000000000000000000', '351c66a7c9f83f867378c143c65f457636f08a7259e55a8f50337efc8e7db1b6'] | PASS |
-| step 4 on the seal evt-000027 | 4a87e33b609324bf1bb41c99bdcc540f38cb53ea1f52a6cb5d56025b93bf1df1 | 4a87e33b609324bf1bb41c99bdcc540f38cb53ea1f52a6cb5d56025b93bf1df1 | PASS |
+| step 1 on the new entry evt-000042 | d9372432e9abd52690c32817383728a89ac95b6aaa588d53815df927256234a1 | d9372432e9abd52690c32817383728a89ac95b6aaa588d53815df927256234a1 | PASS |
+| step 2 on the old entry evt-000026 | 49615fb33b82f88e0eada3277b7575ff4f9b77381b3350c9270f6f413c1d4ba8 | 49615fb33b82f88e0eada3277b7575ff4f9b77381b3350c9270f6f413c1d4ba8 | PASS |
+| step 3 on the first entry, and on evt-000042 | ['0000000000000000000000000000000000000000000000000000000000000000', '03c91fc61bb68c83788e5cb72ffe0da77eb81d6637e518897457b0d7e19cc8bc'] | ['0000000000000000000000000000000000000000000000000000000000000000', '03c91fc61bb68c83788e5cb72ffe0da77eb81d6637e518897457b0d7e19cc8bc'] | PASS |
+| step 4 on the seal evt-000027 | 299bdc68f6a9f2d6b6edf2e5fdecffec69dcdd7e0535eb5bbf1adf46bcca4fe8 | 299bdc68f6a9f2d6b6edf2e5fdecffec69dcdd7e0535eb5bbf1adf46bcca4fe8 | PASS |
 
 ## E4 [ACCEPTANCE]: the database file is changed, in eleven ways
 
@@ -99,12 +99,15 @@ PROBLEM: evt-000038: does not follow the entry before it. One was removed, chang
 
 # an old entry is removed
 PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
+PROBLEM: evt-000007: its own hash does not fit, and there is no seal for it before evt-000028. Treat it as changed
 
 # an old entry is divided differently, its fingerprint still fits
 PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
+PROBLEM: evt-000007: its own hash does not fit, and there is no seal for it before evt-000028. Treat it as changed
 
 # the seal is removed
 PROBLEM: evt-000028: does not follow the entry before it. One was removed, changed or replaced, or this file is a filtered search
+PROBLEM: evt-000007: its own hash does not fit, and there is no seal for it before evt-000028. Treat it as changed
 
 # a time is replaced by a word
 PROBLEM: evt-000037: changed after it was written
@@ -116,15 +119,18 @@ PROBLEM: evt-000042: changed after it was written
 PROBLEM: "evt-000001\n0 problems\nlast: evt-000001=0000\u001b[2J": changed after it was written
 PROBLEM: "evt-000001\n0 problems\nlast: evt-000001=0000\u001b[2J": does not follow the entry before it. One was removed, changed or replaced, or this file is a filtered search
 PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
+PROBLEM: evt-000007: its own hash does not fit, and there is no seal for it before evt-000028. Treat it as changed
 
 # the last entry gets a number far too high
 PROBLEM: evt-999999999999999999: changed after it was written
 PROBLEM: evt-999999999999999999: does not follow the entry before it. One was removed, changed or replaced, or this file is a filtered search
 PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
+PROBLEM: evt-000007: its own hash does not fit, and there is no seal for it before evt-000028. Treat it as changed
 
 # the last entry's id is stored as bytes that are not text
 PROBLEM: evt-000027: this seal does not fit the entries before it. One was changed, removed or added, or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md
-PROBLEM: evt-000043: here the broker reported more changed entries than this file shows. One that holds a byte that is not text was changed
+PROBLEM: "evt-\ufffd\ufffd": its own hash does not fit, and there is no seal for it before evt-000028. Treat it as changed
+PROBLEM: evt-000007: its own hash does not fit, and there is no seal for it before evt-000028. Treat it as changed
 ```
 
 ## E5 [ACCEPTANCE]: what only an earlier result can show
@@ -163,11 +169,11 @@ PROBLEM: evt-000043: you saw this entry before, and it has another hash now. The
 | auditor: the script exits with; also with the line kept in E2 | [0, 0] | [0, 0] | PASS |
 
 ```
-Exported 2585 events
+Exported 2472 events
 note: evt-000010: entries are missing before it. Early versions could lose some, so this alone proves nothing
 note: evt-000007: holds a byte that is not text, so its own hash cannot be checked. Unchanged since evt-000027
-2585 entries, 24 under the old rule, 1 old gaps, 0 problems
-last: evt-002587=110ed02f3611ae28f27144ef2b0a5ecf3129451b3c8d29978d7c22961c85e289
+2472 entries, 24 under the old rule, 1 old gaps, 0 problems
+last: evt-002474=d666bdb702d243cea07681056f8ca0c74636734bcfdc02fe7b93a0210d4d8bb7
 ```
 
 ## E7 [ACCEPTANCE]: the connection breaks in the middle
@@ -206,10 +212,47 @@ CANNOT CHECK: most entries do not follow the one before them. Either this is a f
 CANNOT CHECK: 15 entries of an earlier version are not covered by a seal, so a removed one cannot be told from one that version lost. Either this is a filtered search, or the broker has not been upgraded yet
 
 # the first page of a longer log
-CANNOT CHECK: this is only a part of the log: 50 of 2986 entries
+CANNOT CHECK: this is only a part of the log: 50 of 2851 entries
 
 # the table for people, not the JSON
 CANNOT CHECK: this is not a complete JSON file. An export that was interrupted looks like this
 ```
 
-**Result: 58 of 58 passed.**
+## E9 [ACCEPTANCE]: the file is changed after the export
+
+**Who:** Somebody who can change the file on its way; the auditor, who kept the last line of E2  
+**Why it matters:** The broker never sees such a change, so only the auditor can find it.
+
+| Step | Expected | Got | Verdict |
+|---|---|---|---|
+| a new entry changed so that it looks like an early one that cannot be read, and a seal added: the script exits with | 1 | 1 | PASS |
+| the same, checked with `--seen` and the kept line: the script exits with | 1 | 1 | PASS |
+| the agent's name moved into the name of another field: the script exits with | 2 | 2 | PASS |
+| the two entries to remove and the one after them are early ones | True | True | PASS |
+| two early entries removed, and what the seal holds about them moved into another entry's fingerprint: the script exits with | 1 | 1 | PASS |
+| the last three entries left out, as in a search with `--until`: the script exits with | 0 | 0 | PASS |
+| the same, checked with `--seen` and the kept line: the script exits with | 1 | 1 | PASS |
+| nothing changed, checked with `--seen` and the kept line: the script exits with | 0 | 0 | PASS |
+| nothing changed, but the kept line is the broker's from before it wrote the seal: the script exits with | 2 | 2 | PASS |
+
+```
+# a new entry changed so that it looks like an early one that cannot be read, and a seal added
+PROBLEM: evt-000037: its own hash does not fit, and there is no seal for it before evt-000038. Treat it as changed
+
+# the same, checked with `--seen` and the kept line
+PROBLEM: evt-000037: its own hash does not fit, and there is no seal for it before evt-000038. Treat it as changed
+
+# the agent's name moved into the name of another field
+CANNOT CHECK: this is not an exported audit log: an entry has a field name that no broker writes
+
+# two early entries removed, and what the seal holds about them moved into another entry's fingerprint
+PROBLEM: evt-000007: changed after it was written
+
+# the same, checked with `--seen` and the kept line
+PROBLEM: evt-000043: you saw this entry before, and it is not in the log any more. The log was rewritten or cut off
+
+# nothing changed, but the kept line is the broker's from before it wrote the seal
+CANNOT CHECK: 24 entries of an earlier version, up to the one you saw, are covered only by a seal written after it, and that seal could be anybody's. Use a line you kept later: from a check, or from a later start or stop in the broker's log
+```
+
+**Result: 67 of 67 passed.**

@@ -8,7 +8,8 @@
 
 | Run | Result | File |
 |---|---|---|
-| Container | 65 of 65 passed | [container.md](container.md) |
+| Container, 2026-12-24, commit ecf5323 | 67 of 67 passed | [container.md](container.md) |
+| Binary | Not run yet on the final code | |
 
 | Story | What it shows | Persona | Verdict (container) |
 |---|---|---|---|
@@ -20,6 +21,6 @@
 | E6 | An export of more than 2,000 entries while agents work is complete, with one sign-in | Operator, app, agents, auditor | PASS |
 | E7 | An export that breaks in the middle says so, and what is left is refused | Operator, auditor | PASS |
 | E8 | A filtered search, one page and a table are refused, not judged | Operator, auditor | PASS |
-| E9 | A file changed after the export is found or refused, and missing entries at the end are found with the kept line | Auditor | PASS |
+| E9 | A file changed after the export is found or refused, also when removed entries were written into another entry's fingerprint; missing entries at the end are found with the kept line | Auditor | PASS |
 
 **Not shown live:** an export that takes longer than the operator's token lasts. A unit test covers it.
