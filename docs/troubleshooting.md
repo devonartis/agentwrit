@@ -238,7 +238,7 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 ### 403 at /v1/register: "the launch token's task or the app that created it has been revoked"
 
-**Cause:** The operator revoked the task that the launch token names, or the whole app. An agent that registered now would get a token that is refused everywhere, so the broker does not register it. Another app's task of the same name is not affected. The audit trail records `registration_policy_violation` with the task and the app (`agent_id` is `app:<app_id>`), so the operator can find it with `awrit audit events --task-id <task>`.
+**Cause:** The operator revoked the task that the launch token names, or the whole app. An agent that registered now would get a token that is refused everywhere, so the broker does not register it. Another app's task of the same name is not affected, with one exception: a task revocation saved by an older version, before revocations named an app, stops that task name in every app. The audit trail records `registration_policy_violation` with the task and the app (`agent_id` is `app:<app_id>`), so the operator can find it with `awrit audit events --task-id <task>`.
 
 **Fix:** Do not retry: a revocation is not undone. Ask your operator why the task was stopped. If the work should go on, have the app create a launch token with a new `task_id`. If the whole app was revoked, a new task name does not help either.
 

@@ -32,4 +32,6 @@
 | The last check comes after the success is logged | 32 of 35 | 97 successes in the log for 52 agents that got in |
 | A cancel misses the agents that slipped in | 32 of 35 | 0 of 50 agents were stopped |
 
+**What it does not notice:** a broker where only the last check is missing. That broker was tested too and passed 35 of 35: an agent the last check would have refused gets in instead, and is stopped at first use like the others that slipped in. Two unit tests in `internal/identity` do fail on that broker: `TestRegister_CanceledTaskAtTheLastCheck` for a cancelled task, and `TestRegister_RefusedAtTheLastCheckLeavesNothing` for a removed or narrowed app.
+
 **Not shown live:** a cancel saved by a broker from before cancels named the app, and an invitation that names no app, which today's broker cannot make. Unit tests cover both.
