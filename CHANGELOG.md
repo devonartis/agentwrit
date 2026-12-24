@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — the broker checks its audit log at every start (2026-12-23)
+
+- At every start, before it serves, the broker goes through the whole saved audit log and checks that no event was changed or removed. Before this, it showed whatever was in the database file as true.
+- **If something is wrong, it keeps serving and says so** until the log is replaced: `GET /v1/health` answers `degraded` (HTTP 200) with the number in the new field `audit_integrity_problems`, the new gauge `agentwrit_audit_integrity_problems` has the same number, the broker log says what it found and where first, and each start adds one `audit_log_check_failed` event.
+- **A monitor may alert after the upgrade** if the log was changed before. `docs/troubleshooting.md` says what to do, and names the one harmless cause: a seal that no longer fits after going back to v1.0.0 on a log with gaps.
+- `degraded` now has two reasons. `audit_unsaved_events` above 0 still means that events cannot be saved.
+- Gaps that early versions left when a save failed are logged as a warning and not counted. Health stays `ok`.
+- The broker log now holds the number of saved events and the last one's `id` and `hash` at every start and clean stop. Send it to another machine: it shows changes that no check of the log alone can find.
+- An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events. It is reported like any other changed event.
+- The start takes about a second longer for a million events.
+- SECURITY.md and the docs no longer call the audit log immutable or tamper-proof. It is tamper-evident, and `docs/concepts.md` lists what cannot be detected.
+
 ### Security — an audit event's hash covers each field separately, and older events are sealed (2026-12-23)
 
 - **If you recompute audit hashes yourself, add the new rule.** New events are hashed as one `name:length:value` line for each field, sorted by name, so an event can be read in only one way. Before this, the fields were joined with `|`, a character that values may contain. The exact text, an example to test with and the old rule are in `docs/concepts.md`, Component 5.
@@ -14,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One new event after upgrading.** At its first start on a log from an earlier version the broker writes `audit_log_sealed`, which holds a hash over everything before it. Check it along with the older events: their own hashes are not enough. A new database gets no such event, and a second start adds none.
 - The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
 - Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
-- **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
+- **Not changed:** the fields the API returns, the database tables, and `awrit`.
 - **Going back to an older broker works.** It writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
 - **Going back to v1.0.0 can make a seal stop fitting on a log nobody touched.** On a log with gaps, v1.0.0 can give new events numbers in front of the seal. The next upgrade adds a new seal that fits. The one that does not fit stays in the log. `docs/concepts.md` says how to recognize this.
 - `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.

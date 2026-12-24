@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PolyForm-Internal-Use-1.0.0
 
-// check.go walks a saved log and seals the entries earlier releases wrote.
+// check.go checks a saved log at startup, tells the operator what is wrong with
+// it, and seals the entries earlier releases wrote.
 
 package audit
 
@@ -8,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"hash"
 	"strings"
 
 	"github.com/devonartis/agentwrit/internal/obs"
@@ -24,19 +26,30 @@ type walkResult struct {
 	changed  int // entries whose hash fits neither rule
 	missing  int // entries under the new rule that do not link to the one before
 	badSeals int // seals that do not fit what comes before them
-	// digest is what a seal written now would hold, see SealOldEntries.
-	digest string
+	// first holds the ids of the first few entries at which a problem was found.
+	first []string
+	// sealHash has taken in every entry walked, see addToSeal.
+	sealHash hash.Hash
 }
+
+// problems counts what no release leaves behind by itself, with one exception:
+// a seal can also stop fitting after going back to v1.0.0, see seal. It is
+// counted all the same, because whoever changes an old entry can make the log
+// look like that case.
+func (r *walkResult) problems() int { return r.changed + r.missing + r.badSeals }
+
+// maxFirst bounds walkResult.first.
+const maxFirst = 5
 
 // walk checks every entry in log order. Entries carry no mark saying which rule
 // they use: a mark could be forged, so both rules are tried, the new one first.
 func walk(events []AuditEvent) walkResult {
-	var r walkResult
-	digest := sha256.New()
+	r := walkResult{sealHash: sha256.New()}
 	prev := genesisHash
 	var buf []byte
 	for i := range events {
 		e := &events[i]
+		before := r.problems()
 		buf = appendNewRule(buf[:0], e)
 		newRule := hexSum(buf)
 		isNew := string(newRule[:]) == e.Hash
@@ -63,7 +76,7 @@ func walk(events []AuditEvent) walkResult {
 			}
 		}
 		if isNew && e.EventType == EventLogSealed {
-			if strings.HasSuffix(e.Detail, " sha256="+hex.EncodeToString(digest.Sum(nil))) {
+			if strings.HasSuffix(e.Detail, " sha256="+hex.EncodeToString(r.sealHash.Sum(nil))) {
 				r.unsealed = 0
 			} else {
 				// It covers nothing. The next seal does, and this one stays bad.
@@ -71,19 +84,120 @@ func walk(events []AuditEvent) walkResult {
 			}
 		}
 		// After the seal check: a seal covers what is before it, not itself.
-		buf = append(append(buf[:0], newRule[:]...), ' ')
-		buf = append(append(buf, e.Hash...), '\n')
-		digest.Write(buf)
+		buf = addToSeal(r.sealHash, buf, newRule[:], e.Hash)
+		if r.problems() > before && len(r.first) < maxFirst {
+			r.first = append(r.first, e.ID)
+		}
 		prev = e.Hash
 	}
-	r.digest = hex.EncodeToString(digest.Sum(nil))
 	return r
 }
 
-// SealOldEntries records one [EventLogSealed] entry when the log holds entries
-// under the old rule that no fitting seal covers: at the first start after an
-// upgrade, and again after going back to an earlier release and forward. The
-// broker calls it once at startup, before it serves.
+// addToSeal adds one entry to the hash a seal holds: "<hash under the new rule>
+// <saved hash>\n". It returns buf for reuse.
+func addToSeal(h hash.Hash, buf, newRule []byte, saved string) []byte {
+	buf = append(append(buf[:0], newRule...), ' ')
+	buf = append(append(buf, saved...), '\n')
+	h.Write(buf)
+	return buf
+}
+
+// Check walks the saved log once and tells the operator what it found. The
+// broker calls it at startup, before it serves, so nothing else writes yet.
+//
+// It never stops the broker. If it did, anyone able to change one row could turn
+// off every credential. Instead [AuditLog.IntegrityProblems] stays above 0 until
+// the log is replaced, and every start writes one [EventLogCheckFailed] entry.
+//
+// The check needs no key, so it cannot find a log in which every later hash was
+// computed again while the broker was stopped, or one cut off at the end. The
+// line LogLastSaved writes, kept somewhere else, is what shows those.
+func (a *AuditLog) Check() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	a.logLastSaved("start")
+	r := walk(a.events)
+	if r.oldGaps > 0 {
+		obs.Warn("audit", "check", "the part of the audit log an earlier version wrote has gaps; "+
+			"those versions could leave one when a save failed, so they are not counted as problems",
+			fmt.Sprintf("old_gaps=%d", r.oldGaps))
+	}
+	if n := r.problems(); n > 0 {
+		a.problems.Store(int64(n))
+		obs.AuditIntegrityProblems.Set(float64(n))
+		a.reportProblems(&r)
+	}
+	// Last, so what is wrong is reported first and the seal covers the report.
+	if r.unsealed > 0 {
+		a.seal(&r)
+	}
+}
+
+// reportProblems writes one log line and one entry, and adds that entry to r's
+// seal hash. The ids come from the file, so they can be any text.
+func (a *AuditLog) reportProblems(r *walkResult) {
+	counts := []string{fmt.Sprintf("changed=%d", r.changed), fmt.Sprintf("missing=%d", r.missing),
+		fmt.Sprintf("bad_seals=%d", r.badSeals)}
+	first := make([]string, len(r.first))
+	for i, id := range r.first {
+		first[i] = fromFile(id)
+	}
+	msg := "the saved audit log does not check out: entries were changed or removed. " +
+		"The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md"
+	if r.badSeals == r.problems() {
+		msg = "the saved audit log does not check out: a seal does not fit the entries before it. Either they were " +
+			"changed, or this broker went back to v1.0.0 for a while on a log with gaps: then there are entries with " +
+			"ids below the seal's and later times. The broker keeps serving. Keep the database file as evidence and " +
+			"see docs/troubleshooting.md"
+	}
+	obs.Fail("audit", "check", msg, append(counts, "first="+strings.Join(first, " "))...)
+
+	a.record(EventLogCheckFailed, "", "", "", strings.Join(counts, " ")+" first="+first[0])
+	e := &a.events[len(a.events)-1]
+	addToSeal(r.sealHash, nil, []byte(e.Hash), e.Hash)
+}
+
+// IntegrityProblems is the number of problems Check found when the broker
+// started. Read by GET /v1/health.
+func (a *AuditLog) IntegrityProblems() int { return int(a.problems.Load()) }
+
+// LogLastSaved writes the number of saved entries and the id and hash of the
+// last one to the broker log. An operator who keeps that log elsewhere can
+// later see that this entry was rewritten or cut off. Check writes the same line
+// at startup; the broker calls this one at a clean stop. when is "start" or
+// "stop".
+func (a *AuditLog) LogLastSaved(when string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	a.logLastSaved(when)
+}
+
+// logLastSaved is LogLastSaved for a caller that holds mu. Entries that are not
+// saved do not count: they are lost if the broker stops, and their ids are then
+// used again.
+func (a *AuditLog) logLastSaved(when string) {
+	ctx := []string{fmt.Sprintf("entries=%d", a.saved)}
+	if a.saved > 0 {
+		last := &a.events[a.saved-1]
+		ctx = append(ctx, "last_id="+fromFile(last.ID), "last_hash="+fromFile(last.Hash))
+	}
+	obs.Ok("audit", when, "saved audit log", ctx...)
+}
+
+// fromFile formats an id or hash read from the database, which somebody may have
+// replaced with other text, for a log line or a detail. The limit is the length
+// of a hash.
+func fromFile(s string) string {
+	if len(s) > 64 {
+		s = s[:64] + "..."
+	}
+	return Value(s)
+}
+
+// seal records one [EventLogSealed] entry. Check calls it when the log holds
+// entries under the old rule that no fitting seal covers: at the first start
+// after an upgrade, and again after going back to an earlier release and forward.
 //
 // A seal can stop fitting on a log nobody touched: v1.0.0 numbers entries by
 // counting rows, so on a log with gaps it writes in front of an existing seal.
@@ -100,19 +214,13 @@ func walk(events []AuditEvent) walkResult {
 //
 // Saved entries are never rewritten. If saving the seal fails it is held and
 // retried like any entry; if the broker stops first, the next start writes it.
-func (a *AuditLog) SealOldEntries() {
-	// Held throughout, so no entry can come between the walk and the seal.
-	a.mu.Lock()
-	defer a.mu.Unlock()
-
-	r := walk(a.events)
-	if r.unsealed == 0 {
-		return
-	}
+//
+// The caller has held mu since the walk, so no entry can come in between.
+func (a *AuditLog) seal(r *walkResult) {
 	// Before the save: if that fails, its own log line follows.
 	obs.Ok("audit", "seal", "sealing entries written by an earlier version",
 		fmt.Sprintf("old_entries=%d", r.oldEntries), fmt.Sprintf("old_gaps=%d", r.oldGaps))
 	a.record(EventLogSealed, "", "", "",
-		fmt.Sprintf("old_entries=%d old_gaps=%d sha256=%s", r.oldEntries, r.oldGaps, r.digest),
+		fmt.Sprintf("old_entries=%d old_gaps=%d sha256=%s", r.oldEntries, r.oldGaps, hex.EncodeToString(r.sealHash.Sum(nil))),
 		WithOutcome("success"))
 }

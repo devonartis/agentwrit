@@ -403,9 +403,10 @@ def stories():
     knock(2)
     check("its two new entries, 13 and 14, stand in front of the seal, 17", [*range(1, 11), 13, 14, 16, 17], numbers())
     check("this version starts", True, switch(THIS))
-    check("entries added by the start", ["audit_log_sealed"], [r["event_type"] for r in saved_log()[14:]])
+    check("entries added by the start: the broker's own check reports the seal, then a new seal", ["audit_log_check_failed", "audit_log_sealed"],
+          [r["event_type"] for r in saved_log()[14:]])
     check("this version starts once more", True, switch(THIS))
-    check("entries added by that start", 0, len(saved_log()) - 15)
+    check("entries added by that start: the report, and no seal", ["audit_log_check_failed"], [r["event_type"] for r in saved_log()[16:]])
     found = audit(events())
     check("auditor: the first seal does not fit, the second one does", [["seal 1 does not fit"], 2], [found["problems"], found["seals"]])
 

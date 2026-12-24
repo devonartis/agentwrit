@@ -38,7 +38,7 @@ func earlierRelease(events []AuditEvent, n int) []AuditEvent {
 func start(saved []AuditEvent) (*AuditLog, *gateStore) {
 	g := &gateStore{saved: append([]AuditEvent(nil), saved...)}
 	al := NewAuditLogWithEvents(g, saved)
-	al.SealOldEntries()
+	al.Check()
 	return al, g
 }
 
@@ -145,7 +145,7 @@ func TestSeal_SavingFails(t *testing.T) {
 	locked := func() (*AuditLog, *gateStore) {
 		g := &gateStore{down: true, saved: append([]AuditEvent(nil), old...)}
 		al := NewAuditLogWithEvents(g, old)
-		al.SealOldEntries()
+		al.Check()
 		if al.Unsaved() != 1 {
 			t.Fatalf("Unsaved() = %d, want the seal to be held", al.Unsaved())
 		}
@@ -178,7 +178,7 @@ func TestSeal_CoversEntriesWaitingToBeSaved(t *testing.T) {
 	g := &gateStore{down: true, saved: append([]AuditEvent(nil), old...)}
 	al := NewAuditLogWithEvents(g, old)
 	record(al, 2)
-	al.SealOldEntries()
+	al.Check()
 	g.down = false
 	al.Flush(context.Background())
 	wantSameAsMemory(t, al, g.saved)

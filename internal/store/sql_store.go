@@ -681,12 +681,18 @@ func (s *SqlStore) SaveAuditEvent(evt audit.AuditEvent) error {
 // first, so evt-1000000 comes after evt-999999). This
 // is used at broker startup to rebuild the in-memory hash chain from the
 // persisted SQLite state.
+//
+// A value that cannot be read must not fail the load: then one changed row would
+// stop the broker. A time becomes the zero time, a number what SQLite makes of
+// it, a missing text empty. The entry's hash no longer fits after that, so
+// [audit.AuditLog.Check] reports it. A number that reads as the one the broker
+// wrote means the same and is not reported.
 func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 	if s.db == nil {
 		return nil, errors.New("database not initialized: call InitDB first")
 	}
 	const q = `SELECT id, timestamp, event_type, agent_id, task_id, orch_id, detail,
-		resource, outcome, deleg_depth, deleg_chain_hash, bytes_transferred,
+		resource, outcome, CAST(deleg_depth AS INTEGER), deleg_chain_hash, CAST(bytes_transferred AS INTEGER),
 		hash, prev_hash
 		FROM audit_events ORDER BY length(id), id`
 
@@ -701,10 +707,9 @@ func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 	var events []audit.AuditEvent
 	for rows.Next() {
 		var evt audit.AuditEvent
-		var tsStr string
-		var resource, outcome, delegChainHash sql.NullString
+		var id, tsStr, resource, outcome, delegChainHash sql.NullString // SQLite lets this id be NULL
 		var delegDepth, bytesTransferred sql.NullInt64
-		if err := rows.Scan(&evt.ID, &tsStr, &evt.EventType, &evt.AgentID, &evt.TaskID,
+		if err := rows.Scan(&id, &tsStr, &evt.EventType, &evt.AgentID, &evt.TaskID,
 			&evt.OrchID, &evt.Detail,
 			&resource, &outcome, &delegDepth, &delegChainHash, &bytesTransferred,
 			&evt.Hash, &evt.PrevHash); err != nil {
@@ -712,11 +717,14 @@ func (s *SqlStore) LoadAllAuditEvents() ([]audit.AuditEvent, error) {
 			obs.DBErrorsTotal.WithLabelValues("scan_audit_event").Inc()
 			return nil, fmt.Errorf("scan audit event: %w", err)
 		}
-		ts, err := time.Parse(time.RFC3339Nano, tsStr)
-		if err != nil {
-			return nil, fmt.Errorf("parse timestamp %q: %w", tsStr, err)
+		// MarshalText refuses a few times that Parse accepts. One of those would
+		// make every audit query that returns the entry fail.
+		if ts, err := time.Parse(time.RFC3339Nano, tsStr.String); err == nil {
+			if _, err = ts.MarshalText(); err == nil {
+				evt.Timestamp = ts
+			}
 		}
-		evt.Timestamp = ts
+		evt.ID = id.String
 		evt.Resource = resource.String
 		evt.Outcome = outcome.String
 		evt.DelegDepth = int(delegDepth.Int64)

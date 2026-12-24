@@ -65,7 +65,7 @@ AgentWrit implements the **Ephemeral Agent Credentialing** pattern, a security a
 2. **Task-Scoped Authorization** -- The app gives each agent only the permissions its task needs. The permissions are the limit, not the task's name ([what limits a token](#what-limits-a-token))
 3. **Zero-Trust Enforcement** -- Every request is authenticated and authorized independently
 4. **Automatic Expiration** -- Credentials expire on their own within minutes by default, and an agent can release its token as soon as the task is done
-5. **Immutable Accountability** -- All agent actions are logged in tamper-proof audit trails
+5. **Accountability** -- All agent actions are logged in tamper-evident audit trails
 6. **Delegation Chain Integrity** -- Multi-agent workflows maintain cryptographic proof of authorization lineage
 
 These principles manifest as **eight concrete components** that work together to eliminate the credential exposure problem:
@@ -78,7 +78,7 @@ flowchart TB
         C2["C2: Short-Lived Task-Scoped Tokens<br/>JWTs with action:resource:identifier scope"]
         C3["C3: Zero-Trust Enforcement<br/>Per-request validation, no implicit trust"]
         C4["C4: Automatic Expiration & Revocation<br/>Time-based + 4-level revocation"]
-        C5["C5: Immutable Audit Logging<br/>Hash-chained, PII-sanitized trail"]
+        C5["C5: Tamper-Evident Audit Logging<br/>Hash-chained, PII-sanitized trail"]
         C6["C6: Agent-to-Agent Mutual Auth<br/>3-step cryptographic handshake"]
         C7["C7: Delegation Chain Verification<br/>Scope attenuation + chain signing"]
     end
@@ -286,11 +286,11 @@ flowchart TB
 
 ---
 
-### Component 5: Immutable Audit Logging
+### Component 5: Tamper-Evident Audit Logging
 
 **Problem:** How do you know what happened? When an incident occurs, you need to reconstruct exactly which agents accessed which resources, in what order, and whether any actions were unauthorized. Logs that can be modified after the fact are worthless for forensics.
 
-**Solution:** An append-only, hash-chained audit trail records every significant operation. Each event includes a SHA-256 hash of the previous event, creating a tamper-evident chain. If any event is modified or deleted, the chain breaks and the tampering is detectable. PII is automatically sanitized before storage.
+**Solution:** An append-only, hash-chained audit trail records every significant operation. Each event includes a SHA-256 hash of the previous event, creating a tamper-evident chain. If an event is changed or removed, the chain no longer fits, and the broker reports it at its next start. That has limits, see [what the chain does not show](#what-the-chain-does-not-show). PII is automatically sanitized before storage.
 
 ```mermaid
 flowchart LR
@@ -332,17 +332,34 @@ Some early events hold bytes that are not valid UTF-8, for example from a reques
 
 A seal that does not fit protects nothing. The next start then adds a new one, and the one that does not fit stays in the log. There are two possible reasons: someone changed the log, or you went back to v1.0.0 on a log with gaps. v1.0.0 can give new events free numbers in front of the seal. In that case the log holds events with numbers below the seal's and times after it. That is a sign of it, not proof that nobody changed the log.
 
-**What the chain does not show.** The hashes need no key, so anyone can check them, and anyone can compute them:
+**The broker checks the log at every start**, before it serves. It goes through all saved events in order of their number and counts three kinds of problem:
 
-- Someone who can write to the database file, changes an event and recomputes every hash after it leaves a log that checks out. The same goes for the seal.
-- Events cut off the end of the log leave no trace in it.
+| Name | Meaning |
+|---|---|
+| `changed` | The event's hash fits neither rule |
+| `missing` | An event under the new rule does not link to the one before it |
+| `bad_seals` | A seal does not fit the events before it |
 
-To detect both, regularly keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. Later, check that the log still has that event with that hash.
+If it finds any, it keeps serving, because otherwise anyone able to change one row could turn off every credential. It says so in four places until the log is replaced: `GET /v1/health` answers `degraded` with the number in `audit_integrity_problems`, the gauge `agentwrit_audit_integrity_problems` has the same number, the broker log names the first events it found, and each start adds one `audit_log_check_failed` event. [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out) says what to do. Gaps between events under the old rule are logged as a warning and not counted, for the reason above.
+
+An event whose `id` is not one the broker writes comes first in the log. A time that cannot be read is shown as `0001-01-01T00:00:00Z`. Both are counted as `changed`.
+
+#### What the chain does not show
+
+The hashes need no key, so anyone can check them, and anyone can compute them:
+
+- Someone who can write to the database file, changes an event and recomputes every hash after it, while the broker is stopped, leaves a log that checks out. The same goes for the seal.
+- Events cut off the end of the log while the broker is stopped leave no trace in it.
+- Events the broker held and could not save before it stopped are lost ([details](api.md#audit-events-that-cannot-be-saved)).
+- Changes made before the log was sealed cannot be proven.
+- A broker that is itself taken over can write or answer what it likes.
+
+To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash. At the log level `quiet` this line is not written.
 
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
 - Audit events persist to SQLite (configured via `AA_DB_PATH`); if no database path is set, events are stored in memory only
-- Event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`, `audit_log_sealed`
+- Event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`, `audit_log_sealed`, `audit_log_check_failed`
 - Structured audit fields include: `resource` (resource being accessed), `outcome` (`success` or `denied`), `deleg_depth` (delegation chain depth), `deleg_chain_hash` (chain integrity hash), `bytes_transferred` (data size)
 - PII sanitization automatically redacts values associated with `secret`, `password`, `token_value`, and `private_key`; a list made only of well-formed permissions (`action:resource:identifier`) is stored as written, whatever a permission is named; inside any other value the caller chose it masks to the end of that value or list and keeps the rest of the entry, elsewhere a sensitive word before the first `=` or `: ` masks everything after it
 - Text a caller chose is quoted in `detail` unless it is plain, and unprintable characters are escaped (see [API Reference](api.md))
@@ -460,7 +477,8 @@ Scope attenuation rules at each delegation hop:
   - `agentwrit_launch_token_reuse_attempts_total` — every refused attempt to use a launch token that was already used
   - `agentwrit_audit_events_loaded` — events loaded from SQLite on startup
   - `agentwrit_audit_unsaved_events` — audit events that could not be saved yet
-- `GET /v1/health` returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N,"audit_unsaved_events":0}` (`status` is `"degraded"` while audit events cannot be saved)
+  - `agentwrit_audit_integrity_problems` — problems found in the saved audit log at startup
+- `GET /v1/health` returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N,"audit_unsaved_events":0,"audit_integrity_problems":0}` (`status` is `"degraded"` while either of the last two is above 0)
 - `GET /v1/metrics` exposes all Prometheus metrics for scraping
 - `internal/problemdetails/problemdetails.go` provides RFC 7807 `application/problem+json` error responses with request IDs on every error, enabling correlation between client errors and broker logs
 - Every HTTP request is logged with method, path, status code, latency, and request ID via `handler.LoggingMiddleware`
@@ -477,7 +495,7 @@ All 8 components of the [Ephemeral Agent Credentialing v1.4](https://github.com/
 | 2 | Short-Lived Task-Scoped Tokens | `token`, `cfg` | `POST /v1/token/renew` (with key proof), `POST /v1/token/validate` |
 | 3 | Zero-Trust Enforcement | `authz`, `token` | Every authenticated endpoint (ValMw middleware) |
 | 4 | Automatic Expiration & Revocation | `revoke`, `token`, `handler` | `POST /v1/revoke`, `POST /v1/token/release` (with key proof) |
-| 5 | Immutable Audit Logging | `audit`, `store` | `GET /v1/audit/events` |
+| 5 | Tamper-Evident Audit Logging | `audit`, `store` | `GET /v1/audit/events` |
 | 6 | Agent-to-Agent Mutual Auth | `mutauth` | Go API only (not HTTP-exposed) |
 | 7 | Delegation Chain Verification | `deleg`, `token` | `POST /v1/delegate` (with key proof) |
 | 8 | Operational Observability | `obs`, `handler`, `problemdetails` | `GET /v1/health`, `GET /v1/metrics` |
@@ -497,7 +515,7 @@ Understanding what AgentWrit defends against -- and what it does not -- is essen
 | **Lateral movement** | Scope boundaries prevent accessing resources outside the token's permissions. Zero-trust validation on every request. |
 | **Agent impersonation** | Mutual authentication verifies both sides. Anti-spoofing checks match token identity to declared identity. |
 | **Delegation exploitation** | Scope attenuation is one-way (narrow only). Chain signing prevents forgery. Depth limit (5) prevents unbounded chains. |
-| **Malicious insiders** | Immutable audit trail creates accountability. Scope enforcement limits what even authorized users can issue. |
+| **Malicious insiders** | A tamper-evident audit trail creates accountability. Scope enforcement limits what even authorized users can issue. |
 | **Rogue/misbehaving agents** | Credentials expire automatically regardless of agent behavior. Anomaly detection can trigger revocation. |
 
 ### What We Do NOT Defend Against
@@ -533,7 +551,7 @@ flowchart TB
     end
 
     subgraph audit["Append-Only"]
-        AuditTrail["Audit Trail<br/>Trusted to record accurately<br/>Designed to prevent tampering"]
+        AuditTrail["Audit Trail<br/>Trusted to record accurately<br/>Shows most later changes"]
     end
 
     Broker -->|"issues admin / app / agent credentials to"| Orch

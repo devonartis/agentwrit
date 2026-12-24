@@ -1085,7 +1085,8 @@ except requests.exceptions.HTTPError as e:
   "uptime": 1234,
   "db_connected": true,
   "audit_events_count": 42,
-  "audit_unsaved_events": 0
+  "audit_unsaved_events": 0,
+  "audit_integrity_problems": 0
 }
 ```
 
@@ -1719,7 +1720,7 @@ Cancelling the same target twice is safe: it answers 200 again.
 
 The audit trail is an append-only, hash-chained log of every significant operation. Use it for forensics, compliance, and incident investigation.
 
-**What's happening:** Every token acquisition, revocation, delegation, and admin action is logged with a cryptographic hash chain. You can query by agent, task, time range, or event type. Hash chaining allows you to detect if any audit record has been tampered with.
+**What's happening:** Every token acquisition, revocation, delegation, and admin action is logged with a cryptographic hash chain. You can query by agent, task, time range, or event type. Hash chaining lets you detect a record that was changed later, [within limits](concepts.md#what-the-chain-does-not-show).
 
 **Using awrit (recommended):**
 
@@ -1963,7 +1964,7 @@ except Exception as e:
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
-**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute the hash of each event as described in [Concepts](concepts.md#component-5-immutable-audit-logging) and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
+**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute the hash of each event as described in [Concepts](concepts.md#component-5-tamper-evident-audit-logging) and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
 
 **If audit query fails:**
 
@@ -2122,7 +2123,8 @@ curl -s http://localhost:8080/v1/metrics | head -20
   "uptime": 12345,
   "db_connected": true,
   "audit_events_count": 42,
-  "audit_unsaved_events": 0
+  "audit_unsaved_events": 0,
+  "audit_integrity_problems": 0
 }
 ```
 
@@ -2218,7 +2220,7 @@ readinessProbe:
 | Issue | Meaning | Action |
 |-------|---------|--------|
 | Connection refused | Broker is not running | Start broker process |
-| `status` != "ok" | Broker degraded | Check logs for errors; may recover automatically |
+| `status` != "ok" | Audit events cannot be saved, or the saved audit log does not check out | See [Health Says `degraded`](troubleshooting.md#health-says-degraded) |
 | Metrics missing | Metrics endpoint disabled | Ensure metrics are enabled in configuration |
 
 ---

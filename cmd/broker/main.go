@@ -256,17 +256,20 @@ func main() {
 			obs.Warn("BROKER", "shutdown", "database close error", "error="+err.Error())
 		}
 		obs.Ok("BROKER", "shutdown", "database closed")
+		// After closing, so nothing can be saved behind the entry it names.
+		auditLog.LogLastSaved("stop")
 	}); err != nil {
 		fmt.Fprintf(os.Stderr, "FATAL: %v\n", err)
 		os.Exit(1)
 	}
 }
 
-// openAuditLog continues the saved log, and seals entries of an earlier version
-// before anything else can add one.
+// openAuditLog continues the saved log and checks it before anything else can
+// add an entry. It returns also when the check finds problems: the broker serves
+// and reports them.
 func openAuditLog(s audit.AuditStore, saved []audit.AuditEvent) *audit.AuditLog {
 	al := audit.NewAuditLogWithEvents(s, saved)
-	al.SealOldEntries()
+	al.Check()
 	return al
 }
 
