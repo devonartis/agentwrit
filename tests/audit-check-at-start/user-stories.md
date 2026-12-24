@@ -8,10 +8,10 @@ The operator uses `awrit`. Apps and agents use HTTP. Two outside consumers: a mo
 
 | Prerequisite | Purpose | Smoke test story | Status |
 |---|---|---|---|
-| Docker with compose | Container mode | K1 | PENDING |
-| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | K1 | PENDING |
-| Full git history | Builds release v1.0.0 | K3 | PENDING |
-| `uv` with Python 3 | Runs the test | K1 | PENDING |
+| Docker with compose | Container mode | K1 | VERIFIED 2026-12-23 (container run) |
+| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | K1 | VERIFIED 2026-12-23 (container run) |
+| Full git history | Builds release v1.0.0 | K3 | VERIFIED 2026-12-23 (container run) |
+| `uv` with Python 3 | Runs the test | K1 | VERIFIED 2026-12-23 (container run) |
 
 **Mode, every story:** container first, then compiled binary.
 
