@@ -70,7 +70,7 @@
   <!-- App -->
   <g filter="url(#shadow)">
     <rect x="400" y="75" width="200" height="90" rx="8" fill="#f0fdf4" stroke="#059669" stroke-width="2"/>
-    <text x="500" y="100" class="actor-text">App (SDK)</text>
+    <text x="500" y="100" class="actor-text">App</text>
     <text x="410" y="118" class="route-text">POST /v1/app/auth → app JWT</text>
     <text x="410" y="131" class="route-text">POST /v1/app/launch-tokens</text>
     <text x="410" y="144" class="route-text">Scope bounded by ceiling</text>
@@ -217,9 +217,9 @@
   <g filter="url(#shadow)">
     <rect x="590" y="530" width="360" height="85" rx="6" fill="url(#grad-blue)"/>
     <text x="770" y="550" class="service-text">Store (SQLite)</text>
-    <text x="770" y="566" class="label-text" text-anchor="middle" font-size="9" fill="#eff6ff">Audit events · Revocation lists · App registry · Agent records · Nonces</text>
-    <text x="770" y="579" class="label-text" text-anchor="middle" font-size="9" fill="#eff6ff">JTI pruning (60s interval) · Agent expiry (60s interval)</text>
-    <text x="770" y="592" class="label-text" text-anchor="middle" font-size="9" fill="#eff6ff">Hash chain rebuilt from disk on startup · Persists at AA_DB_PATH</text>
+    <text x="770" y="566" class="label-text" text-anchor="middle" font-size="9" fill="#eff6ff">On disk: audit events · revocation lists · app registry</text>
+    <text x="770" y="579" class="label-text" text-anchor="middle" font-size="9" fill="#eff6ff">In memory only: agent records · launch tokens · nonces · used key proofs</text>
+    <text x="770" y="592" class="label-text" text-anchor="middle" font-size="9" fill="#eff6ff">Hash chain goes on after a restart · Persists at AA_DB_PATH</text>
   </g>
 
   <!-- ═══ LEGEND ═══ -->
@@ -239,7 +239,7 @@
     <line x1="60" y1="710" x2="100" y2="710" stroke="#475569" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr)"/>
     <text x="110" y="715" class="label-text" font-size="10">Internal service dependency</text>
 
-    <text x="400" y="715" class="label-text" font-size="10" fill="#475569">All services write to Audit Log · All persistence via Store · All crypto via stdlib</text>
+    <text x="400" y="715" class="label-text" font-size="10" fill="#475569">Services write to Audit Log · All persistence via Store · Token crypto via stdlib</text>
   </g>
 
   <!-- Story -->
@@ -249,7 +249,7 @@
       Operator registers App (scope ceiling) → App authenticates (client creds) → App creates launch token (bounded by ceiling)
     </text>
     <text x="500" y="778" class="label-text" text-anchor="middle" font-size="10" fill="#047857" font-weight="600">
-      → Agent gets nonce → signs with Ed25519 → registers with launch token → receives scoped JWT → renew / delegate / release → all events hash-chain audited
+      → Agent gets nonce → signs with Ed25519 → registers with launch token → receives scoped JWT → renew / delegate / release → hash-chained audit trail
     </text>
   </g>
 </svg>

@@ -10,7 +10,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/devonartis/agentwrit.svg)](https://pkg.go.dev/github.com/devonartis/agentwrit)
 [![Go Report Card](https://goreportcard.com/badge/github.com/devonartis/agentwrit)](https://goreportcard.com/report/github.com/devonartis/agentwrit)
 [![License](https://img.shields.io/badge/License-PolyForm%20Internal%20Use%201.0.0-blue.svg)](https://polyformproject.org/licenses/internal-use/1.0.0)
-[![Go Version](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.25%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 [![Security Policy](https://img.shields.io/badge/Security-Policy-green?logo=shield)](SECURITY.md)
 [![EdDSA](https://img.shields.io/badge/Signing-Ed25519%20EdDSA-8B5CF6)](https://ed25519.cr.yp.to/)
@@ -39,7 +39,7 @@ Traditional IAM was built for humans and long-running services — not for AI ag
 | Credentials are over-permissioned because scoping per-task is manual and fragile | Scope attenuation is automatic — permissions cannot widen, only equal or narrower |
 | Leaked credential exposes everything the service account can access | A copied agent token is refused by the broker, and by services that check it with the broker, unless the thief also has the agent's key. Where it is accepted, it opens only what its permissions allow, until it expires or, for a thief with the key, until the agent's session ends ([details](docs/concepts.md#what-limits-a-token)) |
 | Revoking a static key means rotating it everywhere it's used | Revocation is instant at 4 levels — token, agent, task, or delegation chain |
-| No visibility into which agent used which credential for which task | Every credential event is audited per-agent, per-task in a tamper-evident hash chain |
+| No visibility into which agent used which credential for which task | Issuing, renewing, handing on, releasing and revoking a credential is recorded per agent and task, in a hash chain that shows most later changes (its limits: [Concepts](docs/concepts.md), Component 5) |
 | No native concept of agent-to-agent delegation | Delegation is built in — Agent A can delegate scope-attenuated tokens to Agent B (equal or narrower) with full chain tracking |
 
 > **What the audit trail covers:** The broker logs credential lifecycle events — issue, renew, revoke, delegate, release, auth failures, and scope violations. It does not see what the agent does with the token at the resource server.
@@ -116,7 +116,7 @@ You now have a launch token. It expires 30 seconds after it is created and works
 
 ## How it works
 
-AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4-technical.md) security pattern (Technical Edition; a plain-language [Executive Edition](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4.md) covers the same pattern for leaders) — an 8-component architecture purpose-built for autonomous AI agents. The pattern was developed as part of the [AI Security Blueprints](https://github.com/devonartis/AI-Security-Blueprints) project and AgentWrit is its reference implementation.
+AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4-technical.md) security pattern (Technical Edition; a plain-language [Executive Edition](https://github.com/devonartis/AI-Security-Blueprints/blob/main/patterns/ephemeral-agent-credentialing/versions/v1.4.md) covers the same pattern for leaders) — an 8-component architecture purpose-built for autonomous AI agents. The pattern was developed as part of the [AI Security Blueprints](https://github.com/devonartis/AI-Security-Blueprints) project and AgentWrit is its reference implementation. The broker runs seven of the eight components; agent-to-agent mutual authentication exists only as a Go package that the broker does not use.
 
 <p align="center">
   <img src="docs/diagrams/architecture-overview.svg" alt="AgentWrit Architecture Overview" width="100%">
@@ -136,7 +136,7 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com
 |-----------|-------------|---------|
 | Identity | Challenge-response registration, SPIFFE IDs | [`internal/identity`](internal/identity) |
 | Token | EdDSA JWT issue / verify / renew, MaxTTL ceiling | [`internal/token`](internal/token) |
-| Authz | Scope enforcement on every protected route | [`internal/authz`](internal/authz) |
+| Authz | Token checks on every protected route, scope checks on operator and app routes | [`internal/authz`](internal/authz) |
 | Revocation | 4-level revoke: token, agent, task, chain | [`internal/revoke`](internal/revoke) |
 | Audit | Tamper-evident hash-chain event log | [`internal/audit`](internal/audit) |
 | Delegation | Scope-attenuated child tokens | [`internal/deleg`](internal/deleg) |
@@ -152,7 +152,7 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com
 ## SDKs and demos
 
 > [!NOTE]
-> **The Python SDK and its demos (including MedAssist AI) are on hold while we rework them.** The broker now asks agents to prove they hold their own key before a token can be renewed, released or handed to another agent, so whoever copies a token cannot stretch its life or pass it on. The last published SDK (`agentwrit` 0.3.0 on PyPI) was built before that change: it can still register agents, but the broker refuses its renew, release and delegate calls. Rather than point you at something that half works, we no longer link to the SDK or its demos until they are rebuilt for the current broker. They will come back once the broker's security work settles.
+> **The Python SDK and its demos (including MedAssist AI) are on hold while we rework them.** The broker now asks agents to prove they hold their own key before a token can be renewed, released or handed to another agent, so whoever copies a token cannot stretch its life or pass it on. The last published SDK (`agentwrit` 0.3.0 on PyPI) was built for an older broker and does not work with this one. It cannot register an agent: it does not send the orchestrator and task names (`orch_id`, `task_id`) that a launch token now needs, so the broker answers 400. The broker also refuses its renew, release and delegate calls. Rather than point you at something that does not work, we no longer link to the SDK or its demos until they are rebuilt for the current broker. They will come back once the broker's security work settles.
 
 **What to use now:** the broker's [REST API](docs/api.md). The [Getting Started walkthrough](docs/getting-started-user.md) registers an agent and uses its token with curl and openssl; [Common Tasks](docs/common-tasks.md#build-a-key-proof) shows how to build the key proof, and the [API reference](docs/api.md#key-proof-dpop-header) explains what renew, release and delegate now require. For a working Python example of signing that proof, see the [key-proof test client](tests/p0-2-key-bound-tokens/client/README.md).
 
@@ -188,7 +188,7 @@ AgentWrit implements the [Ephemeral Agent Credentialing v1.4](https://github.com
 | | `POST` | `/v1/revoke` | Operator — revoke at 4 levels |
 | | `GET` | `/v1/audit/events` | Operator — query audit trail |
 
-All errors return [RFC 7807](https://tools.ietf.org/html/rfc7807) `application/problem+json`.
+Errors return [RFC 7807](https://tools.ietf.org/html/rfc7807) `application/problem+json`, except for an unknown path or a wrong method, which answer in plain text.
 
 ---
 
@@ -205,7 +205,7 @@ curl -s http://localhost:8080/v1/health | jq .
 
 Tear down: `./scripts/stack_down.sh`
 
-### Build from source (Go 1.24+)
+### Build from source (Go 1.25+)
 
 ```bash
 go build -o bin/broker ./cmd/broker/

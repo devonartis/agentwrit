@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation — the docs promise only what the broker does (2026-12-23)
+
+- **Checking tokens.** The docs no longer say that the broker publishes its public key or that it notifies other services of a revocation. A service checks a token with `POST /v1/token/validate` and compares the scopes itself, and `aud` with the value of `AA_AUDIENCE` if you set one.
+- **Agent-to-agent mutual authentication** exists only as a Go package. The broker does not use it, and the docs now say so wherever it is mentioned.
+- **Delegation chains** are protected by the signature on the token. The docs no longer say that the record signatures or `chain_hash` are checked on their own; the hash needs no key, so it proves nothing by itself.
+- **Audit trail.** It does not cover calls to your own services, and an entry for a revocation does not hold your reason. Only values after four secret-like words are masked, not personal data in general.
+- **What is recorded.** The docs no longer call the audit trail immutable or complete: it holds what the broker issues, hands on and revokes, changes to apps, and most refusals. Three event types that nothing records are gone from the lists: `resource_accessed`, `scopes_ceiling_updated` and `app_rate_limited`.
+- **Hash chain.** The README, the diagram pages and the scenarios no longer promise more than the chain shows: keep the last event's `id` and `hash` outside the broker's server. A restart continues the chain, it does not rebuild it.
+- **Searching the audit trail.** [The awrit reference](docs/awrit-reference.md) says what a search by task does not show, the cancel itself and access handed over from another task, and how to find both. `scope_narrowed`, `agent_denied` and `token_validated` are gone from the docs: no such events exist. The example that looks for tokens never released now follows renewals, and says that it does not cover handed-on tokens.
+- **Scopes.** `*:*:*` does not mean everything, and an identifier has no levels. The multi-branch delegation example in [Scenarios](docs/scenarios.md) was refused by the broker and now works.
+- **App tokens** open no data. The multi-service pattern in [Integration Patterns](docs/integration-patterns.md) used them as if they did; its example now creates launch tokens and shows the refusal over the ceiling.
+- **Metrics and cleanup.** `agentwrit_active_agents` counts registrations since the start and never goes down. The metrics for request duration and clock skew are gone from the docs: they are not available yet. The broker does not mark agents that crashed.
+- **The Python package `agentwrit` 0.3.0 cannot register an agent** with the current broker. The docs said it could.
+- Corrected answers: creating an app answers 201; an unknown path or a wrong method answers in plain text; the startup and sign-in errors in [Troubleshooting](docs/troubleshooting.md) are the ones the broker really gives; `POST /v1/app/auth` has its own rate limit; operator and app tokens can be released too; `awrit` cannot reach a broker that asks for client certificates (`AA_TLS_MODE=mtls`).
+- The docs no longer advise keeping the admin secret in a file next to your project. Fill the environment variable from your secret store.
+- `awrit` signs in for each command and does not renew its token. The daily export example now covers the whole day before.
+- After a 503, a call that needs a key proof needs a fresh one.
+- The Bash examples for single revocations stop when a call fails. The Python example finds the revocation entry again.
+- The broker and `awrit` are unchanged.
+
 ### Security — a lowered app limit also binds agents already running (2026-12-23)
 
 - **When an agent renews its token or hands access on, the broker now checks the app's limit as it is at that moment.** Before this, only new agents were held to a limit lowered with `awrit app update`.
@@ -148,7 +168,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `/v1/register` checks the request against the creating app's current scope limit, and refuses with 403 `scope_violation` without using up the launch token.
 - An app `token_ttl` lowered after a launch token was made also shortens that agent's token.
-- Agents already registered keep their scope until their session ends, and can delegate it to other agents.
+- Agents already registered are not affected by this change. A later one covers them: see "a lowered app limit also binds agents already running" above.
 
 ### Security — removing an app now cuts it off (2026-12-23)
 
@@ -229,7 +249,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /v1/app/launch-tokens` now refuses a `max_ttl` above the app's `token_ttl` with `400` (`invalid_request`, "max_ttl must be between 1 and T seconds (the app's token_ttl)"). Before, the two were never compared, so an app set to 60-second tokens could give its agents day-long ones. Nothing is shortened silently: the request is refused, nothing is created, and the refusal is recorded as `launch_token_denied`, outcome `denied`.
 - An explicit `max_ttl` of `0` or less is now refused the same way instead of being treated as the default.
 - An omitted `max_ttl` is still 300 seconds, cut to the app's `token_ttl` when that is lower.
-- The limit is read on every request, so lowering an app's `token_ttl` applies to its next launch token. Agents already registered keep their token length until their session ends.
+- The limit is read on every request, so lowering an app's `token_ttl` applies to its next launch token. Agents already registered are covered by a later change: see "a lowered app limit also binds agents already running" above.
 - `token_ttl` therefore now means two things: how long the app's own token lasts, and the longest agent token the app can create.
 - An app whose stored `token_ttl` is `0` or less (only possible with an out-of-range `AA_APP_TOKEN_TTL`) is refused every launch token until the operator sets a value.
 - **Breaking:** any `max_ttl` above the app's `token_ttl` is now refused, whatever the limit (an app on the default 1800 that asks for 3600 gets `400`), so send less or have the operator raise `token_ttl`. In particular an app with `token_ttl` below 300 that sends `max_ttl: 300` gets `400`. The Python SDK sends `max_ttl=300` by default, so such apps must pass a smaller `max_ttl`, or the operator must raise `token_ttl`.

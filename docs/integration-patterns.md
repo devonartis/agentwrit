@@ -25,7 +25,7 @@ Six proven patterns for integrating ephemeral credentialing into AI agent system
 This guide covers six proven patterns for integrating AgentWrit into AI agent systems. Each pattern solves a specific architectural challenge:
 
 - **Multi-Agent Pipeline:** Sequential agents with scope attenuation at each step
-- **Multi-Service Authorization:** Different services with independent auth boundaries
+- **Multi-Service Authorization:** One app per service, each with its own scope ceiling
 - **Token Release:** Explicit task completion signaling and audit clarity
 - **Delegation Chain:** Hierarchical scope narrowing in deep agent hierarchies
 - **Emergency Revocation:** Incident response and containment strategies
@@ -310,7 +310,7 @@ if __name__ == "__main__":
 
 1. **Scope Attenuation is One-Way:** Once delegated, an agent cannot escalate scope. A Writer Agent with `read:data:reports` cannot request `read:data:*` -- the broker will reject it.
 
-2. **Chain Integrity:** The delegation chain is cryptographically signed. If an agent attempts to forge a delegation link, the signature verification fails.
+2. **Chain Integrity:** The delegation chain is part of the token, and the broker signs the token. If an agent changes a link, the token's signature no longer matches and the token is refused.
 
 3. **Audit Trail:** Every delegation is logged. You can query audit events to see which agent delegated to which agent, at what time, with what scope.
 
@@ -366,7 +366,7 @@ class WriterAgentDangerous:
 
 ### Use Case
 
-A microservices architecture where different services have different trust boundaries and access levels. A payment service should never access customer PII, and a user service should never access billing data. Each service is registered as an app with a scope ceiling, and the operator controls what scopes each service can request.
+A microservices architecture where different services have different trust boundaries and access levels. A payment service should never access customer PII, and a user service should never access billing data. Each service is registered as an app with a scope ceiling, and the operator controls what scopes each service can give its agents. The app's own token does not open any data: it only lets the service create launch tokens. The data is opened by the tokens of the agents that register with them.
 
 ### When to Use
 
@@ -398,186 +398,74 @@ flowchart TB
         ORDERDB["Order Database"]
     end
 
-    CS -->|"POST /v1/app/auth<br/>client_id, client_secret"| B
-    B -->|"JWT(read:pii:*)"| CS
+    CS -->|"app sign-in, then launch token<br/>allowed_scope read:pii:*"| B
+    PS -->|"app sign-in, then launch token<br/>allowed_scope read:billing:*, write:billing:*"| B
+    OS -->|"app sign-in, then launch token<br/>allowed_scope read:orders:*, write:orders:*"| B
 
-    PS -->|"POST /v1/app/auth<br/>client_id, client_secret"| B
-    B -->|"JWT(read:billing:*,<br/>write:billing:*)"| PS
-
-    OS -->|"POST /v1/app/auth<br/>client_id, client_secret"| B
-    B -->|"JWT(read:orders:*)"| OS
-
-    CS -->|"read:pii:*"| PIIDB
-    PS -->|"read:billing:*, write:billing:*"| BILLDB
-    OS -->|"read:orders:*"| ORDERDB
+    CS -->|"its agent's token: read:pii:*"| PIIDB
+    PS -->|"its agent's token: read:billing:*, write:billing:*"| BILLDB
+    OS -->|"its agent's token: read:orders:*, write:orders:*"| ORDERDB
 
     Apps -->|"scope ceilings<br/>enforce boundaries"| B
 ```
 
 ### Python Code Example
 
+The operator registers each service once, with its own ceiling:
+
+```bash
+awrit app register --name customer-service --scopes "read:pii:*"
+awrit app register --name payment-service --scopes "read:billing:*,write:billing:*"
+awrit app register --name order-service --scopes "read:orders:*,write:orders:*"
+```
+
+Each service then asks for launch tokens. The broker refuses one that goes beyond the service's ceiling:
+
 ```python
 import os
 import requests
-from abc import ABC, abstractmethod
-from typing import Dict, Any
-
-# ── Service-Specific Configuration ──────────────────────────────────
 
 BROKER = os.environ.get("AGENTWRIT_BROKER_URL", "https://broker.internal:8080")
 
-class ServiceConfig:
-    """Configuration for a microservice app."""
 
-    def __init__(self, service_name: str, client_id: str, client_secret: str):
-        self.service_name = service_name
-        self.client_id = client_id
-        self.client_secret = client_secret
+class Service:
+    """A microservice that is registered as an app and starts its own agents."""
 
+    def __init__(self, name: str, client_id: str, client_secret: str):
+        self.name = name
+        resp = requests.post(f"{BROKER}/v1/app/auth", json={
+            "client_id": client_id,
+            "client_secret": client_secret,
+        }, timeout=10)
+        resp.raise_for_status()
+        # This token only lets the service create launch tokens. It opens no data.
+        self.app_token = resp.json()["access_token"]
 
-# Each service has registered client credentials with restricted scope ceiling
-CONFIG = {
-    "customer": ServiceConfig(
-        "customer-service",
-        os.environ.get("CUSTOMER_CLIENT_ID", "app-customer"),
-        os.environ.get("CUSTOMER_CLIENT_SECRET", "sk_...")
-    ),
-    "payment": ServiceConfig(
-        "payment-service",
-        os.environ.get("PAYMENT_CLIENT_ID", "app-payment"),
-        os.environ.get("PAYMENT_CLIENT_SECRET", "sk_...")
-    ),
-    "order": ServiceConfig(
-        "order-service",
-        os.environ.get("ORDER_CLIENT_ID", "app-order"),
-        os.environ.get("ORDER_CLIENT_SECRET", "sk_...")
-    ),
-}
-
-
-class MicroService(ABC):
-    """Base class for microservices using scoped app credentials."""
-
-    def __init__(self, config: ServiceConfig):
-        self.config = config
-        self.token = None
-
-    @abstractmethod
-    def _business_logic(self) -> Any:
-        """Service-specific business logic."""
-        pass
-
-    def authenticate(self, task_id: str) -> bool:
-        """Authenticate as app and get scoped token."""
-        try:
-            resp = requests.post(f"{BROKER}/v1/app/auth", json={
-                "client_id": self.config.client_id,
-                "client_secret": self.config.client_secret
+    def launch_token(self, task_id: str, scope: list) -> requests.Response:
+        """Ask for a launch token. An agent registers with it and gets the scoped token."""
+        return requests.post(f"{BROKER}/v1/app/launch-tokens",
+            headers={"Authorization": f"Bearer {self.app_token}"},
+            json={
+                "agent_name": f"{self.name}-worker",
+                "orch_id": self.name,
+                "task_id": task_id,
+                "allowed_scope": scope,
             }, timeout=10)
-            resp.raise_for_status()
-            data = resp.json()
-            self.token = data["access_token"]
-            scopes = data.get("scopes", [])
-            print(f"[{self.config.service_name}] Authenticated with scopes: {scopes}")
-            return True
-        except Exception as e:
-            print(f"[{self.config.service_name}] Authentication failed: {e}")
-            return False
-
-    def execute(self, task_id: str) -> bool:
-        """Authenticate and execute service logic."""
-        if not self.authenticate(task_id):
-            return False
-        return self._business_logic()
-
-
-class CustomerService(MicroService):
-    """Service for customer data (PII scope only)."""
-
-    def _business_logic(self) -> Any:
-        """Fetch and process customer data."""
-        print(f"[{self.config.service_name}] Executing with app token")
-
-        headers = {"Authorization": f"Bearer {self.token}"}
-
-        # This service CAN read customer PII (read:pii:*)
-        print(f"[{self.config.service_name}] ✓ Reading customer records")
-
-        # This service CANNOT request billing scope
-        # The app's scope ceiling prevents this
-        print(f"[{self.config.service_name}] ✗ Cannot access billing data (scope ceiling enforced)")
-
-        return True
-
-
-class PaymentService(MicroService):
-    """Service for payment/billing (billing scope only)."""
-
-    def _business_logic(self) -> Any:
-        """Process payments."""
-        print(f"[{self.config.service_name}] Executing with app token")
-
-        headers = {"Authorization": f"Bearer {self.token}"}
-
-        # This service CAN read/write billing data
-        print(f"[{self.config.service_name}] ✓ Processing payment (read:billing:*, write:billing:*)")
-
-        # This service CANNOT request PII scope
-        print(f"[{self.config.service_name}] ✗ Cannot access PII (scope ceiling enforced)")
-
-        return True
-
-
-class OrderService(MicroService):
-    """Service for orders (orders scope only)."""
-
-    def _business_logic(self) -> Any:
-        """Process orders."""
-        print(f"[{self.config.service_name}] Executing with app token")
-
-        headers = {"Authorization": f"Bearer {self.token}"}
-
-        # This service CAN read/write order data
-        print(f"[{self.config.service_name}] ✓ Processing order (read:orders:*, write:orders:*)")
-
-        # Isolated from other data domains
-        print(f"[{self.config.service_name}] ✗ Cannot access PII or billing data")
-
-        return True
 
 
 def run_multi_service_pipeline():
-    """Execute all services with scope isolation."""
-    print("=== Multi-Service Authorization Pattern ===\n")
-    print("Each service authenticates with app credentials and receives scoped tokens.\n")
+    payment = Service("payment-service",
+                      os.environ["PAYMENT_CLIENT_ID"], os.environ["PAYMENT_CLIENT_SECRET"])
 
-    task_id = "multi-service-task-2026-0215"
+    own = payment.launch_token("invoice-run-0215", ["read:billing:*", "write:billing:*"])
+    print("payment-service asks for billing:", own.status_code)   # 201
 
-    # Execute all services
-    services = [
-        CustomerService(CONFIG["customer"]),
-        PaymentService(CONFIG["payment"]),
-        OrderService(CONFIG["order"]),
-    ]
+    other = payment.launch_token("invoice-run-0215", ["read:pii:*"])
+    print("payment-service asks for PII:", other.status_code)     # 403, over its ceiling
 
-    results = []
-    for svc in services:
-        result = svc.execute(task_id)
-        results.append(result)
-        print()
-
-    success = all(results)
-    print(f"\n✓ All services executed. Success: {success}")
-    print("\nScope Isolation Summary:")
-    print("─" * 60)
-    print("Customer App: read:pii:*")
-    print("Payment App:  read:billing:*, write:billing:*")
-    print("Order App:    read:orders:*, write:orders:*")
-    print("─" * 60)
-    print("\nKey benefit: If payment-service is compromised,")
-    print("attacker can only access billing data, not PII or orders.")
-
-    return success
+    # An agent now registers with own.json()["launch_token"], as in Pattern 6. Its token
+    # carries the billing scopes. The billing database's service checks that token with
+    # POST /v1/token/validate and compares the scopes before it answers.
 
 
 if __name__ == "__main__":
@@ -586,15 +474,15 @@ if __name__ == "__main__":
 
 ### Security Considerations
 
-1. **Scope Ceiling Enforcement:** Each app is registered with a scope ceiling. The broker rejects any request for scopes beyond this ceiling.
+1. **Scope Ceiling Enforcement:** Each app is registered with a scope ceiling. The broker refuses a launch token with scopes beyond this ceiling.
 
-2. **Service Isolation:** A compromised payment service cannot escalate to access PII. The scope boundary is cryptographic and enforced at the broker level.
+2. **Service Isolation:** A compromised payment service cannot get a token with PII scopes. The services that hold the data must check each token with the broker and compare its scopes: the broker does not see calls to them.
 
 3. **Operator Control:** The operator registers apps and sets scope ceilings via `awrit app register`. Services inherit these restrictions automatically.
 
-4. **Short-Lived Tokens:** App tokens have short TTLs (configurable, default 30 minutes), reducing damage window from a compromise.
+4. **Short-Lived Tokens:** App tokens have short TTLs (configurable, default 30 minutes), and an agent's token cannot last longer than the app's `token_ttl`. The client secret does not expire, so whoever has it can sign in again until the app is removed.
 
-5. **Revocation Granularity:** If a service is compromised, the operator can revoke all tokens for that app without affecting other services.
+5. **Revocation Granularity:** If a service is compromised, the operator can remove its app (`awrit app remove --id <app-id>`), which stops the app and all its agents without affecting other services.
 
 ### What Goes Wrong Without AgentWrit
 
@@ -630,8 +518,8 @@ class PaymentServiceDangerous:
 #
 # With AgentWrit, the attacker would only get:
 #   - Billing data (app's scope ceiling)
-#   - For 30 minutes (token TTL)
-#   - With full audit trail showing the breach
+#   - Until the operator removes the app
+#   - With each launch token and agent recorded in the audit trail
 ```
 
 ---
@@ -644,7 +532,7 @@ Explicit lifecycle management where tokens are created when tasks begin and rele
 - **Audit clarity:** Query the audit trail to see when tokens were issued and released
 - **Metering:** Track resource consumption between token issue and release
 - **Billing:** Bill customers based on credential lifetime (not just task duration)
-- **Anomaly detection:** A token that never gets released is suspicious
+- **Anomaly detection:** A token that never gets released stands out in the audit trail. The broker does not look for it, you do
 
 ### When to Use
 
@@ -677,13 +565,13 @@ sequenceDiagram
     Note over Agent: Work for N seconds<br/>(task runs 45 seconds)
 
     Agent->>Broker: 2. POST /v1/token/release<br/>Authorization: DPoP <token><br/>DPoP: <key proof>
-    Broker->>AuditLog: event: token_released<br/>timestamp: 2026-02-15T10:30:45Z<br/>agent_id: abc<br/>duration_seconds: 45
+    Broker->>AuditLog: event: token_released<br/>timestamp: 2026-02-15T10:30:45Z<br/>agent_id: abc
 
     Broker-->>Agent: 204 No Content
 
-    BillingSystem->>AuditLog: Query issued+released events
-    AuditLog-->>BillingSystem: Credential lifetime: 45 seconds
-    BillingSystem->>BillingSystem: Bill customer: 45 seconds × $0.001/sec
+    BillingSystem->>AuditLog: Query token_issued and<br/>token_released events
+    AuditLog-->>BillingSystem: The two events, with timestamps
+    BillingSystem->>BillingSystem: Subtract, then bill: 45 seconds × $0.001/sec
 ```
 
 ### Python Code Example
@@ -817,12 +705,17 @@ class TokenLeakDetector:
         self.admin_token = admin_token
 
     @staticmethod
-    def _extract_jti(detail: str) -> Optional[str]:
-        match = re.search(r"jti=([a-f0-9]+)", detail)
+    def _extract_jti(detail: str, name: str = "jti") -> Optional[str]:
+        match = re.search(rf"\b{name}=([a-f0-9]+)", detail)
         return match.group(1) if match else None
 
     def find_leaked_tokens(self, task_id: str) -> Dict[str, Any]:
-        """Query audit log to find tokens issued but never released for a task."""
+        """Find tokens issued or renewed for a task that no agent released.
+
+        A renewed token replaces the one before it, so only the newest counts.
+        Tokens that ran out or were revoked are listed too. Not covered: tokens
+        handed on with /v1/delegate, and events after the oldest 1000.
+        """
         try:
             headers = {"Authorization": f"Bearer {self.admin_token}"}
 
@@ -831,7 +724,7 @@ class TokenLeakDetector:
                 f"{self.broker}/v1/audit/events",
                 params={
                     "task_id": task_id,
-                    "limit": 100,
+                    "limit": 1000,
                 },
                 headers=headers,
                 timeout=10
@@ -840,25 +733,32 @@ class TokenLeakDetector:
 
             events = resp.json().get("events", [])
 
-            # Find tokens with issued but no released
+            # Find tokens that were issued, and those released or replaced
             issued_tokens = {}
             released_tokens = set()
+            replaced_tokens = set()
 
             for event in events:
                 if event["event_type"] == "token_issued":
                     jti = self._extract_jti(event.get("detail", ""))
                     if jti:
                         issued_tokens[jti] = event
+                elif event["event_type"] == "token_renewed":
+                    new_jti = self._extract_jti(event.get("detail", ""), "new_jti")
+                    old_jti = self._extract_jti(event.get("detail", ""), "old_jti")
+                    if new_jti and old_jti:
+                        issued_tokens[new_jti] = event
+                        replaced_tokens.add(old_jti)
                 elif event["event_type"] == "token_released":
                     jti = self._extract_jti(event.get("detail", ""))
                     if jti:
                         released_tokens.add(jti)
 
-            # Tokens that were issued but not released
+            # Tokens that were neither released nor replaced by a renewal
             leaked = {
                 jti: event
                 for jti, event in issued_tokens.items()
-                if jti not in released_tokens
+                if jti not in released_tokens and jti not in replaced_tokens
             }
 
             return {
@@ -911,8 +811,10 @@ def run_token_leak_detection():
     # In a real system, you would have an admin token
     # For this demo, we show the query structure
     print("Detecting leaked tokens (issued but never released):")
-    print("  Query: /v1/audit/events?task_id=<task>&event_type=token_issued")
-    print("  Match: Tokens not found in token_released events")
+    print("  Query: /v1/audit/events?task_id=<task>")
+    print("  Match: Tokens whose jti is not in a token_released event")
+    print("  A renewed token has a new ID: old_jti and new_jti in token_renewed connect them")
+    print("  Handed-on tokens are not covered: they are in delegation_created")
     print("\nThis helps detect:")
     print("  - Hung agents (token issued, work never completed)")
     print("  - Crashed agents (no cleanup)")
@@ -932,7 +834,7 @@ if __name__ == "__main__":
 
 3. **Billing Accuracy:** Token lifetime (not task duration) is the basis for metering. This ensures you only charge for credential exposure time.
 
-4. **Audit Completeness:** Every token has an entry in the audit log. You can reconstruct the full lifecycle of any credential.
+4. **Audit Completeness:** Issuing, renewing, releasing and revoking a token are recorded. A token that simply runs out leaves no event: work out its end from the time and `ttl=` of its `token_issued` entry.
 
 ### What Goes Wrong Without AgentWrit
 
@@ -965,7 +867,7 @@ class LongLivedCredentialAgent:
 # With AgentWrit token release pattern:
 # - Exact start/end timestamps
 # - Measured credential lifetime
-# - Automatic anomaly detection
+# - Tokens that were never released can be found in the audit trail
 # - Per-agent billing accuracy
 ```
 
@@ -975,7 +877,7 @@ class LongLivedCredentialAgent:
 
 ### Use Case
 
-A hierarchical AI system where an orchestrator delegates scope to specialists. The orchestrator has broad access and can delegate the same scope or narrower to child agents — but never more than it holds. Each delegation level is cryptographically signed and recorded in the audit trail.
+A hierarchical AI system where an orchestrator delegates scope to specialists. The orchestrator has broad access and can delegate the same scope or narrower to child agents — but never more than it holds. Each delegation level is recorded in the audit trail, and the chain travels inside the signed token.
 
 ### When to Use
 
@@ -1267,7 +1169,7 @@ def run_delegation_cascade():
     print("\n✓ Delegation cascade completed")
     print(f"  Orchestrator → Analyzer → Specialist")
     print(f"  Scope narrowed at each level (no escalation possible)")
-    print(f"  All actions recorded in audit trail with chain signatures")
+    print(f"  Each delegation is recorded in the audit trail")
 
     return True
 
@@ -1282,7 +1184,7 @@ if __name__ == "__main__":
 
 2. **Chain Depth Limit:** Maximum delegation depth is 5. This prevents infinite chains that could obscure authorization lineage.
 
-3. **Cryptographic Proof:** Each delegation step signs the chain. Forging delegation links would invalidate the signature.
+3. **Protected Chain:** The chain is part of the signed token. Changing a link makes the token's signature invalid.
 
 4. **Revocation Propagates Downward:** Revoking the orchestrator at chain-level invalidates its own token and every token handed down from it.
 
@@ -1315,16 +1217,16 @@ class AnalyzerDangerous:
 # Problems:
 # 1. No scope attenuation. Analyzer and Specialist have same access as Orchestrator.
 # 2. No delegation proof. Can't verify Specialist was authorized by Analyzer.
-# 3. No chain signing. A rogue agent could forge delegation claims.
+# 3. No signed token that carries the chain. A rogue agent could make up delegation claims.
 # 4. No depth limit. Could create infinite delegation chains.
 # 5. No escalation prevention. Specialist could claim to have broader scope.
 #
 # With AgentWrit delegation pattern:
 # - Each level has narrower scope enforced by broker
-# - Cryptographic proof of authorization lineage
-# - Chain signatures prevent forgery
+# - The signed token shows who authorized whom
+# - A changed chain makes the token invalid
 # - Depth limit prevents infinite chains
-# - Escalation is cryptographically impossible
+# - The broker refuses to hand on more than the giver holds
 ```
 
 ---
@@ -1370,7 +1272,7 @@ flowchart TB
         direction TB
         UpdateRevList["Update revocation list"]
         LogEvent["Log revocation event"]
-        Notify["Notify all resource servers"]
+        Notify["Refuse the token at the broker's<br/>own routes and at validate"]
     end
 
     subgraph effect["Effect"]
@@ -1515,14 +1417,13 @@ class EmergencyRevocationManager:
             resp = requests.post(f"{self.broker}/v1/revoke", json={
                 "level": level.value,
                 "target": target,
-                "reason": reason,
                 **({"app_id": app_id} if app_id else {}),
             }, headers=headers, timeout=10)
             resp.raise_for_status()
 
             print(f"[Revocation] Revoked at {level.value} level")
             print(f"[Revocation] Target: {target}")
-            print(f"[Revocation] Reason: {reason}")
+            print(f"[Revocation] Reason (for your incident log, the broker does not store it): {reason}")
             return True
         except Exception as e:
             print(f"[Revocation] Revocation failed: {e}")
@@ -1541,10 +1442,10 @@ class AuditQueryManager:
         try:
             headers = {"Authorization": f"Bearer {self.admin_token}"}
 
-            # Query recent revocation events
-            resp = requests.get(f"{self.broker}/v1/audit/events", json={
+            # The entry carries the target as agent_id, at every level
+            resp = requests.get(f"{self.broker}/v1/audit/events", params={
                 "event_type": "token_revoked",
-                "limit": 10,
+                "agent_id": target,
             }, headers=headers, timeout=10)
             resp.raise_for_status()
 
@@ -1616,7 +1517,7 @@ def run_incident_response():
     print("\nKey benefits:")
     print("  - Targeted revocation (not all-or-nothing)")
     print("  - Immediate effect (no wait for token expiration)")
-    print("  - Audit trail shows what was revoked and why")
+    print("  - Audit trail shows what was revoked and when")
     print("  - Operators maintain control without redeployment")
 
     return True
@@ -1630,7 +1531,7 @@ def demonstrate_revocation_effect():
     print()
 
     print("Agent request:")
-    print("  GET /api/data")
+    print("  POST /v1/token/renew (at the broker)")
     print("  Authorization: DPoP <revoked-token>")
     print()
 
@@ -1652,9 +1553,9 @@ def demonstrate_revocation_effect():
     print("  (the audit log records token_revoked_access; the caller is not told why)")
     print()
 
-    print("Effect: Agent cannot proceed. No data accessed.")
+    print("Effect: The broker refuses the token. A service that asks validate gets valid: false.")
     print("Duration: Immediate (no wait for natural expiration)")
-    print("Reversal: Only by reissuing token from broker")
+    print("Reversal: None. The agent registers again with a new launch token")
 
 
 if __name__ == "__main__":
@@ -1666,11 +1567,11 @@ if __name__ == "__main__":
 
 1. **Four Levels of Control:** Token, agent, task, and chain revocation provide granular control. Choose the narrowest blast radius appropriate to the incident.
 
-2. **Immediate Effect:** Revocation is effective immediately on the next request validation. No waiting for token expiration.
+2. **Immediate Effect:** The broker refuses a revoked token from the next check on. The broker does not notify other services: one that asks validate on each request sees the revocation, one that only checks the signature does not.
 
-3. **No Token Reissue:** Once revoked, a token cannot be reissued without re-registering the agent. This prevents accidental reuse.
+3. **No Undo:** A revoked token stays revoked. To go on, the agent registers again with a new launch token.
 
-4. **Audit Trail:** Every revocation is logged with reason, timestamp, and operator ID. This provides accountability.
+4. **Audit Trail:** A successful cancel is recorded with its time, level and target. The entry does not hold your reason, and it does not name a person, because operators share one admin secret: note both in your own incident log.
 
 5. **Idempotent:** Revoking an already-revoked token is safe (succeeds with no error).
 
@@ -2063,7 +1964,7 @@ if __name__ == "__main__":
 
 4. **Ed25519 Signature Verification:** The broker verifies the Ed25519 signature over the nonce. Invalid signatures are rejected immediately.
 
-5. **Key Rotation:** New keypairs should be generated for each task or on a schedule. Compromised keys affect only credentials signed with that key.
+5. **Key Rotation:** Generate a new key pair for each registration. The broker does not do this for you. A stolen key is useful only with the tokens bound to it.
 
 ### What Goes Wrong Without AgentWrit
 
@@ -2095,14 +1996,14 @@ class UnsafeRegistration:
 # Generated once, used for months
 AGENT_KEY = ed25519.Ed25519PrivateKey.generate()  # One-time setup
 # PROBLEM: If compromised, valid for months
-# With AgentWrit: Keys rotated per-task, valid for minutes
+# With AgentWrit: use a new key per registration; tokens bound to it stop when the session ends
 
 
 # With AgentWrit BYOK:
 # - Nonce challenge proves key possession without exposing it
 # - Private keys stay local and never transmitted
 # - Single-use launch tokens prevent registration replay
-# - Keys rotated frequently (per-task)
+# - A new key for each registration, generated by the agent
 ```
 
 ---
@@ -2132,21 +2033,21 @@ When implementing AgentWrit patterns, verify:
 - [ ] Revocation levels are understood (token, agent, task, chain)
 - [ ] Operator can revoke without redeploying agents
 - [ ] Revocation is tested regularly in incident drills
-- [ ] Audit trail captures all revocation events with reason
+- [ ] Audit trail shows each revocation; the reason and the person are noted in your own incident log
 - [ ] Revoked tokens cannot be reissued (must re-register)
 
 ### Audit and Compliance
 
-- [ ] Audit events are logged for all token operations
-- [ ] Hash chaining makes audit trail tamper-evident
+- [ ] Your services log each access themselves (the broker records its own operations, not theirs, and not successful validations)
+- [ ] The `id` and `hash` of the last audit event are saved regularly where the broker's server cannot write (why: [Concepts](concepts.md), Component 5)
 - [ ] Audit trail is retained per compliance requirements
-- [ ] PII is sanitized before logging
+- [ ] App, agent, task and orchestrator names contain no personal data (the broker masks only values after four secret-like words)
 - [ ] Query audit trail to verify credential lifecycle
 
 ### Deployment and Operations
 
 - [ ] App scope ceilings match the union of all expected scopes
-- [ ] Broker is deployed as high-availability, critical infrastructure
+- [ ] Broker is protected as critical infrastructure and its restart is planned for (it runs as a single instance)
 - [ ] Audit database is separated from main application database
 - [ ] Admin secret rotation is scheduled and tested
 - [ ] Monitoring alerts on revocation events
@@ -2157,9 +2058,9 @@ When implementing AgentWrit patterns, verify:
 
 ### Pitfall 1: Overly Broad Scope Ceilings
 
-**Problem:** Setting `scope_ceiling: *:*:*` defeats the purpose of scope isolation.
+**Problem:** Giving every app a ceiling such as `read:data:*,write:data:*` defeats the purpose of scope isolation.
 
-**Solution:** Define scope ceilings narrowly. For a payment microservice, use `read:billing:*,write:billing:*`, not `*:*:*`.
+**Solution:** Define scope ceilings narrowly. For a payment microservice, use `read:billing:*,write:billing:*`. (`*:*:*` does not mean "everything": `*` is a wildcard only in the last part, so that ceiling allows no normal scope.)
 
 ### Pitfall 2: Not Releasing Tokens
 
@@ -2169,9 +2070,9 @@ When implementing AgentWrit patterns, verify:
 
 ### Pitfall 3: Overly Permissive App Scope Ceilings
 
-**Problem:** Registering apps with broad scope ceilings (e.g., `*:*:*`) defeats service isolation.
+**Problem:** Registering apps with broad scope ceilings (e.g., the scopes of several services) defeats service isolation.
 
-**Solution:** Register each app with narrow scope ceilings. A payment app should have `read:billing:*,write:billing:*`, not `*:*:*`.
+**Solution:** Register each app with narrow scope ceilings. A payment app should have `read:billing:*,write:billing:*` and nothing else.
 
 ### Pitfall 4: Delegation Loops
 

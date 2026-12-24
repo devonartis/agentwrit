@@ -62,8 +62,8 @@ app:audit:read
 | Scope | Routes it opens |
 |---|---|
 | `app:launch-tokens:*` | `POST /v1/app/launch-tokens` — create a launch token, **ceiling enforced** |
-| `app:agents:*` | (reserved for future agent management) |
-| `app:audit:read` | (reserved for scoped audit access) |
+| `app:agents:*` | (reserved: opens no route today) |
+| `app:audit:read` | (reserved: opens no route today) |
 
 **What it cannot do:**
 - Call `POST /v1/revoke` — no `admin:revoke:*` scope
@@ -185,7 +185,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-    SECRET["🔑 Admin Secret<br/><i>Root of trust — never travels, never expires</i>"]
+    SECRET["🔑 Admin Secret<br/><i>Root of trust — sent to the broker only at sign-in, never expires</i>"]
     ADMIN["🛡️ Admin JWT<br/><i>5 min · human/script — manages the system</i>"]
     APP["📦 App JWT<br/><i>30 min · software — manages its own agents</i>"]
     LAUNCH["🎫 Launch Token<br/><i>30s · one-time-use — delivered to the agent</i>"]
@@ -229,9 +229,9 @@ At every step, authority can never expand. The admin defines what apps can do. A
 | `DELETE /v1/admin/apps/{id}` | ✓ | ✗ | ✗ |
 | `POST /v1/app/launch-tokens` | ✗ | ✓ (ceiling enforced) | ✗ |
 | `POST /v1/register` | ✗ | ✗ | — (produces agent JWT) |
-| `POST /v1/token/validate` | ✗ | ✗ | ✓ |
+| `POST /v1/token/validate` (public, needs no token) | ✓ | ✓ | ✓ |
 | `POST /v1/token/renew` (with key proof) | ✗ | ✗ | ✓ |
-| `POST /v1/token/release` (with key proof) | ✗ | ✗ | ✓ |
+| `POST /v1/token/release` (the token's own holder) | ✓ | ✓ | ✓ (with key proof) |
 | `POST /v1/delegate` (with key proof) | ✗ | ✗ | ✓ |
 | `POST /v1/revoke` | ✓ | ✗ | ✗ |
 | `GET /v1/audit/events` | ✓ | ✗ | ✗ |
@@ -245,7 +245,7 @@ At every step, authority can never expand. The admin defines what apps can do. A
 You know who holds which token. Next, understand what those tokens can actually *do*:
 
 **[Scopes and Permissions →](scope-model.md)**
-The `action:resource:identifier` format, coverage rules, and the four enforcement points.
+The `action:resource:identifier` format, coverage rules, and the enforcement points.
 
 Or explore related topics:
 

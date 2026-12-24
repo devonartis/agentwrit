@@ -4,7 +4,8 @@ info:
   description: >
     Ephemeral agent credentialing broker. Issues short-lived, scope-attenuated
     EdDSA JWT tokens to AI agents via Ed25519 challenge-response identity
-    verification. All error responses use RFC 7807 application/problem+json.
+    verification. Error responses use RFC 7807 application/problem+json, except
+    for an unknown path (404) or a wrong method (405), which are plain text.
   version: "2.0.0"
   contact:
     name: AgentWrit
@@ -126,8 +127,8 @@ paths:
       summary: Renew a token
       description: >
         Verifies the access token from the Authorization header and issues a
-        replacement token with the same subject, scope, task, orchestration,
-        delegation chain, and TTL but fresh timestamps and a new JTI. The
+        replacement token with the same subject, scope, task, orchestration
+        and TTL but fresh timestamps and a new JTI. The
         original token's TTL is preserved, subject to MaxTTL clamping and to the
         app's current token_ttl: a longer lifetime is shortened to it. The
         previous token is revoked before the replacement is issued. Only
@@ -305,9 +306,9 @@ paths:
       tags: [Audit]
       summary: Query the audit trail
       description: >
-        Returns tamper-evident audit events with optional filtering by agent_id,
-        task_id, event_type, and outcome. Events are stored with hash chain
-        verification. Requires Bearer token with admin:audit:* scope.
+        Returns audit events with optional filtering by agent_id, task_id,
+        event_type, and outcome. Each event holds its own hash and the hash of
+        the event before it. Requires Bearer token with admin:audit:* scope.
       operationId: getAuditEvents
       security:
         - bearerAuth: ["admin:audit:*"]
@@ -609,8 +610,8 @@ paths:
       summary: Authenticate as an app
       description: >
         Exchanges app credentials (client_id and client_secret) for a Bearer token.
-        The token carries the app's scope ceiling. Rate-limited to 10 requests/minute
-        per client_id (0.167 req/sec, burst 3) to prevent credential stuffing.
+        The token carries the fixed app scopes, not the app's scope ceiling. Rate-limited to 10 requests/minute
+        per client_id (0.167 req/sec, burst 3) to slow down guessing.
       operationId: appAuth
       requestBody:
         required: true
@@ -737,7 +738,9 @@ components:
     NotSaved:
       description: >
         The cancellation could not be saved to the database
-        (detail "cancellation was not saved; retry"). Retry the same request.
+        (detail "cancellation was not saved; retry"). Send the request again. A
+        call that needs a key proof, such as renewal, needs a fresh one: a proof
+        works once.
         Renewal also answers 503 when the app's current limit could not be read
         (detail "the app's current limit could not be checked; retry"): send it
         again with a fresh key proof.
@@ -1100,7 +1103,7 @@ components:
                 type: string
               detail:
                 type: string
-                description: Human-readable description (PII-sanitized)
+                description: Human-readable description. Values after the words secret, password, token_value and private_key are masked
               resource:
                 type: string
                 description: Target resource path (e.g. API endpoint)
@@ -1188,7 +1191,7 @@ components:
           type: array
           items:
             type: string
-          description: Scopes the agent is allowed to request (e.g., ["*:*:*"])
+          description: Scopes the agent is allowed to request (e.g., ["read:data:*"])
         ttl:
           type: integer
           minimum: 1

@@ -56,7 +56,7 @@ AgentWrit is built on these core security principles:
 2. **Ed25519 Signatures**: All tokens are cryptographically signed using Ed25519
 3. **Scope Attenuation**: Token scopes are validated against requested operations
 4. **Zero-Trust Validation**: Every request is validated independently; no trust is cached
-5. **Immutable Audit Trail**: All authorization decisions are logged and cannot be modified
+5. **Hash-Chained Audit Trail**: Issuing, handing on and revoking credentials, and most refusals, are recorded in a hash chain that shows most later changes ([limits](docs/concepts.md#component-5-tamper-evident-audit-logging))
 6. **Minimal State**: The broker maintains only essential state to reduce attack surface
 7. **Defense in Depth**: Multiple validation layers protect against bypass attempts
 
@@ -66,8 +66,8 @@ Users should be aware of these limitations when deploying AgentWrit:
 
 - **Single Broker Instance**: The broker is designed as a single instance within a secure network. It does not support clustering or horizontal scaling. High availability requires load balancer failover.
 - **Signing Key Persistence**: The broker loads or creates an Ed25519 key at `AA_SIGNING_KEY_PATH` (default `./signing.key`). Persist this file across restarts so previously issued tokens remain valid; losing or rotating the key invalidates outstanding JWTs.
-- **Persistence Model**: Audit events, revocations, apps, agents, and related state persist to SQLite via `AA_DB_PATH`. Some operational details may still be reset on upgrade; see operator docs for your deployment.
-- **X-Forwarded-For Trust**: The broker trusts `X-Forwarded-For` headers for request attribution in audit logs. This requires proper reverse proxy configuration and should only be used in trusted networks.
+- **Persistence Model**: Audit events, revocations and apps persist to SQLite via `AA_DB_PATH`. Registered agents, launch tokens, nonces and used key proofs are kept in memory only and are gone after a restart. Some operational details may still be reset on upgrade; see operator docs for your deployment.
+- **X-Forwarded-For Trust**: The broker trusts `X-Forwarded-For` headers to tell callers apart when it limits the rate of operator sign-ins. The audit log does not record addresses. Put the broker behind a reverse proxy that sets this header itself.
 - **Rate Limiting**: Selected endpoints (for example admin authentication) use built-in rate limiting. Additional throttling at the load balancer or reverse proxy is still recommended for production.
 
 For tracked operational issues and tech debt, see the project issue tracker on GitHub (this repository does not ship a separate `KNOWN-ISSUES.md` on `main`).

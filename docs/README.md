@@ -13,7 +13,7 @@ Start here. These pages explain what AgentWrit is, why it exists, and how every 
 | [What Is AgentWrit?](agentwrit-explained.md) | The problem, the solution, and the three token types — no prior knowledge required |
 | [Foundations](foundations.md) | What tokens are, why they beat API keys, and how JWTs work under the hood |
 | [The Three Actors](roles.md) | Operator, Application, Agent — who holds what token and why |
-| [Scopes and Permissions](scope-model.md) | The `action:resource:identifier` format, coverage rules, and the four enforcement points |
+| [Scopes and Permissions](scope-model.md) | The `action:resource:identifier` format, coverage rules, and the enforcement points |
 | [The Credential Lifecycle](credential-model.md) | Every credential's claims, TTLs, and how they flow through the attenuation chain |
 | [Design Decisions](design-decisions.md) | Why we chose JWTs, Ed25519, SPIFFE, hash-chained audit, and everything else |
 
@@ -50,7 +50,7 @@ Lookup documentation for endpoints, CLI commands, and internals.
 
 | Reference | What it covers |
 |-----------|---------------|
-| [API Reference](api.md) | All 19 HTTP endpoints — request/response formats, error codes, rate limits |
+| [API Reference](api.md) | All 18 HTTP endpoints — request/response formats, error codes, rate limits |
 | [CLI Reference (awrit)](awrit-reference.md) | Every `awrit` command with examples and output formats |
 | [Architecture](architecture.md) | Internal package map, component diagrams, data flow |
 | [Implementation Map](implementation-map.md) | Where every feature lives in the codebase — file paths, function names, test locations |

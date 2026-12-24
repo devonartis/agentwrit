@@ -16,7 +16,7 @@ AgentWrit sits between AI agents and the resources they need to access, providin
 
 > **More diagrams:** [Token Lifecycle](token-lifecycle.md) · [Security Topology](security-topology.md)
 
-**Broker** (`cmd/broker`) -- The central authority. Loads or generates a persistent Ed25519 signing key (`internal/keystore`), issues EdDSA-signed JWTs, validates challenge-response registrations, manages scope attenuation, delegation, revocation, and maintains a hash-chained audit trail. All endpoints use `application/json` with RFC 7807 error responses.
+**Broker** (`cmd/broker`) -- The central authority. Loads or generates a persistent Ed25519 signing key (`internal/keystore`), issues EdDSA-signed JWTs, validates challenge-response registrations, manages scope attenuation, delegation, revocation, and maintains a hash-chained audit trail. Endpoints use `application/json`, and errors use RFC 7807, except for an unknown path or a wrong method, which answer in plain text.
 
 **App Service** (`internal/app`) -- Manages application registrations and app-level authentication. Operators register apps with `awrit app register`, which generates a client_id and client_secret. Apps authenticate with `POST /v1/app/auth` using those credentials to get scoped tokens.
 
@@ -86,7 +86,7 @@ agentwrit/
 |   |-- audit/                   # Hash-chained audit trail
 |   |-- authz/                   # Bearer middleware, scope checking, rate limiter
 |   |-- cfg/                     # Broker configuration from AA_* env vars
-|   |-- deleg/                   # Scope-attenuated delegation with chain signing
+|   |-- deleg/                   # Scope-attenuated delegation, chain carried in the token
 |   |-- handler/                 # HTTP handlers for all broker endpoints + security_hdl.go (SecurityHeaders)
 |   |-- identity/                # Challenge-response registration, SPIFFE IDs
 |   |-- keystore/                # Ed25519 signing key persistence (PKCS8 PEM)
@@ -117,7 +117,7 @@ Each service is initialized in `cmd/broker/main.go` with explicit constructor in
 | `authz` | `token`, `revoke`, `audit` | Token verification, revocation checks, scope violation audit |
 | `deleg` | `token`, `store`, `audit`, `keystore` | JWT issuance, chain persistence, audit, signing key |
 | `revoke` | `store` | Revocation persistence |
-| `audit` | `store` | Event persistence (hash chain rebuilt from disk on startup) |
+| `audit` | `store` | Event persistence (on startup the saved events are loaded and the hash chain goes on from the last one) |
 | `store` | — | Foundation — no dependencies |
 | `keystore` | — | Foundation — loads/generates Ed25519 key from disk |
 | `cfg` | — | Foundation — parses `AA_*` env vars and config files |
@@ -127,7 +127,7 @@ Each service is initialized in `cmd/broker/main.go` with explicit constructor in
 
 ## Pattern Components Mapped to Code
 
-The 8-component Ephemeral Agent Credentialing pattern maps to Go packages. Components 1–5, 7, and 8 are fully implemented. Component 6 (Agent-to-Agent Mutual Authentication) has a package (`mutauth`) but is not wired into the broker — it is planned work. Note: server-side mTLS transport (via `AA_TLS_MODE=mtls`) is implemented in `cmd/broker/serve.go` using Go stdlib `crypto/tls` and is independent of the `mutauth` package. The `mutauth` package implements the pattern's agent-to-agent authentication handshake, which is a different concern.
+The 8-component Ephemeral Agent Credentialing pattern maps to Go packages. Components 1–5, 7, and 8 are fully implemented. Component 6 (Agent-to-Agent Mutual Authentication) has a package (`mutauth`) but is not wired into the broker, so it protects nothing in a running deployment. Note: server-side mTLS transport (via `AA_TLS_MODE=mtls`) is implemented in `cmd/broker/serve.go` using Go stdlib `crypto/tls` and is independent of the `mutauth` package. The `mutauth` package implements the pattern's agent-to-agent authentication handshake, which is a different concern.
 
 | Pattern Component | Go Packages | Key Types | Key Functions |
 |---|---|---|---|
@@ -139,7 +139,7 @@ The 8-component Ephemeral Agent Credentialing pattern maps to Go packages. Compo
 | 2. Short-Lived Task-Scoped Tokens | `token`, `authz` | `TknSvc`, `TknClaims`, `IssueReq`, `Revoker` | `TknSvc.Issue()`, `TknSvc.Verify()`, `TknSvc.Renew()`, `TknSvc.SetRevoker()` |
 | 3. Zero-Trust Enforcement | `authz`, `handler` | `ValMw`, `RateLimiter` | `ValMw.Wrap()`, `ValMw.RequireScope()`, `ValMw.RequireAnyScope()`, `ScopeIsSubset()` |
 | 4. Automatic Expiration & Revocation | `revoke`, `token`, `handler` | `RevSvc`, `Revoker`, `RevokeHdl`, `ReleaseHdl` | `RevSvc.Revoke()`, `RevSvc.RevokeByJTI()`, `RevSvc.IsRevoked()`, `RevSvc.LoadFromEntries()` |
-| 5. Immutable Audit Logging | `audit`, `handler` | `AuditLog`, `AuditEvent`, `AuditHdl`, `RecordOption` | `AuditLog.Record()`, `AuditLog.Query()`, `WithOutcome()`, `WithResource()` |
+| 5. Tamper-Evident Audit Logging | `audit`, `handler` | `AuditLog`, `AuditEvent`, `AuditHdl`, `RecordOption` | `AuditLog.Record()`, `AuditLog.Query()`, `WithOutcome()`, `WithResource()` |
 | 6. Mutual Authentication | `mutauth` *(not wired)* | `MutAuthHdl`, `Discovery`, `Heartbeat` | Agent-to-agent auth handshake. Package exists but is not registered in `cmd/broker/main.go`. Planned. (Server-side mTLS is separate — see `cmd/broker/serve.go`.) |
 | 7. Delegation Chain Verification | `deleg`, `handler` | `DelegSvc`, `DelegHdl`, `DelegRecord` | `DelegSvc.Delegate()` |
 | 8. Operational Observability | `obs`, `handler` | `HealthHdl`, `MetricsHdl` | `obs.Ok()`, `obs.Warn()`, `obs.Fail()`, `obs.Trace()`, `/v1/health`, `/v1/metrics` |
@@ -160,7 +160,7 @@ Request → RequestID → Logging → MaxBytesBody → SecurityHeaders → [Rout
   Registration:       → Handler (launch token validated in body, not Bearer)
 ```
 
-Not all routes use every middleware. Public endpoints (health, challenge, metrics) skip `ValMw` and `ValMw.RequireScope`. `SecurityHeaders` (`internal/handler/security_hdl.go`) and `MaxBytesBody` (`internal/problemdetails/problemdetails.go`) are global middleware applied to ALL requests. Execution order on an incoming request: `RequestID → Logging → MaxBytesBody → SecurityHeaders → route handler`. `SecurityHeaders` sets `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `X-Frame-Options: DENY` on every response, and adds `Strict-Transport-Security` (HSTS) when `AA_TLS_MODE` is `tls` or `mtls`. `MaxBytesBody` enforces a 1 MB request body limit — oversized requests get HTTP 413 before reaching any handler.
+Not all routes use every middleware. Public endpoints (health, challenge, metrics) skip `ValMw` and `ValMw.RequireScope`. `SecurityHeaders` (`internal/handler/security_hdl.go`) and `MaxBytesBody` (`internal/problemdetails/problemdetails.go`) are global middleware. Execution order on an incoming request: `RequestID → Logging → MaxBytesBody → SecurityHeaders → route handler`. `SecurityHeaders` sets `X-Content-Type-Options: nosniff`, `Cache-Control: no-store`, and `X-Frame-Options: DENY` on responses, and adds `Strict-Transport-Security` (HSTS) when `AA_TLS_MODE` is `tls` or `mtls`. `MaxBytesBody` enforces a 1 MB request body limit — oversized requests get HTTP 413 before reaching any handler.
 
 ---
 
@@ -305,7 +305,7 @@ flowchart LR
 
 2. **Persistent Ed25519 signing key.** On first startup, the broker generates an Ed25519 key pair via `crypto/rand` and writes it to `AA_SIGNING_KEY_PATH` (default `./signing.key`) in PKCS8 PEM format with `0600` permissions. On subsequent startups, the existing key is loaded from disk. Tokens remain valid across restarts as long as the key file persists. Delete the key file to force key rotation (all previously issued tokens become unverifiable). See `internal/keystore` for implementation.
 
-3. **Scope attenuation is one-way.** Scopes can never expand — same or narrower, never wider. Enforced at registration (requested scope vs. launch token ceiling), delegation (delegated vs. delegator scope), and app-authenticated launch-token creation (requested `allowed_scope` vs. app ceiling).
+3. **Scope attenuation is one-way.** Scopes can never expand — same or narrower, never wider. Enforced at launch-token creation (requested `allowed_scope` vs. app ceiling), registration (requested scope vs. launch token scope and the app's current ceiling), delegation (delegated scope vs. delegator scope and the app's current ceiling), and renewal (token scope vs. the app's current ceiling).
 
 4. **Scope check before launch token consumption.** At registration, `ScopeIsSubset` is called before `ConsumeLaunchToken`. A scope violation returns an error without wasting a single-use token.
 
@@ -351,13 +351,11 @@ These are explicit trust boundaries and limitations of the current implementatio
 
 ## Background Maintenance
 
-The broker runs two background tasks on a 60-second ticker:
+The broker cleans up every 60 seconds. This does not decide whether a token is valid: a token stops at its `exp` because every check compares the time.
 
-**JTI Pruning** (`store.PruneExpiredJTIs`) — Removes expired JWT ID entries from the database. JTIs are stored to prevent token replay; once a token expires, its JTI is no longer needed. The pruner keeps the database from growing unbounded.
+**Used key proofs** (`store.PruneProofIDs`) — Forgets the IDs of used key proofs once the proofs are too old to be accepted anyway. The IDs are kept in memory only. When it removed some, it writes one `Ok` log line with the count.
 
-**Agent Expiration** (`store.ExpireAgents`) — Marks agents as expired when they exceed inactivity thresholds. This catches agents that crashed without calling `POST /v1/token/release` (with key proof) to self-revoke.
-
-Both tasks log their results at the `Ok` level with the operation name and count of affected records.
+The broker does not watch for agents that crash or stop calling. Such an agent's token ends at `exp`, without an audit event.
 
 ---
 

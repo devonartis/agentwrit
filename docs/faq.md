@@ -69,9 +69,9 @@ This is a real gap and a great feature idea. The audit infrastructure is already
 
 ### Where are the SDKs? The broker works but custom HTTP is an adoption barrier.
 
-The Python SDK is **on hold** while it is reworked for the broker's key-proof change: the published 0.3.0 can register agents but cannot renew, release or hand on tokens. For now use the [API reference](api.md) directly. TypeScript SDK is next; other languages are custom HTTP against the same reference.
+The Python SDK is **on hold** while it is reworked for the broker's key-proof change: the published 0.3.0 does not work with the current broker, not even to register an agent. For now use the [API reference](api.md) directly. TypeScript SDK is next; other languages are custom HTTP against the same reference.
 
-The API is clean — JSON in/out, RFC 7807 errors — and the Python SDK (on hold) used to take most integrations to a handful of lines. Its [guide](python-sdk.md) is kept for reference.
+The API is clean — JSON in/out, RFC 7807 errors. The Python SDK's [guide](python-sdk.md) is kept for reference.
 
 **Related docs:**
 - [Python SDK](python-sdk.md) — on hold; kept for reference
@@ -131,7 +131,7 @@ The [EAC v1.4 pattern](https://github.com/devonartis/AI-Security-Blueprints/blob
 
 ### "The identity layer is done. The last mile is not."
 
-Fair summary. The identity plane is solid — challenge-response registration, SPIFFE identities, scope attenuation, 4-level revocation, tamper-evident audit, delegation chains. The Python SDK and both demos have shipped. The bridge to real service credentials is the next planned capability.
+Fair summary. The identity plane is solid — challenge-response registration, SPIFFE identities, scope attenuation, 4-level revocation, tamper-evident audit, delegation chains. The Python SDK and its demos are on hold. The broker has no bridge to the credentials of other services.
 
 AgentWrit was purpose-built for agents — not retrofitted from human IAM. Traditional IAM was designed for humans and long-running services. Agents are ephemeral, work task by task, and delegate to each other. That's a different lifecycle, and it needs a different credential system.
 

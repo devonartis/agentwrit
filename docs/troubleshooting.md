@@ -41,19 +41,19 @@ flowchart TD
 
     A1N --> A3{"Error detail?"}
     A3 --> A3EXP["token verification failed<br/>(expired or revoked)"]
-    A3 --> A3CLAMP["token TTL exceeded<br/>MaxTTL ceiling"]
+    A3 --> A3CLAMP["invalid authorization<br/>scheme"]
     A3 --> A3KP["invalid_key_proof<br/>(also on release, delegate)"]
 
     A3KP --> A3KPF["Fix: Fresh DPoP proof signed<br/>with the registered key"]
     A3EXP --> A3EXPF["Fix: Renew at 80% TTL,<br/>or re-acquire via /v1/register"]
-    A3CLAMP --> A3CLAMPF["Fix: Check AA_MAX_TTL,<br/>request shorter TTL"]
+    A3CLAMP --> A3CLAMPF["Fix: Send agent tokens as<br/>DPoP, not Bearer"]
 
-    A1A --> A4{"Error detail?"}
-    A4 --> A4CREDS["invalid credentials"]
-    A4 --> A4WEAK["admin secret<br/>rejected (weak)"]
+    A1A --> A4{"How was the<br/>secret set?"}
+    A4 --> A4CREDS["AA_ADMIN_SECRET"]
+    A4 --> A4WEAK["config file from<br/>awrit init"]
 
     A4CREDS --> A4CREDSF["Fix: Check<br/>AA_ADMIN_SECRET"]
-    A4WEAK --> A4WEAKF["Fix: Use awrit init<br/>to set strong secret"]
+    A4WEAK --> A4WEAKF["Fix: Send the secret awrit init<br/>printed, not the hash"]
 
     S403 --> F1{"Error code?"}
     F1 --> F1SV["scope_violation"]
@@ -354,7 +354,7 @@ To cancel an agent token as the operator, use `awrit revoke --level token --targ
 
 ## RFC 7807 Error Format
 
-All broker error responses use the [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) `application/problem+json` content type. This provides a standardized, machine-readable error structure.
+Broker error responses use the [RFC 7807](https://www.rfc-editor.org/rfc/rfc7807) `application/problem+json` content type. This provides a standardized, machine-readable error structure. An unknown path (404) and a wrong method (405) are the exceptions: they answer in plain text.
 
 ### Structure
 
@@ -402,7 +402,7 @@ All broker error responses use the [RFC 7807](https://www.rfc-editor.org/rfc/rfc
 
 ### Using request_id for Debugging
 
-Every response (success and error) includes a `request_id` in the JSON body and an `X-Request-ID` header. When reporting issues to your operator, include the `request_id` -- it correlates directly to the broker's server-side logs.
+Every response has an `X-Request-ID` header, and JSON error responses repeat it as `request_id` in the body. When reporting issues to your operator, include the `request_id` -- it correlates directly to the broker's server-side logs.
 
 ```python
 resp = requests.post(f"{BROKER}/v1/register", json={...})
@@ -423,17 +423,17 @@ if not resp.ok:
 
 ---
 
-### Broker Exits on Startup: AA_ADMIN_SECRET Not Set
+### Broker Exits on Startup: AA_ADMIN_SECRET Not Set or Not Accepted
 
 **Symptom:**
 
 ```
-FATAL: AA_ADMIN_SECRET must be set (non-empty)
+FATAL: admin secret is a known-weak default; run 'awrit init' to generate a secure config, or set a strong AA_ADMIN_SECRET
 ```
 
 The broker process exits immediately with exit code 1.
 
-**Cause:** The `AA_ADMIN_SECRET` environment variable is not set or is empty. This is a required configuration value with no default -- the broker refuses to start without it.
+**Cause:** The `AA_ADMIN_SECRET` environment variable is not set, is empty, or is a known default value. This is a required configuration value with no default -- the broker refuses to start without it.
 
 **Fix:**
 
@@ -448,16 +448,12 @@ For Docker Compose:
 AA_ADMIN_SECRET="your-secret" docker compose up
 ```
 
-Or add it to a `.env` file alongside your `docker-compose.yml`:
-
-```
-AA_ADMIN_SECRET=your-strong-random-secret
-```
+Do not save the secret in a file. Fill the variable from your secret store when you start the broker.
 
 ---
 
 
-### 401 at /v1/admin/auth: Invalid Credentials or Weak Secret
+### 401 at /v1/admin/auth: Invalid Credentials
 
 **Symptom:**
 
@@ -469,23 +465,13 @@ AA_ADMIN_SECRET=your-strong-random-secret
 }
 ```
 
-Or:
+**Cause:** The `secret` in the request does not match the broker's admin secret. The broker compares it with a bcrypt hash.
 
-```json
-{
-  "type": "urn:agentwrit:error:unauthorized",
-  "status": 401,
-  "detail": "admin secret does not meet security requirements"
-}
-```
-
-**Cause:** Either:
-1. The `secret` in the request body does not match the broker's `AA_ADMIN_SECRET` value. The broker uses bcrypt comparison to prevent timing attacks.
-2. The admin secret is weak (less than 16 characters or in the denylist in `internal/cfg/cfg.go`).
+Use a long random secret: `openssl rand -base64 32` or `awrit init` makes one.
 
 **Fix:**
 
-1. If the secret is weak, use `awrit init` to generate a strong secret with bcrypt hashing:
+1. If you do not know the secret, use `awrit init` to generate a new one. It prints the secret; sign in with that, not with the hash in the config file:
 
 ```bash
 awrit init --mode dev
@@ -518,7 +504,7 @@ curl -s -X POST http://localhost:8080/v1/admin/auth \
   -d "{\"secret\": \"$AA_ADMIN_SECRET\"}"
 ```
 
-4. If using Docker Compose, check that the `AA_ADMIN_SECRET` in docker-compose.yml or your `.env` file matches what your admin scripts expect.
+4. If using Docker Compose, check that the `AA_ADMIN_SECRET` in the environment you started it from matches what your admin scripts expect.
 
 ---
 
@@ -558,23 +544,11 @@ done
 
 ---
 
-### Broker Token TTL Clamped: "token TTL exceeds MaxTTL ceiling"
+### Token Expires Sooner Than Requested
 
-**Symptom:**
+**Symptom:** The `expires_in` of a token is shorter than the lifetime you asked for.
 
-When registering an agent with a long TTL or requesting token renewal:
-
-```json
-{
-  "type": "urn:agentwrit:error:invalid_ttl",
-  "status": 400,
-  "detail": "token TTL exceeds MaxTTL ceiling"
-}
-```
-
-Or token is issued but with a shorter `expires_in` than requested.
-
-**Cause:** The broker is configured with a `AA_MAX_TTL` ceiling (default 86400 seconds = 24 hours). Any token TTL exceeding this ceiling is clamped to the maximum.
+**Cause:** The broker is configured with a `AA_MAX_TTL` ceiling (default 86400 seconds = 24 hours). Any token TTL exceeding this ceiling is shortened to the maximum. This is not an error: the token is issued, and `expires_in` says how long it lasts.
 
 For agent tokens there is a second cap: no agent token ends after its session end, `AA_MAX_SESSION_TTL` seconds after registration (default 3600). A launch token with `max_ttl` above that gives a first token that ends at the session end, and renewed tokens near the end are shorter too. Raising `AA_MAX_TTL` alone does not change this; raise `AA_MAX_SESSION_TTL` (at most 2592000, 30 days) if agents legitimately need longer sessions.
 
@@ -616,24 +590,18 @@ broker:
 
 **Symptom:**
 
-Broker fails to start with one of these errors:
+You set `AA_CONFIG_PATH`, but the broker stops with:
 
 ```
-FATAL: config file not found at path: /etc/broker/config
+FATAL: admin secret is a known-weak default; run 'awrit init' to generate a secure config, or set a strong AA_ADMIN_SECRET
 ```
 
-```
-FATAL: failed to read config file: permission denied
-```
-
-```
-FATAL: admin secret rejected: does not meet security requirements
-```
-
-**Cause:** The broker is configured to use a config file via `AA_CONFIG_PATH`, but:
-1. The file does not exist at the specified path.
-2. The file is unreadable (permission issue).
-3. The config file contains a weak admin secret.
+**Cause:** The broker found no usable admin secret. With `AA_ADMIN_SECRET` unset, that means one of these:
+1. There is no file at the path in `AA_CONFIG_PATH`. The broker does not name the missing file.
+2. The broker is not allowed to read the file, for example because it belongs to another user. The broker does not say so.
+3. The path is a symbolic link, so the broker skipped it. The log has the warning `config path is a symlink, skipping`.
+4. The file's permissions are too open, so the broker skipped it. The log has the warning `config file has insecure permissions, skipping`.
+5. The file has no `ADMIN_SECRET`, or a known default value.
 
 **Fix:**
 
@@ -701,7 +669,7 @@ This is not expected in a stable deployment. After a restart that changes the si
 
 3. **Preserve the key file.** Do not delete or rotate the signing key unless you intentionally want all existing tokens to become invalid.
 
-4. **Audit events survive restarts** when `AA_DB_PATH` is configured. The broker reloads all audit events from SQLite on startup and rebuilds the in-memory hash chain. Verify with `curl http://localhost:8080/v1/health` — the `audit_events_count` field should reflect previously recorded events.
+4. **Audit events survive restarts** when `AA_DB_PATH` is configured. The broker reloads all audit events from SQLite on startup and continues the hash chain from the last one. Verify with `curl http://localhost:8080/v1/health` — the `audit_events_count` field should reflect previously recorded events.
 
 ---
 
@@ -836,7 +804,6 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 | `agentwrit_admin_auth_total` | `status` | Admin auth attempts: `success` or `failure` |
 | `agentwrit_launch_tokens_created_total` | — | Launch tokens created by apps |
 | `agentwrit_launch_token_reuse_attempts_total` | — | Every refused attempt to use a launch token that was already used |
-| `agentwrit_clock_skew_total` | — | Clock skew events detected (token `nbf` in the future) |
 | `agentwrit_audit_events_total` | `event_type` | Audit events recorded, by type |
 | `agentwrit_db_errors_total` | `operation` | Database operation errors |
 
@@ -844,7 +811,7 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 
 | Metric | What it measures |
 |--------|-----------------|
-| `agentwrit_active_agents` | Current number of registered agents |
+| `agentwrit_active_agents` | Registrations since the broker started. Never goes down, so it does not show how many agents are active |
 | `agentwrit_audit_events_loaded` | Audit events loaded from SQLite at startup (set once) |
 | `agentwrit_audit_unsaved_events` | Audit events that could not be saved yet. Above 0 means the trail is not being saved |
 
@@ -852,7 +819,6 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 
 | Metric | Labels | What it measures |
 |--------|--------|-----------------|
-| `agentwrit_request_duration_seconds` | `endpoint` | Request duration by endpoint (e.g., `token_issue`) |
 | `agentwrit_audit_write_duration_seconds` | — | Time to persist an audit event to SQLite |
 
 ### Key Alerts to Consider
@@ -861,7 +827,6 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 - **`agentwrit_registrations_total{status="failure"}` rising** — agents failing to register (expired launch tokens? wrong signatures?)
 - **`agentwrit_tokens_revoked_total` spike** — mass revocation event, investigate the cause
 - **`agentwrit_db_errors_total` > 0** — database issues, check SQLite file permissions and disk space
-- **`agentwrit_clock_skew_total` > 0** — clock drift between broker and clients, check NTP
 
 ---
 

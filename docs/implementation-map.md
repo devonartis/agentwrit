@@ -80,7 +80,7 @@ Token Verification (called on every authenticated request):
     2. Algorithm check: header.alg must be "EdDSA" (prevents CVE-2015-9235)
     3. Key ID check: if header.kid present, must match broker's kid (prevents cross-broker replay)
     4. Signature check: ed25519.Verify(pubKey, signingInput, sigBytes)
-    5. Claims decode and validate: iss="agentwrit", sub non-empty, jti non-empty, exp>0, exp>now, nbf<=now
+    5. Claims decode and validate: iss = AA_ISSUER (only when set), sub non-empty, jti non-empty, exp>0, exp>now, nbf<=now
     6. Revocation check: revoker.IsRevoked(claims)
     ← Returns TknClaims or error
 
@@ -217,10 +217,9 @@ Agent self-revocation:
     POST /v1/token/release — agent revokes its own JTI (task completion signal)
     A token with cnf first passes the key proof (internal/handler/key_proof_hdl.go → authz.KeyProofChecker)
 
-JTI pruning (background):
+Background jobs:
   → cmd/broker/main.go (goroutine, 60s ticker)
-    store.PruneExpiredJTIs() — removes expired JTIs from memory
-    store.ExpireAgents() — removes expired agent records
+    store.PruneProofIDs() — forgets used key-proof ids that are too old to matter
 ```
 
 ### Key Files
@@ -237,7 +236,7 @@ JTI pruning (background):
 
 ---
 
-## Component 5: Immutable Audit Logging
+## Component 5: Tamper-Evident Audit Logging
 
 **Pattern requirement:** Every security-relevant action is recorded in a tamper-evident, append-only audit trail.
 
@@ -247,7 +246,7 @@ JTI pruning (background):
 Recording an event:
   → internal/audit/audit_log.go:Record()
     1. Create AuditEvent with all fields (type, agent_id, task_id, orch_id, detail, outcome, resource, etc.)
-    2. PII sanitization: redact values matching "secret", "password", "token_value", "private_key" (lists of well-formed permissions are kept whole); escape unprintable characters
+    2. Masking: values after the words "secret", "password", "token_value", "private_key"; other personal data is not recognized (lists of well-formed permissions are kept whole); escape unprintable characters
        (caller-chosen values arrive already formatted by audit.Value / audit.Values)
     3. Link to previous event's hash (prev_hash)
     4. Compute SHA-256 over every field, each with its name and length: internal/audit/hash.go:computeHash()
@@ -274,9 +273,7 @@ Querying events:
 | Token lifecycle | `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed` |
 | Enforcement | `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `key_proof_failed` |
 | Delegation | `delegation_created` |
-| Resource access | `resource_accessed` |
-| App lifecycle | `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited` |
-| Config | `scopes_ceiling_updated` |
+| App lifecycle | `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered` |
 | The log itself | `audit_log_sealed` |
 
 ### Key Files
@@ -291,15 +288,17 @@ Querying events:
 
 ### Tamper Evidence
 
-Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning. Not detectable from the log alone: someone with write access to the database file who recomputes every later hash, or who cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-immutable-audit-logging).
+Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning. Not detectable from the log alone: someone with write access to the database file who recomputes every later hash, or who cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-tamper-evident-audit-logging).
 
 ---
 
 ## Component 6: Agent-to-Agent Mutual Authentication
 
+**Status:** a Go package with unit tests that is **not part of the running broker**. `cmd/broker` does not mount these handlers, so agents have no mutual authentication in a live deployment.
+
 **Pattern requirement:** Agents can verify each other's identity before sharing data or delegating work.
 
-### Code Path
+### Code Path (package only)
 
 ```
 3-step handshake (Go API only — not HTTP-exposed):
@@ -334,10 +333,6 @@ Step 3 — Complete:
 | `internal/mutauth/mut_auth_hdl.go` | `CompleteHandshake()` — step 3 |
 | `internal/mutauth/discovery.go` | `DiscoveryRegistry` — agent lookup |
 | `internal/mutauth/heartbeat.go` | `HeartbeatMgr` — liveness monitoring |
-
-### Status
-
-Built as a Go API and covered by unit tests, but **not wired into the running broker** — `cmd/broker` does not mount these handlers, so mutual auth is not active in a live deployment. Not HTTP-exposed; mounting it (heartbeat + handshake + discovery) is planned future work.
 
 ---
 
@@ -384,8 +379,8 @@ POST /v1/delegate
 - Delegation needs a key proof signed with the giver's registered key; the new token names the receiver's key
 - Scope can never expand (same or narrower, never wider)
 - Max delegation depth: 5 hops
-- Each chain entry is signed with the broker's Ed25519 key
-- Chain hash embedded in JWT prevents chain tampering
+- Each chain entry is signed with the broker's Ed25519 key; nothing checks that signature later
+- The chain and its hash are inside the JWT, so the token's own signature protects them; the broker does not compare the hash
 - Chain-level revocation (`POST /v1/revoke level=chain`) invalidates the root agent's own token and every token handed down from it
 
 ---
@@ -415,11 +410,11 @@ Structured logging:
 
 Error responses:
   → internal/problemdetails/problemdetails.go
-    RFC 7807 application/problem+json on every error
+    RFC 7807 application/problem+json on errors; an unknown path (404) and a wrong method (405) answer in plain text
     Includes request_id for correlation with broker logs
 ```
 
-### 12 Prometheus Metrics
+### Prometheus Metrics
 
 | Metric | Type | Labels | What it measures |
 |--------|------|--------|-----------------|
@@ -429,9 +424,7 @@ Error responses:
 | `agentwrit_admin_auth_total` | Counter | `status` | Admin login success/failure |
 | `agentwrit_launch_tokens_created_total` | Counter | — | Launch token creation rate |
 | `agentwrit_launch_token_reuse_attempts_total` | Counter | — | Every refused attempt to use a launch token that was already used |
-| `agentwrit_active_agents` | Gauge | — | Currently registered agents |
-| `agentwrit_request_duration_seconds` | Histogram | `endpoint` | Request latency per endpoint |
-| `agentwrit_clock_skew_total` | Counter | — | Clock drift events |
+| `agentwrit_active_agents` | Gauge | — | Registrations since the broker started; never goes down |
 | `agentwrit_audit_events_total` | Counter | — | Audit trail growth |
 | `agentwrit_audit_write_duration_seconds` | Histogram | — | Audit write latency |
 | `agentwrit_db_errors_total` | Counter | — | Database error rate |
@@ -449,7 +442,7 @@ Error responses:
 
 ---
 
-## End-to-End: All 8 Components in a Single Request
+## End-to-End: One Request Through the Broker
 
 Here's what happens when an agent makes an authenticated API call, showing every component that fires:
 
@@ -470,12 +463,12 @@ Component 7: DelegSvc.Delegate() checks depth, enforces scope attenuation, build
 Component 2: TknSvc.Issue() creates new token with narrowed scope, bound to the receiver's key
 Component 5: AuditLog.Record("delegation_created", ...) with hash chain
 Component 8: LoggingMiddleware records response (status, latency)
-Component 8: Prometheus metrics updated (request_duration, tokens_issued)
+Component 8: Prometheus metrics updated (tokens_issued)
 
 ← 200 OK {access_token, expires_in, delegation_chain}
 ```
 
-Every component participates in every authenticated request. The pattern is not 8 separate features — it's 8 layers that compose on every operation.
+Component 6 is not in this flow, because the broker does not use it. The other seven work together: each authenticated request to the broker passes the checks of components 2 to 4, changes and most refusals are recorded by component 5, and some are counted by component 8.
 
 ---
 
