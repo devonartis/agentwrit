@@ -70,7 +70,9 @@ paths:
         If the operator revoked the launch token's task, or the app that created
         it, the answer is 403 forbidden ("the launch token's task or the app that
         created it has been revoked") and no token is issued. The launch token is
-        not used up, unless the revocation arrived during the registration.
+        not used up, unless the revocation arrived during the registration. A
+        registration already in progress can still answer 200 just after the
+        revocation has answered; its token is refused from its first use.
       operationId: registerAgent
       requestBody:
         required: true

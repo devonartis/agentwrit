@@ -365,6 +365,8 @@ The app names the orchestrator and task when it creates the launch token. The ag
 
 A refusal of a good launch token is recorded as `registration_policy_violation`, outcome `denied`, naming the app that made the launch token. Two of the above are not: malformed JSON, because the broker does not read a launch token from it, and 500.
 
+A registration already in progress when the task or app is revoked can still answer 200 just after the revocation has answered. It counts as registered just before the revocation, and its token is refused from its first use.
+
 ```bash
 curl -X POST http://localhost:8080/v1/register \
   -H "Content-Type: application/json" \
