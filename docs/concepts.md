@@ -356,7 +356,7 @@ The hashes need no key, so anyone can check them, and anyone can compute them:
 - Changes made before the log was sealed cannot be proven.
 - A broker that is itself taken over can write or answer what it likes.
 
-To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash; the script below does it with `--seen`. The same lines show an event added at the end while the broker was stopped: after a clean stop, the next start must name the same event as the stop did. At the log level `quiet` this line is not written.
+To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash; the script described next does it with `--seen`. The same lines show an event added at the end while the broker was stopped: after a clean stop, the next start must name the same event as the stop did. At the log level `quiet` this line is not written.
 
 **Checking the log from outside.** Somebody who does not trust the broker can check an exported log with a short script, or with a program of their own that follows the rules above. [Common Tasks](common-tasks.md#check-the-audit-log-from-outside) has the steps.
 
