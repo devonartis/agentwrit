@@ -4,7 +4,9 @@ package audit
 
 import (
 	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 // The detail texts here are written out, not built with the package's own
@@ -63,5 +65,45 @@ func TestQuery_FindsNamesInDetail(t *testing.T) {
 				t.Errorf("found %v (total %d), want %v", got, total, tc.want)
 			}
 		})
+	}
+}
+
+// The text a giver search looks for is the same for every entry, so the number
+// of entries must not change how often it is built.
+func TestQuery_BuildsTheGiverTextOnce(t *testing.T) {
+	allocs := func(entries int) float64 {
+		al := NewAuditLog(nil)
+		for range entries {
+			al.Record(EventDelegationCreated, "taker", "task", "o", HandOff("giver", "taker"))
+		}
+		return testing.AllocsPerRun(20, func() { al.Query(QueryFilters{AgentID: "someone else"}) })
+	}
+	if few, many := allocs(1), allocs(500); many > few+5 {
+		t.Errorf("a search of 500 hand-offs allocates %v times, a search of 1 allocates %v times", many, few)
+	}
+}
+
+// Only a detail that ends in a list is read through. Reading the whole text is
+// timed on the same machine and the check has to be 10 times faster than that;
+// it is thousands of times faster when the end is checked first.
+func TestNamesCanceledTask_ChecksTheEndFirst(t *testing.T) {
+	detail := "revoked token used | path=" + strings.Repeat("a", 8<<20)
+	fastest := func(f func()) time.Duration {
+		best := time.Hour
+		for range 5 {
+			start := time.Now()
+			f()
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	whole := fastest(func() { strings.LastIndex(detail, canceledTasksLabel) })
+	check := fastest(func() {
+		if namesCanceledTask(detail, "task-b") {
+			t.Error("found a task in a detail without a list")
+		}
+	})
+	if check > whole/10 {
+		t.Errorf("the check took %v, reading the whole text takes %v", check, whole)
 	}
 }

@@ -36,9 +36,11 @@ func CanceledTasks(tasks []string) string {
 	return canceledTasksLabel + Values(tasks, " ")
 }
 
-func aboutAgent(evt AuditEvent, agentID string) bool {
+// aboutAgent takes asGiver, handOffFrom(agentID), from the caller, so a search
+// builds it once and not for every entry.
+func aboutAgent(evt AuditEvent, agentID, asGiver string) bool {
 	return evt.AgentID == agentID ||
-		(evt.EventType == EventDelegationCreated && strings.HasPrefix(evt.Detail, handOffFrom(agentID)))
+		(evt.EventType == EventDelegationCreated && strings.HasPrefix(evt.Detail, asGiver))
 }
 
 func aboutTask(evt AuditEvent, taskID string) bool {
@@ -49,8 +51,11 @@ func aboutTask(evt AuditEvent, taskID string) bool {
 // before it is the caller's text: one that spells out such a list is quoted by
 // [Value], so the detail then ends in a quote, not in the list.
 func namesCanceledTask(detail, taskID string) bool {
+	if !strings.HasSuffix(detail, "]") {
+		return false
+	}
 	i := strings.LastIndex(detail, canceledTasksLabel)
-	if i < 0 || !strings.HasSuffix(detail, "]") {
+	if i < 0 {
 		return false
 	}
 	return slices.Contains(listItem.FindAllString(detail[i+len(canceledTasksLabel):], -1), Value(taskID))

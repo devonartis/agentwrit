@@ -308,13 +308,15 @@ func (a *AuditLog) saveWaiting(ctx context.Context) bool {
 // total count of matching events before pagination. Events are returned
 // in insertion order. If no events match, the slice is nil and total is 0.
 func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
+	asGiver := handOffFrom(filters.AgentID)
+
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	var matched []AuditEvent
 
 	for _, evt := range a.events {
-		if filters.AgentID != "" && !aboutAgent(evt, filters.AgentID) {
+		if filters.AgentID != "" && !aboutAgent(evt, filters.AgentID, asGiver) {
 			continue
 		}
 		if filters.TaskID != "" && !aboutTask(evt, filters.TaskID) {
