@@ -59,12 +59,14 @@ const (
 	EventDelegationAttenuationViolation = "delegation_attenuation_violation"
 	EventScopesCeilingUpdated           = "scopes_ceiling_updated"
 
-	EventAppRegistered    = "app_registered"
-	EventAppAuthenticated = "app_authenticated"
-	EventAppAuthFailed    = "app_auth_failed"
-	EventAppUpdated       = "app_updated"
-	EventAppDeregistered  = "app_deregistered"
-	EventAppRateLimited   = "app_rate_limited"
+	EventAppRegistered         = "app_registered"
+	EventAppRegistrationDenied = "app_registration_denied" // the operator's new app was refused; own type so that app_registered always means an app exists
+	EventAppAuthenticated      = "app_authenticated"
+	EventAppAuthFailed         = "app_auth_failed"
+	EventAppUpdated            = "app_updated"
+	EventAppUpdateDenied       = "app_update_denied" // the operator's change to an app was refused
+	EventAppDeregistered       = "app_deregistered"
+	EventAppRateLimited        = "app_rate_limited"
 )
 
 // AuditEvent is a single immutable entry in the audit trail. The Hash
