@@ -24,7 +24,7 @@ type walkResult struct {
 	// this is not proof of a change by itself.
 	oldGaps  int
 	changed  int // entries whose hash fits neither rule
-	missing  int // entries under the new rule that do not link to the one before
+	missing  int // entries not under the old rule that do not link to the one before
 	badSeals int // seals that do not fit what comes before them
 	// first holds the ids of the first few entries at which a problem was found.
 	first []string

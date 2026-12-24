@@ -322,11 +322,11 @@ agentwrit-audit-v2
 - `timestamp` is the text the API returns.
 - `prev_hash` is the `hash` of the event before it, or 64 zeros for the first event.
 
-The length says where each value ends, so two different events never produce the same text. Example: the event `id` `evt-000001`, `timestamp` `2026-12-23T19:00:00.5Z`, `event_type` `token_revoked`, `agent_id` `naïve | x`, `outcome` `success`, `deleg_depth` 2, `prev_hash` 64 zeros and nothing else has the hash `8e17b5b5623761e9edc83df7d881e970e3768106cc566edcf84905dcd413080d`.
+The length says where each value ends, so two different events never produce the same text, as long as every field name has only small letters, digits and `_`, as the broker's do. If you check a log, refuse one with any other name: a name has no length in front of it, so it could hide a field. Example: the event `id` `evt-000001`, `timestamp` `2026-12-23T19:00:00.5Z`, `event_type` `token_revoked`, `agent_id` `naïve | x`, `outcome` `success`, `deleg_depth` 2, `prev_hash` 64 zeros and nothing else has the hash `8e17b5b5623761e9edc83df7d881e970e3768106cc566edcf84905dcd413080d`.
 
 **Events saved by earlier versions** keep the hash they have. It is the SHA-256 of these 13 values joined with `|`: `prev_hash`, `id`, `timestamp`, `event_type`, `agent_id`, `task_id`, `orch_id`, `detail`, `resource`, `outcome`, `deleg_depth`, `deleg_chain_hash`, `bytes_transferred`, with 0 for a number that is not there. Events carry no mark saying which rule they use: try the new rule first, then the old one. The old rule counts only if `prev_hash` is 64 lowercase hex digits.
 
-Some early events hold bytes that are not valid UTF-8, for example from a request path. The API shows each such byte as `U+FFFD` (`�`), so the old hash of that event cannot be recomputed from what the API returns, and an event nobody touched looks changed. Check it through the seal instead: its line in the seal is made from what the API shows.
+Some early events hold bytes that are not valid UTF-8, for example from a request path. The API shows each such byte as `U+FFFD` (`�`), so the old hash of that event cannot be recomputed from what the API returns, and an event nobody touched looks changed. Check it through the seal instead: its line in the seal is made from what the API shows. The broker writes that seal before any other new event except `audit_log_check_failed`. If another new event comes first, treat the event as changed: a seal needs no key, so a later one proves nothing. Treat it as changed, too, if its `prev_hash` or saved `hash` is not 64 lowercase hex digits: the seal takes the saved hash as it is. The broker reads the bytes themselves, so its `audit_log_check_failed` event can count a change that the file cannot show: [Common Tasks](common-tasks.md#check-the-audit-log-from-outside) says how to compare.
 
 **The seal.** An earlier event's own hash is not enough to check it. So at the first start after an upgrade the broker writes one event, `audit_log_sealed`, with the detail `old_entries=<n> old_gaps=<n> sha256=<hash>`. That hash is the SHA-256 of one line for each event before the seal, in order: the event's hash under the new rule, a space, the `hash` it was saved with, and a line feed. A change to any of those events, or a removed one, no longer fits the seal. `old_gaps` counts earlier events that do not link to the one before them. Early versions left an event out when it could not be saved, so a gap that was there before the upgrade is not proof that someone removed one. The seal says nothing about changes made before it was written. If you go back to an earlier version and upgrade again, the next start adds another seal.
 
@@ -337,7 +337,7 @@ A seal that does not fit protects nothing. The next start then adds a new one, a
 | Name | Meaning |
 |---|---|
 | `changed` | The event's hash fits neither rule |
-| `missing` | An event under the new rule does not link to the one before it |
+| `missing` | An event that is not under the old rule does not link to the one before it |
 | `bad_seals` | A seal does not fit the events before it |
 
 If it finds any, it keeps serving, because otherwise anyone able to change one row could turn off every credential. It says so in four places until the log is replaced: `GET /v1/health` answers `degraded` with the number in `audit_integrity_problems`, the gauge `agentwrit_audit_integrity_problems` has the same number, the broker log names the first events it found, and each start adds one `audit_log_check_failed` event. [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out) says what to do. Gaps between events under the old rule are logged as a warning and not counted, for the reason above.
@@ -356,7 +356,9 @@ The hashes need no key, so anyone can check them, and anyone can compute them:
 - Changes made before the log was sealed cannot be proven.
 - A broker that is itself taken over can write or answer what it likes.
 
-To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash. The same lines show an event added at the end while the broker was stopped: after a clean stop, the next start must name the same event as the stop did. At the log level `quiet` this line is not written.
+To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash; the script described next does it with `--seen`. The same lines show an event added at the end while the broker was stopped: after a clean stop, the next start must name the same event as the stop did. At the log level `quiet` this line is not written.
+
+**Checking the log from outside.** Somebody who does not trust the broker can check an exported log with a short script, or with a program of their own that follows the rules above. [Common Tasks](common-tasks.md#check-the-audit-log-from-outside) has the steps.
 
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
