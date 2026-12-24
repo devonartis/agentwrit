@@ -8,10 +8,10 @@
 
 | Run | Result | File |
 |---|---|---|
-| Container, 2026-12-24, commit c02f14f | 73 of 73 passed | [container.md](container.md) |
-| Binary | Not run yet on the final code | |
+| Container, 2026-12-24, commit 7693269 | 73 of 73 passed | [container.md](container.md) |
+| Bare binary, 2026-12-24, commit 7693269 | 73 of 73 passed | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both modes) |
 |---|---|---|---|
 | E1 | Export and script work on a new log | Operator, app, agents, auditor | PASS |
 | E2 | A log three versions wrote, with odd text and an old gap, has no problems, and the last line is the one in the broker's log | Operator, auditor | PASS |
@@ -24,3 +24,19 @@
 | E9 | A file changed after the export is found or refused, also when removed entries were written into another entry's fingerprint; missing entries at the end are found with the kept line; when the kept entry itself was changed, the script says that the file was changed | Auditor | PASS |
 
 **Not shown live:** an export that takes longer than the operator's token lasts. A unit test covers it.
+
+## Everything else still works
+
+Run once on the same commit, 2026-12-24.
+
+| Run | Container | Bare binary |
+|---|---|---|
+| Smoke: the broker's core promises | 10 of 10 passed | 10 of 10 passed |
+| Security checks (`tests/sec-l2b`) | 9 passed, 1 skipped (needs a TLS certificate) | 9 passed, 1 skipped (needs a TLS certificate) |
+| Regression runners (`gates.sh regression`) | 25 passed, 0 failed | 25 passed, 0 failed |
+| Live tests of the 22 earlier fixes that have one | 1053 of 1053 checks passed | 1051 of 1051 checks passed (run by the regression runners) |
+| Cancelled-token live test (`tests/revoked-token/live.sh`) | 13 of 13 steps, no failed check | 13 of 13 steps, no failed check |
+
+Unit tests (`go test ./...`): 641 tests and their subtests passed, none failed or skipped.
+
+**What "container" means for the regression runners:** most of them start their own broker from the built binary, whatever the shared broker is. The container proof for those fixes is the row of earlier live tests. 15 folders under `tests/` have no regression runner.

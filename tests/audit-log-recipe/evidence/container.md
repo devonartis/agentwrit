@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/audit-log-recipe/live.py container`  
 **Expected:** no problems on every honest log. Every change is found: by the script alone, or with the line the auditor kept where the docs say that it is needed. A file that is not a whole log is refused, not judged. Every row PASS.  
 In the tables, 200 is the broker's code for yes. The script exits with 0 for no problems, 1 for problems, 2 for a file it cannot check. A fingerprint is the entry's `hash`.  
-Run 2026-12-24 00:56 at commit c02f14f. Earlier versions: v1.0.0, last release (805ce2c).
+Run 2026-12-24 01:12 at commit 7693269. Earlier versions: v1.0.0, last release (805ce2c).
 
 ## E1 [PRECONDITION]: a new database
 
@@ -34,13 +34,13 @@ Run 2026-12-24 00:56 at commit c02f14f. Earlier versions: v1.0.0, last release (
 | the file has new and old entries, and one with a byte that is not text | [True, True, 1] | [True, True, 1] | PASS |
 | auditor: the script exits with | 0 | 0 | PASS |
 | auditor: it counts the entries, one old gap and no problems | True | True | PASS |
-| the last id and fingerprint are those in the broker's own log line | evt-000043=cf7327e3f6236f8845c50faacb22992efae5590c5894ed764f888d07f0027cdd | evt-000043=cf7327e3f6236f8845c50faacb22992efae5590c5894ed764f888d07f0027cdd | PASS |
+| the last id and fingerprint are those in the broker's own log line | evt-000043=6319c20dd289549cd960f5a924ac84eadf3b592782ffd300b2a67e72adea23d0 | evt-000043=6319c20dd289549cd960f5a924ac84eadf3b592782ffd300b2a67e72adea23d0 | PASS |
 
 ```
 note: evt-000010: entries are missing before it. Early versions could lose some, so this alone proves nothing
 note: evt-000007: holds a byte that is not text, so its own hash cannot be checked. Unchanged since evt-000027
 41 entries, 24 under the old rule, 1 old gaps, 0 problems
-last: evt-000043=cf7327e3f6236f8845c50faacb22992efae5590c5894ed764f888d07f0027cdd
+last: evt-000043=6319c20dd289549cd960f5a924ac84eadf3b592782ffd300b2a67e72adea23d0
 ```
 
 ## E3 [ACCEPTANCE]: following only the words in the docs
@@ -50,10 +50,10 @@ last: evt-000043=cf7327e3f6236f8845c50faacb22992efae5590c5894ed764f888d07f0027cd
 
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
-| step 1 on the new entry evt-000042 | 3b3ad885fd89435ff99d2b805a6c7df9d31b5c10470f6702365482758f6a1434 | 3b3ad885fd89435ff99d2b805a6c7df9d31b5c10470f6702365482758f6a1434 | PASS |
-| step 2 on the old entry evt-000026 | 4b088b567df70cee07a8398c660fd9d02f271bb4b62ec6577d343d24f6f78629 | 4b088b567df70cee07a8398c660fd9d02f271bb4b62ec6577d343d24f6f78629 | PASS |
-| step 3 on the first entry, and on evt-000042 | ['0000000000000000000000000000000000000000000000000000000000000000', 'ca747cca9999299cff5e06da2b69bef73bb70e06c372133f14e9e4be5c526880'] | ['0000000000000000000000000000000000000000000000000000000000000000', 'ca747cca9999299cff5e06da2b69bef73bb70e06c372133f14e9e4be5c526880'] | PASS |
-| step 4 on the seal evt-000027 | f8715a15790a9d155f8b907cedf5844bbeefa368e6e4ab15c7c8b3c0a9f793d7 | f8715a15790a9d155f8b907cedf5844bbeefa368e6e4ab15c7c8b3c0a9f793d7 | PASS |
+| step 1 on the new entry evt-000042 | 570a7fdeade3d017e3de0494f4a00d9bd10486f158e4e0281d824a5f17892390 | 570a7fdeade3d017e3de0494f4a00d9bd10486f158e4e0281d824a5f17892390 | PASS |
+| step 2 on the old entry evt-000026 | d68c1af29ff2069cb16e9e8cf61265eca31b32b2416d9f2b0f100ce44b119872 | d68c1af29ff2069cb16e9e8cf61265eca31b32b2416d9f2b0f100ce44b119872 | PASS |
+| step 3 on the first entry, and on evt-000042 | ['0000000000000000000000000000000000000000000000000000000000000000', '3efce9ab9c6500c086e1eff6d3ae31bf43ab502363db90a1a0e63619e8e122d2'] | ['0000000000000000000000000000000000000000000000000000000000000000', '3efce9ab9c6500c086e1eff6d3ae31bf43ab502363db90a1a0e63619e8e122d2'] | PASS |
+| step 4 on the seal evt-000027 | aa7b95ffbbdb4cfd26162f805a927bebb21364dcc0cd1d168cabc8f562970421 | aa7b95ffbbdb4cfd26162f805a927bebb21364dcc0cd1d168cabc8f562970421 | PASS |
 
 ## E4 [ACCEPTANCE]: the database file is changed, in twelve ways
 
@@ -174,11 +174,11 @@ PROBLEM: evt-000043: you saw this entry before, and it has another hash now. The
 | auditor: the script exits with; also with the line kept in E2 | [0, 0] | [0, 0] | PASS |
 
 ```
-Exported 2609 events
+Exported 2619 events
 note: evt-000010: entries are missing before it. Early versions could lose some, so this alone proves nothing
 note: evt-000007: holds a byte that is not text, so its own hash cannot be checked. Unchanged since evt-000027
-2609 entries, 24 under the old rule, 1 old gaps, 0 problems
-last: evt-002611=22a1fdfcf27a869d6c73a4cbc4680a6efe584dc77521d1ec04e737f8a8884465
+2619 entries, 24 under the old rule, 1 old gaps, 0 problems
+last: evt-002621=0a98ec89c727ae7e83443d9fe37700cb1d8f230b3ab32804114a4e7ac2cb8789
 ```
 
 ## E7 [ACCEPTANCE]: the connection breaks in the middle
