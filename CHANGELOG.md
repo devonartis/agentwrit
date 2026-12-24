@@ -15,8 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
 - Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
 - **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
-- **Going back to an older broker works.** It writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
-- **Going back to v1.0.0 can make a seal stop fitting on a log nobody touched.** On a log with gaps, v1.0.0 can give new events numbers in front of the seal. The next upgrade adds a new seal that fits. The one that does not fit stays in the log. `docs/concepts.md` says how to recognize this.
+- **Going back to an older broker works, except to v1.0.0 on a log with gaps.** The older broker writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
+- **v1.0.0 on a log with gaps:** it numbers new events by counting the saved ones. Some then get numbers in front of the seal, so the seal stops fitting on a log nobody touched, and events whose number is already taken are not saved. The next upgrade adds a new seal that fits, and the one that does not fit stays in the log. `docs/concepts.md` says how to tell this from a change.
 - `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.
 
 ### Security — a renewal names the token it replaced (2026-12-23)

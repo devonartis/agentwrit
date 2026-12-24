@@ -242,13 +242,47 @@ func TestSeal_OlderReleaseWritesInFrontOfTheSeal(t *testing.T) {
 	log := g.saved
 	late := earlierRelease(log[:3], 3)[3:] // written last, numbered 4-6
 	late = late[2:]                        // five rows in the file, so v1.0.0 goes on at 6
-	late[0].PrevHash = log[len(log)-1].Hash
+	seal := log[len(log)-1]
+	late[0].Timestamp = seal.Timestamp.Add(time.Second)
+	late[0].PrevHash = seal.Hash
 	late[0].Hash = oldHash(late[0])
 	log = append(append(append([]AuditEvent(nil), log[:3]...), late...), log[3:]...)
 
 	if r := walk(log); r.badSeals != 1 || r.unsealed != 5 {
 		t.Fatalf("badSeals=%d unsealed=%d, want 1 and all 5 old entries", r.badSeals, r.unsealed)
 	}
+	// docs/concepts.md: without the old entries dated after the seal it fits
+	// again, unless a sealed entry was changed, even to a later date.
+	fitsWithoutLate := func(log []AuditEvent) bool {
+		var sealed []AuditEvent
+		for _, e := range log {
+			if e.ID == seal.ID {
+				break
+			}
+			if e.Hash != oldHash(e) || !e.Timestamp.After(seal.Timestamp) {
+				sealed = append(sealed, e)
+			}
+		}
+		return strings.HasSuffix(seal.Detail, sealOver(t, sealed))
+	}
+	if !fitsWithoutLate(log) {
+		t.Error("the untouched log cannot be told from a changed one")
+	}
+	for name, change := range map[string]func(*AuditEvent){
+		"text": func(e *AuditEvent) { e.AgentID = "other" },
+		"date": func(e *AuditEvent) { e.Timestamp = seal.Timestamp.Add(time.Hour) },
+	} {
+		touched := append([]AuditEvent(nil), log...)
+		change(&touched[1])
+		touched[1].Hash = oldHash(touched[1])
+		if fitsWithoutLate(touched) {
+			t.Errorf("changed %s of a sealed entry passes for the harmless case", name)
+		}
+	}
+	if fitsWithoutLate(without(log, 1)) {
+		t.Error("a removed sealed entry passes for the harmless case")
+	}
+
 	al, g := start(log)
 	if got := seals(g.saved); got != 2 {
 		t.Fatalf("%d seals, want a second one that fits", got)
