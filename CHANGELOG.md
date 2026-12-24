@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security — the audit log shows the whole hand-off (2026-12-23)
 
 - A `delegation_created` event now also says how long access was asked for (`requested_ttl=`), how long was given (`ttl=`), and the task of the giver and of the receiver (`giver_task=`, `receiver_task=`). Before this, only the caller saw that a request had been shortened.
+- It also has the ID of the new token (`jti=`) and of the token it was made from (`giver_jti=`), so a handed-on token can be traced and cancelled by its ID (`awrit revoke --level token`). The tokens themselves are never in the log.
 - Searching the log by agent (`awrit audit events --agent-id`, `agent_id=`) now finds the hand-offs that agent gave as well as those it received. This also works for hand-offs already in the log.
 - When a revoked token is used and a cancelled task covers it, the `token_revoked_access` event names every such task (`canceled_tasks=[…]`), and searching by that task (`--task-id`, `task_id=`) finds it. Before this, a try with handed-on access was found only under the task that started the chain. Tries already in the log do not have the list.
 - A hand-off refused because the giver's token had run out is recorded as `token_auth_failed`, like any other expired token, no longer as `scope_violation`. The caller still gets the same 403.

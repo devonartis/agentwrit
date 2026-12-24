@@ -70,11 +70,15 @@ func TestDelegate_EntrySaysWhoWhatAndHowLong(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			last, err := tkns.Verify(second.AccessToken)
+			if err != nil {
+				t.Fatal(err)
+			}
 			want := []string{
-				fmt.Sprintf("delegation from %s to %s scope=[read:data:x] depth=1 requested_ttl=%d ttl=%d giver_task=task-a receiver_task=task-b",
-					logLead, logHelper, tc.ask, first.ExpiresIn),
-				fmt.Sprintf("delegation from %s to %s scope=[read:data:x] depth=2 requested_ttl=%d ttl=%d giver_task=task-b receiver_task=secret-c",
-					logHelper, logClerk, tc.ask, second.ExpiresIn),
+				fmt.Sprintf("delegation from %s to %s scope=[read:data:x] depth=1 requested_ttl=%d ttl=%d giver_task=task-a receiver_task=task-b jti=%s giver_jti=%s",
+					logLead, logHelper, tc.ask, first.ExpiresIn, held.Jti, lead.Jti),
+				fmt.Sprintf("delegation from %s to %s scope=[read:data:x] depth=2 requested_ttl=%d ttl=%d giver_task=task-b receiver_task=secret-c jti=%s giver_jti=%s",
+					logHelper, logClerk, tc.ask, second.ExpiresIn, last.Jti, held.Jti),
 			}
 			ev := al.Events()
 			if len(ev) != 2 {

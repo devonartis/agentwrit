@@ -118,6 +118,24 @@ func TestWrap_RevokedToken_AuditsEvent(t *testing.T) {
 	}
 }
 
+// The task search reads the list only at the end of the detail (package audit), so
+// that a request path cannot pose as one. Anything added to this entry goes
+// before the list; put after it, every canceled task becomes unfindable.
+func TestRefuseRevoked_CanceledTasksStayLast(t *testing.T) {
+	al := audit.NewAuditLog(nil)
+	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/task-b/a1", TaskId: "task-a", CanceledTasks: []string{"task-b", "task-c"}}
+	RefuseRevoked(httptest.NewRecorder(), httptest.NewRequest("GET", "/test/path", nil), al, revoked)
+
+	if d := al.Events()[0].Detail; !strings.HasSuffix(d, " | canceled_tasks=[task-b task-c]") {
+		t.Errorf("detail = %q, want the canceled tasks last", d)
+	}
+	for _, task := range []string{"task-a", "task-b", "task-c"} {
+		if _, total := al.Query(audit.QueryFilters{TaskID: task}); total != 1 {
+			t.Errorf("search by %s finds %d entries, want 1", task, total)
+		}
+	}
+}
+
 func TestWrap_NilAuditLog_DoesNotPanic(t *testing.T) {
 	mw := NewValMw(&mockVerifier{err: token.ErrInvalidToken}, nil, "")
 

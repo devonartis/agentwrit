@@ -1914,7 +1914,7 @@ except Exception as e:
 | `token_renewed` | Token renewed by agent |
 | `token_revoked` | Token revoked by operator |
 | `token_validated` | Token validated (may be frequent; filter carefully) |
-| `delegation_created` | Token delegated from one agent to another; the detail has both agents, their tasks, the permissions, and the seconds asked for and given |
+| `delegation_created` | Token delegated from one agent to another; the detail has both agents, their tasks, the permissions, the seconds asked for and given, and the ID of the new token (`jti=`) and of the giver's (`giver_jti=`) |
 | `agent_registered` | New agent registered with broker |
 | `launch_token_issued` | Launch token created by operator |
 | `launch_token_reused` | A used launch token was presented again (outcome `denied`; detail names the app); a likely leaked launch token |

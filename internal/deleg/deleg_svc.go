@@ -250,8 +250,8 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	}
 
 	// Verify delegate agent exists. Its stored key binds the new token
-	// (P0-2, D5): only the receiver, never the giver, can renew, release or
-	// hand it on.
+	// (P0-2, D5): only the receiver, never the giver, can release it or hand
+	// it on. Nobody can renew it (handler.RenewHdl, P0-7 D3).
 	receiver, err := s.store.GetAgent(req.DelegateTo)
 	if err != nil {
 		// Recorded like the other-app refusal below: /v1/metrics is public
@@ -382,14 +382,17 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 	// name in the detail (audit.HandOff). The entry's own task is the one that
 	// started the chain, which can be neither agent's, so both are named.
 	// requested_ttl is what the caller sent, 0 when it sent none; ttl is what the
-	// receiver got, so a request that was cut short can be seen.
+	// receiver got, so a request that was cut short can be seen. jti is the new
+	// token, which the operator can cancel by that ID; giver_jti is the token it
+	// was made from, which leads back up the chain one entry at a time.
 	if s.auditLog != nil {
 		_, giverTask, _, _ := identity.ParseSpiffeId(delegatorClaims.Sub)
 		_, receiverTask, _, _ := identity.ParseSpiffeId(req.DelegateTo)
 		s.auditLog.Record(audit.EventDelegationCreated, req.DelegateTo, delegatorClaims.TaskId, delegatorClaims.OrchId,
-			fmt.Sprintf("%s scope=%s depth=%d requested_ttl=%d ttl=%d giver_task=%s receiver_task=%s",
+			fmt.Sprintf("%s scope=%s depth=%d requested_ttl=%d ttl=%d giver_task=%s receiver_task=%s jti=%s giver_jti=%s",
 				audit.HandOff(delegatorClaims.Sub, req.DelegateTo), audit.Values(req.Scope, " "), currentDepth+1,
-				req.TTL, issResp.ExpiresIn, audit.Value(giverTask), audit.Value(receiverTask)),
+				req.TTL, issResp.ExpiresIn, audit.Value(giverTask), audit.Value(receiverTask),
+				issResp.Claims.Jti, delegatorClaims.Jti),
 			audit.WithOutcome("success"), audit.WithDelegDepth(currentDepth+1), audit.WithDelegChainHash(chainHash))
 	}
 

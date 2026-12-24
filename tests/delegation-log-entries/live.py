@@ -9,6 +9,7 @@ container is left in place; to delete it with its network, volume and image:
     docker compose -p row18log down --volumes --rmi local
 No token, key or secret is written.
 """
+import base64
 import json
 import os
 import re
@@ -136,6 +137,12 @@ def search(kind, *filters):
     return awrit("audit", "events", "--limit", "1000", "--event-type", kind, *filters)["events"] or []
 
 
+def token_id(token):
+    """The ID inside a token. Anyone who holds the token can read it; it opens nothing."""
+    part = token.split(".")[1]
+    return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))["jti"]
+
+
 def ids(entries):
     return [e["id"] for e in entries]
 
@@ -197,7 +204,7 @@ def stories():
     mine = [e for e in made if RUN in e["detail"]]
     check("entries for one hand-off", 1, len(mine))
     check("the entry", f"delegation from {lead.id} to {helper.id} scope=[read:data:report] depth=1 requested_ttl={DAY} "
-          f"ttl={given} giver_task={lead.task} receiver_task={helper.task}", mine[0]["detail"])
+          f"ttl={given} giver_task={lead.task} receiver_task={helper.task} jti={token_id(lent)} giver_jti={token_id(lead.token)}", mine[0]["detail"])
     check("its result", "success", mine[0]["outcome"])
     shown(mine)
 
@@ -211,18 +218,23 @@ def stories():
           "Access can travel several steps. Each step must be readable, also when nobody said for how long.")
     status, second = helper.hand_on(clerk, lent)
     check("the helper hands it on to the clerk", 200, status)
-    check("outside service serves the clerk with it", "served", clerk.served(second.get("access_token", "")))
+    passed_on = second.get("access_token", "")
+    check("outside service serves the clerk with it", "served", clerk.served(passed_on))
     by_clerk = search("delegation_created", "--agent-id", clerk.id)
     check("entries for it", 1, len(by_clerk))
     check("the entry", f"delegation from {helper.id} to {clerk.id} scope=[read:data:report] depth=2 requested_ttl=0 "
-          f"ttl={second.get('expires_in')} giver_task={helper.task} receiver_task={clerk.task}", by_clerk[0]["detail"])
+          f"ttl={second.get('expires_in')} giver_task={helper.task} receiver_task={clerk.task} jti={token_id(passed_on)} giver_jti={token_id(lent)}", by_clerk[0]["detail"])
     check("search by the helper finds what it received and what it gave", ids(mine + by_clerk),
           ids(search("delegation_created", "--agent-id", helper.id)))
+    from_log = re.search(r" jti=(\w+)", by_clerk[0]["detail"]).group(1)
+    check("the operator cancels just that token, by the ID in the entry", True,
+          awrit("revoke", "--level", "token", "--target", from_log)["revoked"])
+    check("outside service refuses the clerk with it", "refused", clerk.served(passed_on))
+    check("outside service still serves the helper", "served", helper.served(lent))
     shown(by_clerk)
 
     table("L5 [ACCEPTANCE]: who kept trying after the task was cancelled", "Operator, the clerk, the outside service",
           "The operator cancelled the helper's task and searches for it. If the clerk's tries are missing, the danger looks over while someone is still trying.")
-    # The token above lives a minute; this one outlives the restart below.
     status, third = helper.hand_on(clerk, lent, ttl=280)
     held = third.get("access_token", "")
     check("the helper hands access on for longer", 200, status)
