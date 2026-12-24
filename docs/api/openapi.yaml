@@ -68,6 +68,12 @@ paths:
         token is not used up. The agent's ID, token and audit entries carry the
         launch token's orch_id and task_id; sending a different value for either
         is refused with 403 name_mismatch, and the launch token is not used up.
+        If the operator revoked the launch token's task, or the app that created
+        it, the answer is 403 forbidden ("the launch token's task or the app that
+        created it has been revoked") and no token is issued. The launch token is
+        not used up, unless the revocation arrived during the registration. A
+        registration already in progress can still answer 200 just after the
+        revocation has answered; its token is refused from its first use.
       operationId: registerAgent
       requestBody:
         required: true
@@ -269,7 +275,7 @@ paths:
         - level=task: revoke all tokens of one app's agents on a task, and every token whose
           access passed through one of them, as giver or receiver, at any depth. app_id names
           the app and is required. An app the broker does not know answers 404; a removed app is
-          accepted
+          accepted. No new agent of that app can register on the task
         - level=chain: revoke the root agent's own token and every token handed down from it
 
         A mistyped target also answers 200: the cancel is saved for any target, and only
@@ -644,7 +650,8 @@ paths:
       description: >
         Returns broker status including version, uptime, database connectivity,
         and audit event counts. No authentication required. The response is 200
-        with status "degraded" while audit events cannot be saved.
+        with status "degraded" while audit events cannot be saved, or when the
+        saved audit log did not check out at startup.
       operationId: getHealth
       responses:
         "200":
@@ -1393,12 +1400,12 @@ components:
 
     HealthResponse:
       type: object
-      required: [status, version, uptime, db_connected, audit_events_count, audit_unsaved_events]
+      required: [status, version, uptime, db_connected, audit_events_count, audit_unsaved_events, audit_integrity_problems]
       properties:
         status:
           type: string
           enum: [ok, degraded]
-          description: '"degraded" while audit events cannot be saved, otherwise "ok"'
+          description: '"degraded" while audit_unsaved_events or audit_integrity_problems is above 0, otherwise "ok"'
         version:
           type: string
           description: Broker version (e.g. "2.0.0")
@@ -1408,6 +1415,9 @@ components:
         audit_unsaved_events:
           type: integer
           description: Audit events held in memory because saving them failed
+        audit_integrity_problems:
+          type: integer
+          description: Problems found in the saved audit log when the broker started
         db_connected:
           type: boolean
           description: Whether the database is connected

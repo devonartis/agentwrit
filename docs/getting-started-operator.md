@@ -100,7 +100,7 @@ export AA_ADMIN_SECRET="$(openssl rand -hex 32)"
 
 # 4. Verify the broker is healthy
 curl http://localhost:8080/v1/health
-# {"status":"ok","version":"2.0.0","uptime":5,"db_connected":true,"audit_events_count":0,"audit_unsaved_events":0}
+# {"status":"ok","version":"2.0.0","uptime":5,"db_connected":true,"audit_events_count":0,"audit_unsaved_events":0,"audit_integrity_problems":0}
 ```
 
 To swap the local build for the pre-built image without forking `docker-compose.yml`, edit the file and change `build: .` to `image: devonartis/agentwrit:v2.0.0` — the commented-out `image:` line at the top of the `broker:` service shows exactly where.
@@ -381,6 +381,10 @@ volumes:
 
 On startup, the broker loads all existing audit events from SQLite and continues the hash chain from the last one. The number of events loaded is logged and exposed as the `agentwrit_audit_events_loaded` Prometheus gauge.
 
+Before it serves, the broker checks that the saved events are as they were written. This takes about a second for a million events. If they are not, it keeps serving, `GET /v1/health` reports `degraded` with the number in `audit_integrity_problems`, and the broker log says what it found. See [The Saved Audit Log Does Not Check Out](troubleshooting.md#the-saved-audit-log-does-not-check-out).
+
+**Send the broker log to another machine.** At every start and clean stop it holds the number of saved events and the last one's `id` and `hash` (`saved audit log | entries=…, last_id=…, last_hash=…`). Someone who can write to the database file can change the log in ways the broker cannot see; that line, kept elsewhere, shows it. It is not written at the log level `quiet`.
+
 The first start after an upgrade from a version with the older hash rule adds one audit event, `audit_log_sealed`, and changes none of the saved ones. This is expected. See [the seal](concepts.md#component-5-tamper-evident-audit-logging).
 
 If an audit event cannot be saved, the broker keeps serving, holds the event in memory and retries it. `GET /v1/health` then reports `degraded`. Events still held when the broker stops are lost, so fix the database before restarting. See [Audit events that cannot be saved](api.md#audit-events-that-cannot-be-saved).
@@ -544,7 +548,7 @@ The broker does not free resources or notify anyone when a token is released.
 
 | Endpoint | Port | Description |
 |----------|------|-------------|
-| `GET /v1/health` (broker) | 8080 | Returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N,"audit_unsaved_events":0}`. `status` is `"degraded"` while audit events cannot be saved. Used by Docker health checks and load balancers. |
+| `GET /v1/health` (broker) | 8080 | Returns `{"status":"ok","version":"2.0.0","uptime":N,"db_connected":true,"audit_events_count":N,"audit_unsaved_events":0,"audit_integrity_problems":0}`. `status` is `"degraded"` while either of the last two is above 0. Used by Docker health checks and load balancers. |
 | `GET /v1/metrics` (broker) | 8080 | Prometheus metrics exposition endpoint. |
 
 ### Broker Prometheus Metrics
@@ -564,6 +568,7 @@ The broker does not free resources or notify anyone when a token is released.
 
 - `agentwrit_admin_auth_total{status="failure"}` -- repeated failures may indicate a brute-force attempt or misconfigured secret.
 - `agentwrit_audit_unsaved_events` above 0 -- the audit trail is not being saved.
+- `agentwrit_audit_integrity_problems` above 0 -- the saved audit log was changed.
 - `agentwrit_tokens_revoked_total` spike -- potential security incident in progress.
 
 ### Log Format

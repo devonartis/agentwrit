@@ -25,12 +25,15 @@ POST /v1/register
                orch_id and task_id are taken from the record; a different value in the
                request is refused (403 name_mismatch) before nonce or token are used
       Step 3:  authz.ScopeIsSubset(requested, allowed) — enforce ceiling BEFORE consuming token
+               checkApp(): refuse if the app was removed or narrowed, or if the new token would be
+               revoked at once because the task or the app is (tknSvc.WouldBeRevoked). Nothing is used up
       Step 4:  store.ConsumeNonce(nonce) — single-use enforcement
       Step 5:  base64.StdEncoding.DecodeString(req.PublicKey) — decode Ed25519 public key
       Step 6:  ed25519.Verify(pubKey, nonceBytes, sigBytes) — cryptographic proof of key ownership
       Step 7:  store.ConsumeLaunchToken(token) — always (every launch token works once, P3-2)
       Step 8:  identity.NewSpiffeId(trustDomain, orchID, taskID, instanceID)
               Format: spiffe://{trustDomain}/agent/{orchID}/{taskID}/{instanceID}
+              checkApp() once more, before anything is made, saved or logged as a success
       Step 9:  token.TknSvc.Issue() — EdDSA JWT with sub=SPIFFE_ID, scope, exp, jti
       Step 10: store.SaveAgent() — persist agent record
     ← Returns {agent_id, access_token, expires_in}
@@ -40,7 +43,7 @@ POST /v1/register
 
 | File | What it does |
 |------|-------------|
-| `internal/identity/id_svc.go:130` | `Register()` — 10-step registration flow |
+| `internal/identity/id_svc.go:136` | `Register()` — 10-step registration flow |
 | `internal/identity/spiffe.go:19` | `NewSpiffeId()` — SPIFFE URI generation |
 | `internal/handler/challenge_hdl.go` | HTTP handler for `GET /v1/challenge` |
 | `internal/handler/reg_hdl.go` | HTTP handler for `POST /v1/register` |
@@ -102,10 +105,10 @@ Token Renewal:
 
 | File | What it does |
 |------|-------------|
-| `internal/token/tkn_svc.go:200` | `Issue()` — token creation with TTL clamping |
-| `internal/token/tkn_svc.go:282` | `Verify()` — 6-step verification pipeline |
-| `internal/token/tkn_svc.go:391` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
-| `internal/token/tkn_svc.go:137` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
+| `internal/token/tkn_svc.go:209` | `Issue()` — token creation with TTL clamping |
+| `internal/token/tkn_svc.go:291` | `Verify()` — 6-step verification pipeline |
+| `internal/token/tkn_svc.go:392` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
+| `internal/token/tkn_svc.go:146` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
 | `internal/token/tkn_claims.go:61` | `Validate()` — claim-level checks (exp, nbf, iss, sub, jti) |
 | `internal/token/revoker.go` | `Revoker` interface — breaks circular dependency |
 | `internal/cfg/cfg.go:63` | `MaxTTL` field — `AA_MAX_TTL` env var (default 86400) |
@@ -252,9 +255,12 @@ Recording an event:
     4. Compute SHA-256 over every field, each with its name and length: internal/audit/hash.go:computeHash()
     5. Persist to SQLite via store.SaveAuditEvent()
 
-Sealing events saved by an earlier version (at startup, before serving):
-  → internal/audit/check.go:SealOldEntries()
-    Records one audit_log_sealed event if old events are not covered by one yet
+Checking the saved log (at every start, before serving):
+  → internal/audit/check.go:Check()
+    1. Log the number of saved events and the last one's id and hash (also at a clean stop: LogLastSaved())
+    2. Walk every event: its hash, its link to the one before, the seals
+    3. On problems: one log line, one audit_log_check_failed event, the count for GET /v1/health and the gauge
+    4. Records one audit_log_sealed event if events of an earlier version are not covered by one that fits
 
 Querying events:
   → internal/handler/audit_hdl.go:ServeHTTP()
@@ -274,7 +280,7 @@ Querying events:
 | Enforcement | `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `key_proof_failed` |
 | Delegation | `delegation_created` |
 | App lifecycle | `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered` |
-| The log itself | `audit_log_sealed` |
+| The log itself | `audit_log_sealed`, `audit_log_check_failed` |
 
 ### Key Files
 
@@ -283,12 +289,12 @@ Querying events:
 | `internal/audit/audit_log.go` | `Record()` — append event with hash chain |
 | `internal/audit/audit_log.go` | Event type constants and the `AuditEvent` struct |
 | `internal/audit/hash.go` | The hash rule for new events, and the old one for checking saved events |
-| `internal/audit/check.go` | Walk of the saved log and the seal over older events |
+| `internal/audit/check.go` | The check of the saved log at startup, and the seal over older events |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
 
 ### Tamper Evidence
 
-Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning. Not detectable from the log alone: someone with write access to the database file who recomputes every later hash, or who cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-tamper-evident-audit-logging).
+Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). The broker recomputes them from the beginning at every start and reports an event that was changed or removed. Not detectable from the log alone: someone with write access to the database file who, while the broker is stopped, recomputes every later hash or cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-tamper-evident-audit-logging).
 
 ---
 
@@ -395,7 +401,7 @@ POST /v1/delegate
 Health check:
   GET /v1/health
   → internal/handler/health_hdl.go:ServeHTTP()
-    ← Returns {status:"ok", version:"2.0.0", uptime:N, db_connected:bool, audit_events_count:N, audit_unsaved_events:N}
+    ← Returns {status:"ok", version:"2.0.0", uptime:N, db_connected:bool, audit_events_count:N, audit_unsaved_events:N, audit_integrity_problems:N}
 
 Prometheus metrics:
   GET /v1/metrics
@@ -430,6 +436,7 @@ Error responses:
 | `agentwrit_db_errors_total` | Counter | — | Database error rate |
 | `agentwrit_audit_events_loaded` | Gauge | — | Events loaded from SQLite on startup |
 | `agentwrit_audit_unsaved_events` | Gauge | — | Audit events that could not be saved yet |
+| `agentwrit_audit_integrity_problems` | Gauge | — | Problems found in the saved audit log at startup |
 
 ### Key Files
 

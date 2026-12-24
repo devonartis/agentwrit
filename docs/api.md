@@ -144,12 +144,13 @@ Broker health check.
 
 | Field | Type | Description |
 |---|---|---|
-| `status` | string | `"ok"`, or `"degraded"` while audit events cannot be saved to the database. The HTTP status is 200 either way. |
+| `status` | string | `"ok"`, or `"degraded"` while `audit_unsaved_events` or `audit_integrity_problems` is above 0. The HTTP status is 200 either way. |
 | `version` | string | Broker version (currently `"2.0.0"`) |
 | `uptime` | int | Seconds since startup |
 | `db_connected` | bool | Whether the broker has its SQLite database open. It does not test that writes work; see `audit_unsaved_events`. |
 | `audit_events_count` | int | Total number of audit events in the in-memory log. Useful for verifying persistence — this count should survive broker restarts when `AA_DB_PATH` is configured. |
 | `audit_unsaved_events` | int | Audit events held in memory because saving them failed. `0` when all are saved. See [Audit events that cannot be saved](#audit-events-that-cannot-be-saved). |
+| `audit_integrity_problems` | int | Problems the broker found in the saved audit log when it started: events that were changed or are missing. `0` when it checks out. It does not change until the next start. This route is public, so it does not say which events. See [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out). |
 
 ```bash
 curl http://localhost:8080/v1/health
@@ -162,7 +163,8 @@ curl http://localhost:8080/v1/health
   "uptime": 42,
   "db_connected": true,
   "audit_events_count": 56,
-  "audit_unsaved_events": 0
+  "audit_unsaved_events": 0,
+  "audit_integrity_problems": 0
 }
 ```
 
@@ -360,9 +362,12 @@ The app names the orchestrator and task when it creates the launch token. The ag
 | 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key. A launch token that was already used, presented again before or after it expired, is also recorded in the audit trail as `launch_token_reused` |
 | 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
 | 403 | `name_mismatch` | `orch_id` or `task_id` was sent and differs from the launch token's. Detail: `"orch_id or task_id differs from the launch token"`. The launch token is not used up |
+| 403 | `forbidden` | The launch token's task, or the app that created it, has been [revoked](#post-v1revoke), so the agent's token would never work. Detail: `"the launch token's task or the app that created it has been revoked"`. No token is issued. The launch token is not used up, unless the revocation arrived while the registration was running. Trying again does not help: a revocation is not undone |
 | 500 | `internal_error` | Unexpected failure |
 
 A refusal of a good launch token is recorded as `registration_policy_violation`, outcome `denied`, naming the app that made the launch token. Two of the above are not: malformed JSON, because the broker does not read a launch token from it, and 500.
+
+A registration already in progress when the task or app is revoked can still answer 200 just after the revocation has answered. It counts as registered just before the revocation, and its token is refused from its first use.
 
 ```bash
 curl -X POST http://localhost:8080/v1/register \
@@ -682,11 +687,11 @@ Revoke tokens at one of four levels.
 
 An `agent` cancel reaches further than the agent's own tokens: every token handed on through that agent with `/v1/delegate` is cancelled too, at any depth. In a chain A → B → C, cancelling B stops B's and C's handed-on tokens; A's keeps working, and so does any token C got another way. It holds after a broker restart. A `token` cancel stops only that one token, not tokens handed on from it.
 
-The `agent` level also takes an app, written `app:<app_id>`: it stops the app's own tokens, every agent of that app and everything those agents handed on. This is the entry the broker saves when an app is removed. Used directly, it cannot be undone and the app stays registered but every token it gets is refused, so remove the app instead.
+The `agent` level also takes an app, written `app:<app_id>`: it stops the app's own tokens, every agent of that app and everything those agents handed on. This is the entry the broker saves when an app is removed. Used directly, it cannot be undone and the app stays registered but every token it gets is refused and its agents cannot register, so remove the app instead.
 
-A `task` cancel names the app as well as the task (`app_id`), because apps choose their own task names and two apps can use the same one. It stops every token of that app's agents on the task, and every token whose access passed through one of them, as giver or receiver, at any depth. If A (task-a) hands access to B (task-b), a cancel of either task stops the handed-on token. A cancel of task-b leaves A's own token and what A handed to other agents working. It holds after a broker restart. Nobody can hand access to an agent whose task is revoked (403, see [POST /v1/delegate](#post-v1delegate)). Another app's task of the same name keeps working. Two cases reach further, because the app is not known:
+A `task` cancel names the app as well as the task (`app_id`), because apps choose their own task names and two apps can use the same one. It stops every token of that app's agents on the task, and every token whose access passed through one of them, as giver or receiver, at any depth. If A (task-a) hands access to B (task-b), a cancel of either task stops the handed-on token. A cancel of task-b leaves A's own token and what A handed to other agents working. It holds after a broker restart. Nobody can hand access to an agent whose task is revoked (403, see [POST /v1/delegate](#post-v1delegate)), and no new agent of that app can register on the task (403, see [POST /v1/register](#post-v1register)). The app can still create launch tokens for it, but they cannot be used; give new work a new `task_id`. Another app's task of the same name keeps working. Two cases reach further, because the app is not known:
 
-- A task cancel saved before `app_id` was required names no app. It keeps stopping that task name in every app.
+- A task cancel saved before `app_id` was required names no app. It keeps stopping that task name in every app, and no app's agents can register on it.
 - An agent token issued before tokens carried `app_id` names no app. Any app's cancel of its task name stops it.
 
 A removed app is accepted. An app the broker never had answers 404 and nothing is cancelled. If the broker cannot look the app up because of a database problem, it goes ahead with the cancel and writes a warning to its log, so check the `app_id` in the answer.
@@ -828,7 +833,7 @@ The event types span the lifecycle events (`admin_auth`, `agent_registered`, `to
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope, or asked for scope above the app's current limit. In the second case the detail is `delegation refused \| caller=<giver> \| target=<receiver> \| scope exceeds the app's current limit \| requested=[…] \| app_limit=[…] \| app_id=<app> \| jti=<giver's token ID>` |
 | `token_released` | Agent voluntarily surrendered its credential |
-| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
+| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a revoked task or app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. A refused registration leaves no `agent_registered` or `token_issued` event. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
 | `launch_token_denied` | `POST /v1/app/launch-tokens` was refused. `agent_id` is `app:<app_id>`. A request beyond the app's scope ceiling is `scope_ceiling_exceeded` instead |
 | `app_registration_denied` | `POST /v1/admin/apps` was refused with 400. The detail holds the app name as sent, the operator and the reason (`app=… created_by=… reason=…`), and the scopes when they are the reason |
 | `app_update_denied` | `PUT /v1/admin/apps/{id}` was refused with 400 or 404 (`app_id=… updated_by=… reason=…`). `scopes` and `token_ttl` are saved one after the other, so one request can leave `app_updated` for the scopes and `app_update_denied` for the lifetime |
@@ -838,6 +843,8 @@ The event types span the lifecycle events (`admin_auth`, `agent_registered`, `to
 | `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
 
 **After an upgrade.** `audit_log_sealed` is written by the broker itself, at the first start on a log that an earlier version wrote. It covers the events before it, so that a later change to one of them can be found. A new log has none. See [the seal](concepts.md#component-5-tamper-evident-audit-logging).
+
+**When the log does not check out.** At each start with problems in the saved log the broker writes one `audit_log_check_failed`. Detail: `changed=<n> missing=<n> bad_seals=<n> first=<id>`, with the `id` of the first event where it found something, in quotes if that is not an id the broker writes. It has no `outcome`. See [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out).
 
 **Following an agent through its renewals.** A `jti` is a token's ID. It is not the token and cannot be used as one. `token_issued` gives the first token's `jti=`. Each `token_renewed` gives the replaced token as `old_jti=` and the new one as `new_jti=`, so every `old_jti` is the `jti` or `new_jti` of an earlier event. `sid=` is the same in all of them. A token handed on by another agent starts at `delegation_created` instead and is never renewed. Renewals saved by versions before this had no `old_jti`. See [the awrit reference](awrit-reference.md#follow-one-agent-through-its-renewals) for the command.
 
@@ -990,7 +997,7 @@ Update an application's scope ceiling or token TTL.
 | `scopes` | string[] | No | New scope ceiling |
 | `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value also shortens agent tokens from launch tokens already made, and the next token of every running agent |
 
-A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused.
+A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused. If the limit changes while a registration is running, the registration is either refused, which can use the launch token up, or counts as made before the change.
 
 Agents already registered are held to the new limit the next time they renew or delegate. A token that holds more than the new scope ceiling cannot be renewed, and only scope inside the ceiling can be delegated, both 403 `scope_violation`. A longer lifetime is shortened to the new `token_ttl`. Tokens already issued are not revoked: each works until its own end. To stop an agent sooner, [revoke](#post-v1revoke) it. A raised limit does not widen tokens already issued; the agent registers again. Agent tokens issued before the `app_id` claim existed name no app, so their renewal is not checked; they end at their session end at the latest.
 
@@ -1308,6 +1315,7 @@ Above the limit the answer is HTTP 429. Set limits for the other endpoints at yo
 | `agentwrit_launch_token_reuse_attempts_total` | Counter | -- | Refused attempts to use a launch token that was already used. Rises on every attempt; the `launch_token_reused` audit entries are limited per launch token |
 | `agentwrit_active_agents` | Gauge | -- | Registrations since the broker started. Never goes down, so it does not show how many agents are active |
 | `agentwrit_audit_unsaved_events` | Gauge | -- | Audit events held in memory because saving them failed |
+| `agentwrit_audit_integrity_problems` | Gauge | -- | Problems found in the saved audit log at startup |
 
 ---
 

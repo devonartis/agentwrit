@@ -27,6 +27,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Bash examples for single revocations stop when a call fails. The Python example finds the revocation entry again.
 - The broker and `awrit` are unchanged.
 
+### Security — no sign-up on a cancelled task (2026-12-23)
+
+- **An agent can no longer register on a task the operator has revoked.** `POST /v1/register` answers 403 `forbidden` with `the launch token's task or the app that created it has been revoked`. Before this it answered 200, used the launch token up, and gave out a token that was refused at every use without saying why.
+- The refusal does not use up the launch token, unless the revocation arrived while the registration was running. The refusal is in the audit log as `registration_policy_violation`, with the app and the revoked task, so `awrit audit events --task-id <task>` finds it.
+- Only the revoked app's agents are refused. Another app's task of the same name still works. Task revocations saved before they named the app stop the name in every app, at registration too.
+- The same answer is given when the operator revoked the whole app with `--level agent --target app:<app-id>`. A removed app keeps its own answer (401).
+- If the revocation arrives while an agent is registering, the agent is either refused or counts as registered just before it. So a registration already in progress can still answer 200 just after the revocation has answered; its token is refused from its first use.
+- **For apps:** treat this 403 as final. A revocation is not undone, so give new work a new `task_id`. `POST /v1/app/launch-tokens` is unchanged and still accepts a revoked task's name.
+
+### Security — a refused sign-up leaves no success behind (2026-12-23)
+
+- When an app was removed or narrowed while one of its agents was signing up, the agent was refused, but the audit log also said `agent_registered` and `token_issued` with outcome `success`. The broker also kept a record of the agent and counted the token in `agentwrit_tokens_issued_total`. No token was handed out.
+- A refused sign-up now leaves one `registration_policy_violation` that names the app, and nothing that says it succeeded.
+- A sign-up that the broker has already accepted when the change arrives counts as made just before it, and is logged as a success. Its `agent_registered` and `token_issued` events can then come shortly after `app_deregistered` or `app_updated` in the log. If the app was removed, the removal stops that agent like all its others. If the app was narrowed, the agent is held to the new limit at its next renewal or hand-off, like the app's other running agents; to stop it at once, revoke it by its ID.
+- What callers send, the answers to refused sign-ups, and the events of a successful one are unchanged. Events saved before upgrading are not changed.
+
+### Security — the broker checks its audit log at every start (2026-12-23)
+
+- At every start, before it serves, the broker goes through the whole saved audit log and looks for events that were changed or removed. Before this, it showed whatever was in the database file as true.
+- **If something is wrong, it keeps serving and says so** until the log is replaced: `GET /v1/health` answers `degraded` (HTTP 200) with the number in the new field `audit_integrity_problems`, the new gauge `agentwrit_audit_integrity_problems` has the same number, the broker log says what it found and where first, and each start adds one `audit_log_check_failed` event.
+- **A monitor may alert after the upgrade** if the log was changed before. `docs/troubleshooting.md` says what to do, and how to recognize the one harmless cause: a seal that no longer fits after going back to v1.0.0 on a log with gaps.
+- `degraded` now has two reasons. `audit_unsaved_events` above 0 still means that events cannot be saved.
+- Gaps that early versions left when a save failed are logged as a warning and not counted. Health stays `ok`.
+- The broker log now holds the number of saved events and the last one's `id` and `hash` at every start and clean stop. Send it to another machine: it shows changes that no check of the log alone can find.
+- An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events, and neither does a missing value or a number far too high. The broker reports the event if it no longer says what was written.
+- An event the database accepts without adding it, for example because of a trigger, now counts in `audit_unsaved_events` and is tried again.
+- The start takes about a second longer for a million events.
+- SECURITY.md and the docs no longer call the audit log immutable or tamper-proof. It is tamper-evident, and `docs/concepts.md` lists what cannot be detected.
+
 ### Security — a lowered app limit also binds agents already running (2026-12-23)
 
 - **When an agent renews its token or hands access on, the broker now checks the app's limit as it is at that moment.** Before this, only new agents were held to a limit lowered with `awrit app update`.
@@ -44,7 +73,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One new event after upgrading.** At its first start on a log from an earlier version the broker writes `audit_log_sealed`, which holds a hash over everything before it. Check it along with the older events: their own hashes are not enough. A new database gets no such event, and a second start adds none.
 - The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
 - Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
-- **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
+- **Not changed:** the fields the API returns, the database tables, and `awrit`.
 - **Going back to an older broker works, except to v1.0.0 on a log with gaps.** The older broker writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
 - **v1.0.0 on a log with gaps:** it numbers new events by counting the saved ones. Some then get numbers in front of the seal, so the seal stops fitting on a log nobody touched, and events whose number is already taken are not saved. The next upgrade adds a new seal that fits, and the one that does not fit stays in the log. `docs/concepts.md` says how to tell this from a change.
 - `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.

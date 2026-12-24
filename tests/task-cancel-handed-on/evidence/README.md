@@ -9,7 +9,7 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 64 of 64 passed | [container.md](container.md) |
-| Bare binary | 64 of 64 passed | [binary.md](binary.md) |
+| Bare binary | 64 of 64 passed (run before sign-up on a cancelled task was refused; T7 then expected a 200) | [binary.md](binary.md) |
 
 | Story | What it shows | Persona | Verdict (both modes) |
 |---|---|---|---|
@@ -19,7 +19,7 @@
 | T4 | Nobody can hand access to the cancelled task | Agent | PASS |
 | T5 | The other tasks carry on | Agents, outside service | PASS |
 | T6 | Cancelling the giver's task stops what it gave | Operator, agents, outside service | PASS |
-| T7 | All of it holds after a restart | Operator, agents, outside service | PASS |
+| T7 | All of it holds after a restart, and no new agent can sign up on the cancelled task | Operator, agents, outside service | PASS |
 | T8 | The audit log has the cancel, the refusals and their reason | Operator | PASS |
 
 **Not shown live:** tokens issued by a broker from before this change. They have the same content as today's, and unit tests check the rule on that content.

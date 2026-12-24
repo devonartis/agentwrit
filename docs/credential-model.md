@@ -413,7 +413,7 @@ graph LR
 
 An `agent` cancel is matched against the token's owner and against every agent in its signed delegation chain. So in a chain A → B → C, cancelling B also stops what B handed to C; A's token and C's own registration token keep working. A `token` cancel stops that one token only.
 
-A `task` cancel is matched against the token's `task_id` and against the task in the ID of the token's owner and of every agent in its delegation chain. So if A (task-a) hands access to B (task-b), cancelling either task stops the handed-on token; cancelling task-b leaves A's own token working. The broker also refuses to hand access to an agent whose task is cancelled.
+A `task` cancel is matched against the token's `task_id` and against the task in the ID of the token's owner and of every agent in its delegation chain. So if A (task-a) hands access to B (task-b), cancelling either task stops the handed-on token; cancelling task-b leaves A's own token working. The broker also refuses to hand access to an agent whose task is cancelled, and to register a new agent on that task.
 
 The app must match too: the cancel names an app, and the token's signed `app_id` says whose agent it is. Apps choose their own task names, so without this a cancel would also stop another app's agents that happen to use the same name. Access is handed on only inside one app, so one `app_id` covers the whole delegation chain. Where the app is not known the cancel reaches further: an agent token issued before the `app_id` claim is stopped by any app's cancel of its task name, and a task cancel saved before cancels named an app stops that name in every app.
 

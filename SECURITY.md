@@ -31,7 +31,7 @@ We consider the following as security vulnerabilities:
 - **Authentication Bypass**: Mechanisms allowing unauthenticated access to protected operations
 - **Token Forgery**: Ability to create valid tokens without proper authorization
 - **Scope Escalation**: Obtaining permissions beyond those granted by a token
-- **Audit Trail Tampering**: Modification or deletion of audit logs
+- **Audit Trail Tampering**: Changing or removing audit events without write access to the database file, or a change to the file that the startup check should find and does not
 - **Signature Verification Bypass**: Circumventing Ed25519 signature validation
 - **State Injection**: Injecting or manipulating broker state through API calls
 - **Cryptographic Weaknesses**: Flaws in token generation, signing, or validation
@@ -56,7 +56,7 @@ AgentWrit is built on these core security principles:
 2. **Ed25519 Signatures**: All tokens are cryptographically signed using Ed25519
 3. **Scope Attenuation**: Token scopes are validated against requested operations
 4. **Zero-Trust Validation**: Every request is validated independently; no trust is cached
-5. **Hash-Chained Audit Trail**: Issuing, handing on and revoking credentials, and most refusals, are recorded in a hash chain that shows most later changes ([limits](docs/concepts.md#component-5-tamper-evident-audit-logging))
+5. **Tamper-Evident Audit Trail**: Issuing, handing on and revoking credentials, and most refusals, are recorded in a hash chain, and the broker checks the whole log at every start ([limits](docs/concepts.md#what-the-chain-does-not-show))
 6. **Minimal State**: The broker maintains only essential state to reduce attack surface
 7. **Defense in Depth**: Multiple validation layers protect against bypass attempts
 
@@ -64,6 +64,7 @@ AgentWrit is built on these core security principles:
 
 Users should be aware of these limitations when deploying AgentWrit:
 
+- **Audit Trail**: It is tamper-evident, not protected against change. Someone who can write to the database file can change it, and a change made while the broker is stopped is not found if every later hash is recomputed or if events are cut off the end. Send the broker log to another machine to detect both. See [what the chain does not show](docs/concepts.md#what-the-chain-does-not-show).
 - **Single Broker Instance**: The broker is designed as a single instance within a secure network. It does not support clustering or horizontal scaling. High availability requires load balancer failover.
 - **Signing Key Persistence**: The broker loads or creates an Ed25519 key at `AA_SIGNING_KEY_PATH` (default `./signing.key`). Persist this file across restarts so previously issued tokens remain valid; losing or rotating the key invalidates outstanding JWTs.
 - **Persistence Model**: Audit events, revocations and apps persist to SQLite via `AA_DB_PATH`. Registered agents, launch tokens, nonces and used key proofs are kept in memory only and are gone after a restart. Some operational details may still be reset on upgrade; see operator docs for your deployment.

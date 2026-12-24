@@ -157,6 +157,22 @@ func (b *broker) agentOn(t *testing.T, appID, task string) agent {
 // agentWith registers an agent that holds scope for maxTTL seconds.
 func (b *broker) agentWith(t *testing.T, appID, task string, maxTTL int, scope ...string) agent {
 	t.Helper()
+	a, err := b.signUpWith(t, appID, task, maxTTL, scope...)
+	if err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	return a
+}
+
+// signUp is agentOn for a registration that may be refused.
+func (b *broker) signUp(t *testing.T, appID, task string) (agent, error) {
+	t.Helper()
+	return b.signUpWith(t, appID, task, 300, "read:data:*")
+}
+
+// signUpWith is agentWith for a registration that may be refused.
+func (b *broker) signUpWith(t *testing.T, appID, task string, maxTTL int, scope ...string) (agent, error) {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -179,9 +195,9 @@ func (b *broker) agentWith(t *testing.T, appID, task string, maxTTL int, scope .
 		Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed)),
 	})
 	if err != nil {
-		t.Fatalf("register agent: %v", err)
+		return agent{}, err
 	}
-	return agent{id: resp.AgentID, priv: priv, tok: resp.AccessToken}
+	return agent{id: resp.AgentID, priv: priv, tok: resp.AccessToken}, nil
 }
 
 func (b *broker) post(path, body, auth, proof string) *httptest.ResponseRecorder {
@@ -355,6 +371,42 @@ func TestRemovedApp_StopsAgentsFromBeforeARestart(t *testing.T) {
 	}
 	if code, _ := b.renew(t, a); code != http.StatusUnauthorized {
 		t.Errorf("renew = %d, want 401", code)
+	}
+}
+
+// removeOnRegistered removes the app while an agent's success is being written
+// to the log: too late for the registration to be refused.
+type removeOnRegistered struct{ remove func() error }
+
+func (r removeOnRegistered) SaveAuditEvent(e audit.AuditEvent) error {
+	if e.EventType == audit.EventAgentRegistered {
+		return r.remove()
+	}
+	return nil
+}
+
+func TestRemovedApp_StopsAnAgentThatWasJustRegistering(t *testing.T) {
+	b := newBroker(t)
+	appID := b.app(t, "midway")
+	var removed error
+	b.ids = identity.NewIdSvc(b.st, b.tkn, "test.local", audit.NewAuditLog(removeOnRegistered{func() error {
+		removed = b.apps.DeregisterApp(appID, "admin")
+		return nil
+	}}), "")
+	a := b.agent(t, appID)
+	if removed != nil {
+		t.Fatalf("remove: %v", removed)
+	}
+	for _, phase := range []string{"at once", "after a restart"} {
+		if phase == "after a restart" {
+			b = b.restart(t)
+		}
+		if b.valid(t, a) {
+			t.Errorf("%s: valid although its app was removed", phase)
+		}
+		if code, _ := b.renew(t, a); code != http.StatusUnauthorized {
+			t.Errorf("%s: renew = %d, want 401", phase, code)
+		}
 	}
 }
 

@@ -92,7 +92,7 @@ class LoanPipeline:
                 headers={"Authorization": f"DPoP {token}",
                          "DPoP": dpop_proof(key, "POST", url, token)})
 
-        # ━━━ Component 5: Audit Trail ━━━
+        # ━━━ Component 5: Tamper-Evident Audit ━━━
         # Recorded for this pipeline:
         # - 3x agent_registered (one per agent)
         # - 3x token_issued

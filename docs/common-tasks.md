@@ -121,6 +121,7 @@ except requests.exceptions.HTTPError as e:
 | 401 | Launch token invalid or expired | Create a fresh launch token from your app |
 | 403 | Requested scope exceeds launch token policy | Ask your operator to widen the app's ceiling and have the app create a wider launch token, or narrow `requested_scope` |
 | 403 | `name_mismatch`: `orch_id` or `task_id` differs from the launch token | Leave both out of the request. The launch token is not used up |
+| 403 | `forbidden`, "the launch token's task or the app that created it has been revoked": the operator stopped this task or this app | Do not retry. If the work should go on, ask your operator, then have the app create a launch token with a new `task_id` |
 
 ---
 
@@ -1088,7 +1089,8 @@ except requests.exceptions.HTTPError as e:
   "uptime": 1234,
   "db_connected": true,
   "audit_events_count": 42,
-  "audit_unsaved_events": 0
+  "audit_unsaved_events": 0,
+  "audit_integrity_problems": 0
 }
 ```
 
@@ -1443,6 +1445,8 @@ awrit revoke --level agent --target spiffe://agentwrit.local/agent/orch/task/ins
 
 # Task-level: revoke all tokens for one app's task, and all access handed to or by its agents
 # (awrit app list shows the app IDs; another app's task-001 keeps working)
+# No new agent of that app can register on the task afterwards. It cannot be undone:
+# give new work a new task name
 awrit revoke --level task --app app-my-pipeline-a1b2c3 --target task-001
 
 # Chain-level: revoke a root agent's own token and every token handed down from it
@@ -1722,7 +1726,7 @@ Cancelling the same target twice is safe: it answers 200 again.
 
 The audit trail is an append-only, hash-chained log of what the broker issues, changes and revokes, and of most refusals. Use it for forensics, compliance, and incident investigation.
 
-**What's happening:** Issuing, renewing, handing on and revoking tokens, changes to apps, and most refusals are recorded in a hash chain. You can query by agent, task, time range, or event type. The hash chain lets you detect a record that was changed later, [within limits](concepts.md#component-5-tamper-evident-audit-logging).
+**What's happening:** Issuing, renewing, handing on and revoking tokens, changes to apps, and most refusals are recorded in a hash chain. You can query by agent, task, time range, or event type. The hash chain lets you detect a record that was changed later, [within limits](concepts.md#what-the-chain-does-not-show).
 
 **Using awrit (recommended):**
 
@@ -1966,7 +1970,13 @@ except Exception as e:
 | `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
-**Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute the hash of each event as described in [Concepts](concepts.md#component-5-tamper-evident-audit-logging) and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.
+**Hash chain verification:** Each event has a `hash` and `prev_hash` field. The broker checks them at every start and reports what does not fit in `GET /v1/health`. To check them yourself, follow the rules in [Concepts](concepts.md#component-5-tamper-evident-audit-logging):
+
+- Recompute the hash of each event and compare it with the recorded `hash`. Compare each `prev_hash` with the `hash` of the event before it. The first event's `prev_hash` is all zeros.
+- Events saved by earlier versions use the old rule, and their own hashes are not enough. Also check the `audit_log_sealed` event, which covers every event before it.
+- A few of those older events hold bytes that are not text. Their hash cannot be recomputed from what the API returns, so only the seal covers them.
+
+A log that passes is not proof that nobody changed it. See [what the chain does not show](concepts.md#what-the-chain-does-not-show).
 
 **If audit query fails:**
 
@@ -2127,7 +2137,8 @@ curl -s http://localhost:8080/v1/metrics | head -20
   "uptime": 12345,
   "db_connected": true,
   "audit_events_count": 42,
-  "audit_unsaved_events": 0
+  "audit_unsaved_events": 0,
+  "audit_integrity_problems": 0
 }
 ```
 
@@ -2222,7 +2233,7 @@ readinessProbe:
 | Issue | Meaning | Action |
 |-------|---------|--------|
 | Connection refused | Broker is not running | Start broker process |
-| `status` != "ok" | Broker degraded | Check logs for errors; may recover automatically |
+| `status` != "ok" | Audit events cannot be saved, or the saved audit log does not check out | See [Health Says `degraded`](troubleshooting.md#health-says-degraded) |
 
 ---
 
