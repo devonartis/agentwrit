@@ -58,12 +58,14 @@ const (
 	EventDelegationAttenuationViolation = "delegation_attenuation_violation"
 	EventScopesCeilingUpdated           = "scopes_ceiling_updated"
 
-	EventAppRegistered    = "app_registered"
-	EventAppAuthenticated = "app_authenticated"
-	EventAppAuthFailed    = "app_auth_failed"
-	EventAppUpdated       = "app_updated"
-	EventAppDeregistered  = "app_deregistered"
-	EventAppRateLimited   = "app_rate_limited"
+	EventAppRegistered         = "app_registered"
+	EventAppRegistrationDenied = "app_registration_denied" // the operator's new app was refused; own type so that app_registered always means an app exists
+	EventAppAuthenticated      = "app_authenticated"
+	EventAppAuthFailed         = "app_auth_failed"
+	EventAppUpdated            = "app_updated"
+	EventAppUpdateDenied       = "app_update_denied" // the operator's change to an app was refused
+	EventAppDeregistered       = "app_deregistered"
+	EventAppRateLimited        = "app_rate_limited"
 
 	// EventLogSealed is written by the broker itself, see AuditLog.SealOldEntries.
 	EventLogSealed = "audit_log_sealed"
@@ -111,7 +113,9 @@ func WithBytesTransferred(b int64) RecordOption {
 }
 
 // QueryFilters defines optional filters for [AuditLog.Query]. Zero-value
-// fields are ignored. Limit defaults to 100 and is capped at 1000.
+// fields are ignored. Limit defaults to 100 and is capped at 1000. AgentID also
+// finds the hand-offs that agent gave, and TaskID also finds uses of a revoked
+// token that a cancel of that task covers (named_in_detail.go).
 type QueryFilters struct {
 	AgentID   string
 	TaskID    string
@@ -311,16 +315,18 @@ func (a *AuditLog) saveWaiting(ctx context.Context) bool {
 // total count of matching events before pagination. Events are returned
 // in insertion order. If no events match, the slice is nil and total is 0.
 func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
+	asGiver := handOffFrom(filters.AgentID)
+
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	var matched []AuditEvent
 
 	for _, evt := range a.events {
-		if filters.AgentID != "" && evt.AgentID != filters.AgentID {
+		if filters.AgentID != "" && !aboutAgent(evt, filters.AgentID, asGiver) {
 			continue
 		}
-		if filters.TaskID != "" && evt.TaskID != filters.TaskID {
+		if filters.TaskID != "" && !aboutTask(evt, filters.TaskID) {
 			continue
 		}
 		if filters.EventType != "" && evt.EventType != filters.EventType {

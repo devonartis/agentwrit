@@ -691,7 +691,7 @@ func TestDelegate_Lifetime(t *testing.T) {
 		}
 		found := 0
 		for _, e := range al.Events() {
-			if e.EventType == audit.EventScopeViolation && e.Outcome == "denied" && e.AgentID == giver {
+			if e.EventType == audit.EventTokenAuthFailed && e.Outcome == "denied" && e.AgentID == giver {
 				found++
 				if e.DelegDepth != 1 {
 					t.Errorf("audit entry depth = %d, want 1", e.DelegDepth)
@@ -699,7 +699,7 @@ func TestDelegate_Lifetime(t *testing.T) {
 			}
 		}
 		if found != 1 {
-			t.Errorf("want one scope_violation/denied entry for the giver, got %d", found)
+			t.Errorf("want one token_auth_failed/denied entry for the giver, got %d", found)
 		}
 	})
 }

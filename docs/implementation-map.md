@@ -40,8 +40,8 @@ POST /v1/register
 
 | File | What it does |
 |------|-------------|
-| `internal/identity/id_svc.go:123` | `Register()` — 10-step registration flow |
-| `internal/identity/id_svc.go:80` | `NewSpiffeId()` — SPIFFE URI generation |
+| `internal/identity/id_svc.go:130` | `Register()` — 10-step registration flow |
+| `internal/identity/spiffe.go:19` | `NewSpiffeId()` — SPIFFE URI generation |
 | `internal/handler/challenge_hdl.go` | HTTP handler for `GET /v1/challenge` |
 | `internal/handler/reg_hdl.go` | HTTP handler for `POST /v1/register` |
 | `internal/store/sql_store.go` | Nonce and launch token storage |
@@ -273,7 +273,7 @@ Querying events:
 | Enforcement | `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `key_proof_failed` |
 | Delegation | `delegation_created` |
 | Resource access | `resource_accessed` |
-| App lifecycle | `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited` |
+| App lifecycle | `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited` |
 | Config | `scopes_ceiling_updated` |
 | The log itself | `audit_log_sealed` |
 

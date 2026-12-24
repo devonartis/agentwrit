@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/obs"
 	"github.com/devonartis/agentwrit/internal/problemdetails"
@@ -115,27 +116,35 @@ type appAuthResp struct {
 
 // handleRegisterApp — POST /v1/admin/apps. Operator creates a new app,
 // setting its name, scope ceiling, and optional per-app TTL. Returns the
-// client_secret exactly once — it's never stored in plaintext.
+// client_secret exactly once — it's never stored in plaintext. Every refusal is
+// recorded as app_registration_denied; an internal failure (500) is not one.
 func (h *AppHdl) handleRegisterApp(w http.ResponseWriter, r *http.Request) {
+	createdBy := ""
+	if claims := authz.ClaimsFromContext(r.Context()); claims != nil {
+		createdBy = claims.Sub
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	var req registerAppReq
+	refused := func(reason string) {
+		h.appSvc.record(audit.EventAppRegistrationDenied, createdBy,
+			fmt.Sprintf("app=%s created_by=%s reason=%s", audit.Value(req.Name), audit.Value(createdBy), reason),
+			audit.WithOutcome("denied"))
+	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		refused(reasonMalformedBody)
 		problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "malformed JSON body", r.URL.Path)
 		return
 	}
 	if req.Name == "" {
+		refused("name is required")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "name is required", r.URL.Path)
 		return
 	}
 	if len(req.Scopes) == 0 {
+		refused("scopes must not be empty")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "scopes must not be empty", r.URL.Path)
 		return
-	}
-
-	claims := authz.ClaimsFromContext(r.Context())
-	createdBy := ""
-	if claims != nil {
-		createdBy = claims.Sub
 	}
 
 	// Dereference TTL pointer: nil means "use default" (0), non-nil passes
@@ -144,6 +153,7 @@ func (h *AppHdl) handleRegisterApp(w http.ResponseWriter, r *http.Request) {
 	if req.TokenTTL != nil {
 		ttl = *req.TokenTTL
 		if ttl <= 0 {
+			refused(reasonTTL(ttl))
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_ttl",
 				fmt.Sprintf("invalid token TTL: must be between %d and %d seconds, got %d",
 					minAppTokenTTL, maxAppTokenTTL, ttl), r.URL.Path)
@@ -154,12 +164,16 @@ func (h *AppHdl) handleRegisterApp(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrInvalidAppName):
+			refused("invalid app name")
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "invalid app name: must be lowercase letters, digits, and hyphens", r.URL.Path)
 		case errors.Is(err, ErrInvalidScopeFormat):
+			refused(reasonScopes(ErrInvalidScopeFormat, req.Scopes))
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "invalid scope format: use action:resource:identifier", r.URL.Path)
 		case errors.Is(err, ErrReservedScope):
+			refused(reasonScopes(ErrReservedScope, req.Scopes))
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", ErrReservedScope.Error(), r.URL.Path)
 		case errors.Is(err, ErrInvalidTTL):
+			refused(reasonTTL(ttl))
 			problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_ttl", err.Error(), r.URL.Path)
 		default:
 			obs.Fail(hdlMod, hdlCmp, "register app failed", "err="+err.Error())
@@ -230,7 +244,9 @@ func (h *AppHdl) handleGetApp(w http.ResponseWriter, r *http.Request) {
 
 // handleUpdateApp — PUT /v1/admin/apps/{id}. Operator adjusts an app's
 // scope ceiling or per-app TTL. Supports partial updates — send only
-// the fields you want to change.
+// the fields you want to change. Every refusal is recorded as
+// app_update_denied. The two fields are saved one after the other, so a request
+// can leave app_updated for the scopes and app_update_denied for the TTL.
 func (h *AppHdl) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 	appID := r.PathValue("id")
 	if appID == "" {
@@ -238,21 +254,27 @@ func (h *AppHdl) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	updatedBy := ""
+	if claims := authz.ClaimsFromContext(r.Context()); claims != nil {
+		updatedBy = claims.Sub
+	}
+	refused := func(reason string) {
+		h.appSvc.record(audit.EventAppUpdateDenied, updatedBy,
+			fmt.Sprintf("app_id=%s updated_by=%s reason=%s", audit.Value(appID), audit.Value(updatedBy), reason),
+			audit.WithOutcome("denied"))
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	var req updateAppReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		refused(reasonMalformedBody)
 		problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "malformed JSON body", r.URL.Path)
 		return
 	}
 	if len(req.Scopes) == 0 && req.TokenTTL == nil {
+		refused("at least one of scopes or token_ttl must be provided")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "at least one of scopes or token_ttl must be provided", r.URL.Path)
 		return
-	}
-
-	claims := authz.ClaimsFromContext(r.Context())
-	updatedBy := ""
-	if claims != nil {
-		updatedBy = claims.Sub
 	}
 
 	// Update scopes if provided.
@@ -260,10 +282,13 @@ func (h *AppHdl) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 		if err := h.appSvc.UpdateApp(appID, req.Scopes, updatedBy); err != nil {
 			switch {
 			case errors.Is(err, store.ErrAppNotFound):
+				refused(reasonAppNotFound)
 				problemdetails.WriteProblem(r.Context(), w, http.StatusNotFound, "not_found", "app not found", r.URL.Path)
 			case errors.Is(err, ErrInvalidScopeFormat):
+				refused(reasonScopes(ErrInvalidScopeFormat, req.Scopes))
 				problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "invalid scope format: use action:resource:identifier", r.URL.Path)
 			case errors.Is(err, ErrReservedScope):
+				refused(reasonScopes(ErrReservedScope, req.Scopes))
 				problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", ErrReservedScope.Error(), r.URL.Path)
 			default:
 				obs.Fail(hdlMod, hdlCmp, "update app failed", "app_id="+appID, "err="+err.Error())
@@ -278,8 +303,10 @@ func (h *AppHdl) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 		if err := h.appSvc.UpdateAppTTL(appID, *req.TokenTTL, updatedBy); err != nil {
 			switch {
 			case errors.Is(err, store.ErrAppNotFound):
+				refused(reasonAppNotFound)
 				problemdetails.WriteProblem(r.Context(), w, http.StatusNotFound, "not_found", "app not found", r.URL.Path)
 			case errors.Is(err, ErrInvalidTTL):
+				refused(reasonTTL(*req.TokenTTL))
 				problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_ttl", err.Error(), r.URL.Path)
 			default:
 				obs.Fail(hdlMod, hdlCmp, "update app TTL failed", "app_id="+appID, "err="+err.Error())
@@ -391,6 +418,24 @@ func (h *AppHdl) handleAppAuth(w http.ResponseWriter, r *http.Request) {
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
+
+// Reasons in app_registration_denied and app_update_denied. They hold no ": ":
+// the audit masking cuts a line there when a word such as "secret" comes
+// before it, and an app may be called secret-vault.
+const (
+	reasonMalformedBody = "malformed JSON body"
+	reasonAppNotFound   = "app not found"
+)
+
+func reasonTTL(ttl int) string {
+	return fmt.Sprintf("token_ttl %d is not between %d and %d seconds", ttl, minAppTokenTTL, maxAppTokenTTL)
+}
+
+// reasonScopes gives the whole refused limit, so the operator sees what was
+// asked for. why is one of the sentinel errors, whose text is the broker's own.
+func reasonScopes(why error, scopes []string) string {
+	return why.Error() + " scopes=" + audit.Values(scopes, " ")
+}
 
 // clientIDFromBody peeks at the JSON body to extract client_id for per-app
 // rate limiting. It buffers the entire body and resets r.Body so the handler

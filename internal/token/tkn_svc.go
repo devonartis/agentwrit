@@ -38,6 +38,15 @@ type RevokedError struct {
 	TaskId string
 	OrchId string
 	Jti    string
+	// CanceledTasks can name other tasks than TaskId, which is the one that
+	// started the chain: a token handed on stops with any holder's task.
+	CanceledTasks []string
+}
+
+// revokedError is for a token whose signature was checked and that s.revoker
+// has just refused.
+func (s *TknSvc) revokedError(c *TknClaims) *RevokedError {
+	return &RevokedError{Sub: c.Sub, TaskId: c.TaskId, OrchId: c.OrchId, Jti: c.Jti, CanceledTasks: s.revoker.CanceledTasks(c)}
 }
 
 func (e *RevokedError) Error() string { return ErrTokenRevoked.Error() }
@@ -336,7 +345,7 @@ func (s *TknSvc) Verify(tokenStr string) (*TknClaims, error) {
 	}
 
 	if s.revoker != nil && s.revoker.IsRevoked(&claims) {
-		return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId, Jti: claims.Jti}
+		return nil, s.revokedError(&claims)
 	}
 
 	return &claims, nil
@@ -401,7 +410,7 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 		// Another copy of this renewal, a release or the operator got there
 		// after Verify above. Same error as if Verify had seen it.
 		if errors.Is(err, ErrTokenRevoked) {
-			return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId, Jti: claims.Jti}
+			return nil, s.revokedError(claims)
 		}
 		if err != nil {
 			return nil, fmt.Errorf("revoke predecessor: %w", err)

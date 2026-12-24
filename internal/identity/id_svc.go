@@ -129,17 +129,16 @@ func (s *IdSvc) audienceSlice() []string {
 // consumption so that a scope violation does not waste a single-use token.
 func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// Validate required fields
+	var missing error
 	if req.LaunchToken == "" || req.Nonce == "" || req.PublicKey == "" ||
 		req.Signature == "" {
-		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
-		return nil, ErrMissingField
-	}
-	if len(req.RequestedScope) == 0 {
-		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
-		return nil, fmt.Errorf("%w: requested_scope", ErrMissingField)
+		missing = ErrMissingField
+	} else if len(req.RequestedScope) == 0 {
+		missing = fmt.Errorf("%w: requested_scope", ErrMissingField)
 	}
 
-	// Validate launch token
+	// Validate launch token. Looked up before a missing field is answered, only
+	// so that the refusal can name the app; the caller's answer does not change.
 	ltRec, err := s.store.GetLaunchToken(req.LaunchToken)
 	if err != nil {
 		// A used token answers ErrTokenConsumed, or ErrTokenExpired once its
@@ -150,7 +149,15 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 			s.auditLaunchTokenReuse(req.LaunchToken)
 		}
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+		if missing != nil {
+			return nil, missing
+		}
 		return nil, fmt.Errorf("launch token: %w", err)
+	}
+	if missing != nil {
+		s.auditRefusal(ltRec, "required field missing")
+		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
+		return nil, missing
 	}
 
 	// The app named the task when it created the launch token; the agent may
@@ -158,14 +165,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// launch token are used, so a refusal does not burn the app's invitation.
 	// The agent's claimed names are not logged: they are caller text.
 	if (req.OrchID != "" && req.OrchID != ltRec.OrchID) || (req.TaskID != "" && req.TaskID != ltRec.TaskID) {
-		if s.auditLog != nil {
-			detail := "agent sent an orch_id or task_id that differs from the launch token"
-			if ltRec.AppID != "" {
-				detail += " app_id=" + ltRec.AppID
-			}
-			s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID, detail,
-				audit.WithOutcome("denied"))
-		}
+		s.auditRefusal(ltRec, "agent sent an orch_id or task_id that differs from the launch token")
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, ErrNameMismatch
 	}
@@ -174,12 +174,8 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 
 	// CRITICAL: Check scope BEFORE consuming the launch token
 	if !authz.ScopeIsSubset(req.RequestedScope, ltRec.AllowedScope) {
-		if s.auditLog != nil {
-			s.auditLog.Record("registration_policy_violation", "", req.TaskID, req.OrchID,
-				fmt.Sprintf("scope violation: requested %s exceeds allowed %s",
-					audit.Values(req.RequestedScope, " "), audit.Values(ltRec.AllowedScope, " ")),
-				audit.WithOutcome("denied"))
-		}
+		s.auditRefusal(ltRec, fmt.Sprintf("scope violation: requested %s exceeds allowed %s",
+			audit.Values(req.RequestedScope, " "), audit.Values(ltRec.AllowedScope, " ")))
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		obs.Warn("IDENTITY", "Register", "scope violation",
 			fmt.Sprintf("requested=%v", req.RequestedScope),
@@ -192,11 +188,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// before the launch token is consumed, so a refused attempt cannot burn an
 	// app's invitation.
 	if reserved, found := authz.FirstReservedScope(req.RequestedScope); found {
-		if s.auditLog != nil {
-			s.auditLog.Record("registration_policy_violation", "", req.TaskID, req.OrchID,
-				fmt.Sprintf("scope violation: requested reserved permission %q", reserved),
-				audit.WithOutcome("denied"))
-		}
+		s.auditRefusal(ltRec, fmt.Sprintf("scope violation: requested reserved permission %q", reserved))
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		obs.Warn("IDENTITY", "Register", "reserved permission requested", "scope="+reserved)
 		return nil, ErrReservedScope
@@ -213,6 +205,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 
 	// Consume nonce
 	if err := s.store.ConsumeNonce(req.Nonce); err != nil {
+		s.auditRefusal(ltRec, "nonce not accepted")
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("nonce: %w", err)
 	}
@@ -220,16 +213,19 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// Decode and verify Ed25519 public key
 	pubKeyBytes, err := base64.StdEncoding.DecodeString(req.PublicKey)
 	if err != nil {
+		s.auditRefusal(ltRec, reasonPublicKey)
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("%w: base64 decode failed", ErrInvalidPublicKey)
 	}
 	if len(pubKeyBytes) != ed25519.PublicKeySize {
+		s.auditRefusal(ltRec, reasonPublicKey)
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("%w: wrong key size", ErrInvalidPublicKey)
 	}
 	// P0-2 security review M1: the token will name this key (cnf.jkt), so it
 	// must be a key with a real private key behind it. Same 401 bad-key error.
 	if !token.UsableAgentKey(pubKeyBytes) {
+		s.auditRefusal(ltRec, reasonPublicKey)
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("%w: key not accepted", ErrInvalidPublicKey)
 	}
@@ -238,6 +234,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	// Verify nonce signature
 	sigBytes, err := base64.StdEncoding.DecodeString(req.Signature)
 	if err != nil {
+		s.auditRefusal(ltRec, reasonSignature)
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("%w: base64 decode failed", ErrInvalidSignature)
 	}
@@ -247,6 +244,7 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		nonceBytes = []byte(req.Nonce)
 	}
 	if !ed25519.Verify(pubKey, nonceBytes, sigBytes) {
+		s.auditRefusal(ltRec, reasonSignature)
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, ErrInvalidSignature
 	}
@@ -382,21 +380,46 @@ func (s *IdSvc) checkApp(ltRec *store.LaunchTokenRecord, requested []string) (*s
 	var detail string
 	switch {
 	case err != nil || app.Status != "active":
-		refusal, detail = ErrAppRemoved, "launch token of a removed app app_id="+ltRec.AppID
+		refusal, detail = ErrAppRemoved, "launch token of a removed app"
 	case !authz.ScopeIsSubset(requested, app.ScopeCeiling):
 		refusal = ErrScopeViolation
-		detail = fmt.Sprintf("scope violation: requested %s exceeds the app's current limit %s app_id=%s",
-			audit.Values(requested, " "), audit.Values(app.ScopeCeiling, " "), ltRec.AppID)
+		detail = fmt.Sprintf("scope violation: requested %s exceeds the app's current limit %s",
+			audit.Values(requested, " "), audit.Values(app.ScopeCeiling, " "))
 	default:
 		return app, nil
 	}
-	if s.auditLog != nil {
-		s.auditLog.Record("registration_policy_violation", "", ltRec.TaskID, ltRec.OrchID, detail,
-			audit.WithOutcome("denied"))
-	}
+	s.auditRefusal(ltRec, detail)
 	obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 	obs.Warn("IDENTITY", "Register", "refused by the app's current record", "app_id="+ltRec.AppID, "err="+refusal.Error())
 	return nil, refusal
+}
+
+const (
+	reasonPublicKey = "public key not accepted"
+	reasonSignature = "signature not accepted"
+)
+
+// auditRefusal records registration_policy_violation for a refused registration
+// whose launch token is good, so the operator can tell which app's agent it was.
+// The refused agent has no ID yet, so agent_id holds the launch token's owner,
+// "app:<id>", the form every other refusal of an app uses.
+//
+// Boundaries:
+//   - Only for a launch token that [store.SqlStore.GetLaunchToken] accepted. An
+//     unknown one names no app, and anybody can send one.
+//   - Caller text in detail must already be formatted with [audit.Value] or
+//     [audit.Values]. Never the launch token, nonce, key or signature.
+func (s *IdSvc) auditRefusal(ltRec *store.LaunchTokenRecord, detail string) {
+	if s.auditLog == nil {
+		return
+	}
+	owner := ltRec.CreatedBy
+	if ltRec.AppID != "" {
+		owner = "app:" + ltRec.AppID
+		detail += " app_id=" + ltRec.AppID
+	}
+	s.auditLog.Record(audit.EventRegistrationViolation, owner, ltRec.TaskID, ltRec.OrchID, detail,
+		audit.WithOutcome("denied"))
 }
 
 // launchTokenReuseLogEvery is how often a reuse of one launch token may be

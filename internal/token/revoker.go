@@ -9,4 +9,7 @@ type Revoker interface {
 	// already revoked, so of several renewals of one token only one goes on.
 	RevokeByJTI(jti string) error
 	IsRevoked(claims *TknClaims) bool
+	// CanceledTasks names the canceled tasks that cover the token, for the audit
+	// log only. Empty when something else stopped it.
+	CanceledTasks(claims *TknClaims) []string
 }

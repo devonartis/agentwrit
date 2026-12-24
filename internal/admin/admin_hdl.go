@@ -161,11 +161,7 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	// handler; this check states the rule here too, so the handler never issues
 	// a launch token to a non-app caller even if it is mounted elsewhere.
 	if !strings.HasPrefix(claims.Sub, "app:") {
-		if h.auditLog != nil {
-			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
-				fmt.Sprintf("launch token denied for caller=%s reason=not an app", audit.Value(claims.Sub)),
-				audit.WithOutcome("denied"))
-		}
+		h.auditCallerDenied(claims.Sub, "not an app")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden",
 			"launch tokens can only be created by an app", r.URL.Path)
 		return
@@ -174,6 +170,7 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	var req CreateLaunchTokenReq
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		h.auditCallerDenied(claims.Sub, "malformed JSON body")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusBadRequest, "invalid_request", "malformed JSON body", r.URL.Path)
 		return
 	}
@@ -201,17 +198,20 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	appID := strings.TrimPrefix(claims.Sub, "app:")
 	appRec, err := h.store.GetAppByID(appID)
 	if err != nil {
+		// The caller gets one answer for both; the operator needs to tell a missing
+		// app from a database that did not answer.
+		reason := "app not found"
+		if !errors.Is(err, store.ErrAppNotFound) {
+			reason = "app could not be looked up"
+		}
+		h.auditCallerDenied(claims.Sub, reason)
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "app not found", r.URL.Path)
 		return
 	}
 	// The lookup also returns removed apps. Removal revokes the app's token,
 	// but a token from before the upgrade that added that may still be live.
 	if appRec.Status != "active" {
-		if h.auditLog != nil {
-			h.auditLog.Record(audit.EventLaunchTokenDenied, claims.Sub, "", "",
-				fmt.Sprintf("launch token denied for caller=%s reason=app removed", audit.Value(claims.Sub)),
-				audit.WithOutcome("denied"))
-		}
+		h.auditCallerDenied(claims.Sub, "app removed")
 		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", "app has been removed", r.URL.Path)
 		return
 	}
@@ -263,4 +263,16 @@ func (h *AdminHdl) handleCreateLaunchToken(w http.ResponseWriter, r *http.Reques
 	if err := json.NewEncoder(w).Encode(resp); err != nil {
 		obs.Warn(mod, hdlCmp, "failed to encode launch token response", "err="+err.Error())
 	}
+}
+
+// auditCallerDenied records launch_token_denied for a refusal that is about the
+// caller or its request as a whole. Refusals about one agent name that agent and
+// are written where they happen. reason is the broker's own text.
+func (h *AdminHdl) auditCallerDenied(caller, reason string) {
+	if h.auditLog == nil {
+		return
+	}
+	h.auditLog.Record(audit.EventLaunchTokenDenied, caller, "", "",
+		fmt.Sprintf("launch token denied for caller=%s reason=%s", audit.Value(caller), reason),
+		audit.WithOutcome("denied"))
 }
