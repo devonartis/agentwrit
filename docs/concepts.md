@@ -336,8 +336,9 @@ A seal that does not fit protects nothing. The next start then adds a new one, a
 
 - Someone who can write to the database file, changes an event and recomputes every hash after it leaves a log that checks out. The same goes for the seal.
 - Events cut off the end of the log leave no trace in it.
+- Someone who can write to the database file can also add an event at the end without a trace. The copy described below does not reveal that.
 
-To detect both, regularly keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. Later, check that the log still has that event with that hash.
+To detect the first two, regularly keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. Later, check that the log still has that event with that hash.
 
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
