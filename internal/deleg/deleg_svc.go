@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/devonartis/agentwrit/internal/app"
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/identity"
@@ -70,6 +71,11 @@ var (
 	// with it.
 	ErrDelegateRevoked = errors.New("the receiving agent, its task or the access being handed on has been revoked")
 
+	// ErrAppLimit is returned when the scope to hand on is above the app's limit
+	// as it is now, though the giver's token still holds it (ADR 034). DelegHdl
+	// answers 403 scope_violation with this text, which does not name the limit.
+	ErrAppLimit = errors.New("delegated scope exceeds the app's current limit")
+
 	// ErrDelegateNoKey is returned when the receiving agent's stored key is
 	// not a 32-byte Ed25519 key, so the handed-on token could not be bound
 	// to it (P0-2, O5: fail closed rather than issue an unbound token).
@@ -105,6 +111,27 @@ func (s *DelegSvc) recordExpiredDelegator(c *token.TknClaims, target string) {
 		fmt.Sprintf("delegation refused | caller=%s | target=%s | the delegating token has expired",
 			audit.Value(c.Sub), audit.Value(target)),
 		audit.WithOutcome("denied"), audit.WithDelegDepth(len(c.DelegChain)))
+}
+
+// refuseByAppLimit audits a refusal of [app.CurrentLimit] against the giver and
+// returns the error for DelegHdl. Asking for more than the app may give has the
+// type of asking for more than the giver holds; the other two are not about what
+// was asked for and have the type of every other refused delegation.
+func (s *DelegSvc) refuseByAppLimit(c *token.TknClaims, target, appID string, reason error) error {
+	kind, answer := audit.EventScopeViolation, reason
+	switch {
+	case errors.Is(reason, app.ErrAboveLimit):
+		kind, answer = audit.EventDelegationAttenuationViolation, ErrAppLimit
+	case errors.Is(reason, app.ErrRemoved):
+		answer = ErrDelegateRevoked // true of the access being handed on
+	}
+	if s.auditLog != nil {
+		s.auditLog.Record(kind, c.Sub, c.TaskId, c.OrchId,
+			fmt.Sprintf("delegation refused | caller=%s | target=%s | %s%s",
+				audit.Value(c.Sub), audit.Value(target), reason, audit.OfApp(appID, c.Jti)),
+			audit.WithOutcome("denied"), audit.WithDelegDepth(len(c.DelegChain)))
+	}
+	return answer
 }
 
 // DelegReq is the JSON request body for POST /v1/delegate. DelegateTo
@@ -165,12 +192,15 @@ func NewDelegSvc(tknSvc *token.TknSvc, st *store.SqlStore, auditLog *audit.Audit
 //  9. The new token would not be refused as revoked: neither the delegate, its
 //     task nor the access handed on is canceled (ADR 033; else
 //     [ErrDelegateRevoked]).
-//  10. The delegator's token has time left (P0-7, D1).
+//  10. Requested scope is within the app's limit as it is now (ADR 034; else
+//     [ErrAppLimit], or [app.ErrLimitNotChecked] when it cannot be read).
+//  11. The delegator's token has time left (P0-7, D1).
 //
 // On success it appends a new [token.DelegRecord] to the chain, issues
-// a JWT for the delegate that ends no later than the delegator's token
-// (P0-7, D1) and is bound to the delegate's own key (cnf.jkt, P0-2, D5),
-// and records an audit event.
+// a JWT for the delegate that lasts no longer than the app's current token_ttl
+// (ADR 034), ends no later than the delegator's token (P0-7, D1) and is
+// bound to the delegate's own key (cnf.jkt, P0-2, D5), and records an audit
+// event.
 //
 // The proof that the caller holds the delegator token's key is checked by
 // DelegHdl before this is called (P0-2); Delegate does not check it.
@@ -334,9 +364,22 @@ func (s *DelegSvc) Delegate(delegatorClaims *token.TknClaims, req DelegReq) (*De
 		return nil, fmt.Errorf("compute chain hash: %w", err)
 	}
 
+	// ADR 034: the app's limit as it is now, not as it was when the giver signed
+	// up. Only the scope being handed on is checked, so a giver that holds more
+	// than the limit can still share what is inside it. The app is the giver's
+	// record's, as for the token below. Last of the checks that can wait for the
+	// database, so nothing slow runs between it and the new token.
+	maxTTL, err := app.CurrentLimit(s.store, giver.AppID, req.Scope)
+	if err != nil {
+		return nil, s.refuseByAppLimit(delegatorClaims, req.DelegateTo, giver.AppID, err)
+	}
+
 	ttl := req.TTL
 	if ttl <= 0 {
 		ttl = 60
+	}
+	if maxTTL > 0 {
+		ttl = min(ttl, maxTTL)
 	}
 
 	// A delegated token never ends later than the token that made it

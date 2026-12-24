@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/devonartis/agentwrit/internal/app"
 	"github.com/devonartis/agentwrit/internal/audit"
 	"github.com/devonartis/agentwrit/internal/authz"
 	"github.com/devonartis/agentwrit/internal/identity"
@@ -21,19 +22,23 @@ import (
 // one token's lifetime, up to its session end (P0-3). The old token is
 // revoked and a new one issued with the same scopes and original TTL (not
 // DefaultTTL — that would be a privilege escalation, see SEC-A1), shortened
-// so it ends no later than the session end. Must be wrapped with ValMw.
+// so it ends no later than the session end. The agent's app may have been given
+// a lower limit since the token was issued: scope above it refuses the renewal,
+// and a longer lifetime is shortened to it (ADR 034). Must be wrapped with ValMw.
 type RenewHdl struct {
 	tknSvc   *token.TknSvc
+	apps     app.Lookup
 	auditLog *audit.AuditLog
 	keyProof KeyProof
 }
 
-// NewRenewHdl creates a new token renewal handler. The auditLog parameter
+// NewRenewHdl creates a new token renewal handler. apps gives the current limit
+// of the app a token names. The auditLog parameter
 // may be nil to disable audit recording. keyProof checks the proof of the
 // agent's key (P0-2); nil refuses every renewal, since every renewable
 // token is bound to a key.
-func NewRenewHdl(tknSvc *token.TknSvc, auditLog *audit.AuditLog, keyProof KeyProof) *RenewHdl {
-	return &RenewHdl{tknSvc: tknSvc, auditLog: auditLog, keyProof: keyProof}
+func NewRenewHdl(tknSvc *token.TknSvc, apps app.Lookup, auditLog *audit.AuditLog, keyProof KeyProof) *RenewHdl {
+	return &RenewHdl{tknSvc: tknSvc, apps: apps, auditLog: auditLog, keyProof: keyProof}
 }
 
 type renewResp struct {
@@ -130,7 +135,18 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := h.tknSvc.Renew(tokenStr)
+	// ADR 034: the app's limit as it is now. Before Renew, so a refusal cancels
+	// nothing: the token keeps working until its own end, and renews if the
+	// operator raises the limit again before that. A limit lowered while Renew
+	// waits to save (seconds at most) counts from the next renewal; checking again
+	// after the save could leave the agent with no token at all.
+	maxTTL, err := app.CurrentLimit(h.apps, claims.AppId, claims.Scope)
+	if err != nil {
+		h.refuseByAppLimit(w, r, claims, err)
+		return
+	}
+
+	resp, err := h.tknSvc.Renew(tokenStr, maxTTL)
 	// The token was canceled after ValMw checked it: another copy of this
 	// renewal won, or a release or the operator was faster.
 	var revoked *token.RevokedError
@@ -204,6 +220,33 @@ func (h *RenewHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewEncoder(w).Encode(rr); err != nil {
 		obs.Warn("RENEW", "hdl", "failed to encode response", "err="+err.Error())
 	}
+}
+
+// refuseByAppLimit answers and records a refusal of [app.CurrentLimit]. The caller
+// is not told what the limit is; the operator reads it in the entry.
+func (h *RenewHdl) refuseByAppLimit(w http.ResponseWriter, r *http.Request, claims *token.TknClaims, reason error) {
+	if h.auditLog != nil {
+		h.auditLog.Record(audit.EventTokenRenewalFailed, claims.Sub, claims.TaskId, claims.OrchId,
+			fmt.Sprintf("token renewal refused for agent=%s | %s%s", audit.Value(claims.Sub), reason, audit.OfApp(claims.AppId, claims.Jti)),
+			audit.WithOutcome("denied"))
+	}
+	obs.Warn("RENEW", "hdl", "token renewal refused by the app's current record", "err="+reason.Error())
+	switch {
+	case errors.Is(reason, app.ErrAboveLimit):
+		problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", "the token's scope exceeds the app's current limit; register again", r.URL.Path)
+	case errors.Is(reason, app.ErrRemoved):
+		problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", "token renewal failed", r.URL.Path)
+	default:
+		writeLimitNotChecked(w, r)
+	}
+}
+
+// writeLimitNotChecked is the answer of renewal and delegation when the app could
+// not be looked up. Nothing was issued or canceled, so 503 tells software to ask
+// again. It needs a fresh key proof for that: the one it sent is used up.
+func writeLimitNotChecked(w http.ResponseWriter, r *http.Request) {
+	problemdetails.WriteProblem(r.Context(), w, http.StatusServiceUnavailable,
+		"service_unavailable", app.ErrLimitNotChecked.Error()+"; retry", r.URL.Path)
 }
 
 // isAgentSub reports whether a token owner is an agent: a full AgentWrit

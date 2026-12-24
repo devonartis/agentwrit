@@ -97,7 +97,7 @@ Two ways to handle token lifetime:
 
 **Option B.** Our agents run tasks measured in minutes. A 5-minute token covers most tasks. If a task runs longer, the agent calls `POST /v1/token/renew` with a key proof (a `DPoP` header signed with its registered key) to get a fresh token. Renewal needs the key, not just the token, so a copied token cannot be renewed: without the key it is good only until it expires.
 
-The renewal has a critical property we enforce: **the old token is revoked BEFORE the new one is issued.** This prevents two valid tokens from existing simultaneously. And the renewed token carries the **original TTL**, not the default — so renewal can't escalate a 2-minute token into a 5-minute token. That would be a privilege escalation (we call this SEC-A1).
+The renewal has a critical property we enforce: **the old token is revoked BEFORE the new one is issued.** This prevents two valid tokens from existing simultaneously. And the renewed token carries the **original TTL**, not the default — so renewal can't escalate a 2-minute token into a 5-minute token. That would be a privilege escalation (we call this SEC-A1). The one thing that changes it is the app's limit: when the operator has lowered it, the renewed token is shortened to the current `token_ttl`, and a token with more scope than the current ceiling is not renewed.
 
 ### Why Not Just Expire and Re-Register?
 

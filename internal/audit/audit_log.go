@@ -186,7 +186,8 @@ func NewAuditLog(store AuditStore) *AuditLog {
 // maxGap above the one before it, goes in front of all others. Its
 // place must be the same at every start, also after new events are added. If it
 // were last, new events would be loaded in front of it, and each start would
-// find more problems than the one before.
+// find more problems than the one before. One exception: an id just over maxGap
+// ahead moves behind the others once new events have brought it within reach.
 func NewAuditLogWithEvents(store AuditStore, events []AuditEvent) *AuditLog {
 	al := &AuditLog{
 		events:   make([]AuditEvent, 0, len(events)),
@@ -366,9 +367,9 @@ func (a *AuditLog) saveWaiting(ctx context.Context) bool {
 // total count of matching events before pagination. Events are returned
 // in insertion order. If no events match, the slice is nil and total is 0.
 func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
-	asGiver := ""
+	var agent agentSearch
 	if filters.AgentID != "" {
-		asGiver = handOffFrom(filters.AgentID)
+		agent = searchFor(filters.AgentID)
 	}
 
 	a.mu.RLock()
@@ -380,7 +381,7 @@ func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
 	filter.Limit, filter.Offset = 0, 0
 	matched := a.events
 	if filter != (QueryFilters{}) {
-		matched = a.matching(filters, asGiver)
+		matched = a.matching(filters, agent)
 	}
 
 	total := len(matched)
@@ -412,12 +413,12 @@ func (a *AuditLog) Query(filters QueryFilters) ([]AuditEvent, int) {
 	return slices.Clone(matched), total
 }
 
-// matching returns the events that fit the filters. asGiver is handOffFrom of the
-// agent in them, which Query computes before it takes mu. The caller holds mu.
-func (a *AuditLog) matching(filters QueryFilters, asGiver string) []AuditEvent {
+// matching returns the events that fit the filters. agent is searchFor of
+// the agent in them, which Query builds before it takes mu. The caller holds mu.
+func (a *AuditLog) matching(filters QueryFilters, agent agentSearch) []AuditEvent {
 	var matched []AuditEvent
 	for _, evt := range a.events {
-		if filters.AgentID != "" && !aboutAgent(evt, filters.AgentID, asGiver) {
+		if filters.AgentID != "" && !agent.matches(evt) {
 			continue
 		}
 		if filters.TaskID != "" && !aboutTask(evt, filters.TaskID) {

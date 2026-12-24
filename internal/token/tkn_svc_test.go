@@ -265,7 +265,7 @@ func TestRenew(t *testing.T) {
 		t.Fatalf("Issue: %v", err)
 	}
 
-	resp2, err := svc.Renew(resp1.AccessToken)
+	resp2, err := svc.Renew(resp1.AccessToken, 0)
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}
@@ -315,7 +315,7 @@ func TestRenew_PreservesChainHash(t *testing.T) {
 		t.Fatalf("Issue: %v", err)
 	}
 
-	resp2, err := svc.Renew(resp1.AccessToken)
+	resp2, err := svc.Renew(resp1.AccessToken, 0)
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}
@@ -421,7 +421,7 @@ func TestRenew_RevokesPredecessor(t *testing.T) {
 	mock := &mockRevoker{}
 	svc.SetRevoker(mock)
 
-	resp2, err := svc.Renew(resp1.AccessToken)
+	resp2, err := svc.Renew(resp1.AccessToken, 0)
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}
@@ -454,7 +454,7 @@ func TestRenew_RevokeFailureBlocksRenewal(t *testing.T) {
 	mock := &mockRevoker{revokeErr: errors.New("revocation storage down")}
 	svc.SetRevoker(mock)
 
-	_, err = svc.Renew(resp1.AccessToken)
+	_, err = svc.Renew(resp1.AccessToken, 0)
 	if err == nil {
 		t.Fatal("Renew should fail when revocation fails")
 	}
@@ -555,7 +555,7 @@ func TestRenew_PreservesSid(t *testing.T) {
 		t.Fatalf("Issue: %v", err)
 	}
 
-	resp2, err := svc.Renew(resp1.AccessToken)
+	resp2, err := svc.Renew(resp1.AccessToken, 0)
 	if err != nil {
 		t.Fatalf("Renew: %v", err)
 	}
@@ -832,7 +832,7 @@ func TestRenew_PreservesTTL(t *testing.T) {
 				t.Fatalf("Issue: %v", err)
 			}
 
-			resp2, err := svc.Renew(resp1.AccessToken)
+			resp2, err := svc.Renew(resp1.AccessToken, 0)
 			if err != nil {
 				t.Fatalf("Renew: %v", err)
 			}
@@ -859,7 +859,7 @@ func TestRenew_PreservesTTL(t *testing.T) {
 			t.Fatalf("Issue: %v", err)
 		}
 
-		renewed, err := shortSvc.Renew(resp.AccessToken)
+		renewed, err := shortSvc.Renew(resp.AccessToken, 0)
 		if err != nil {
 			t.Fatalf("Renew: %v", err)
 		}

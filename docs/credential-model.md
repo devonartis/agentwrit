@@ -55,6 +55,7 @@ Requested:  ["read:data:customers", "admin:revoke:*"] → ✗ admin:revoke:* not
 
 This check (`authz.ScopeIsSubset`) runs at every trust boundary in the system:
 - When an app creates a launch token (requested scope vs app's ceiling)
+- When an agent renews (the token's scope vs the app's current ceiling) or delegates (the delegated scope vs the same)
 - When an agent registers (requested scope vs launch token's allowed scope)
 - When an agent delegates (delegated scope vs delegator's scope)
 - When a request hits a protected endpoint (required scope vs token's scope)
@@ -273,7 +274,7 @@ sequenceDiagram
 | `orch_id` | `"orch-456"` | Which orchestrator launched this agent, as named by the app in the launch token — traceability |
 | `app_id` | `"app-my-pipeline-a1b2c3"` | Which app this agent belongs to, taken from the launch token. Removing the app stops every token that names it |
 | `jti` | `"a1b2c3d4..."` | Unique token ID — revocation target, prevents replay |
-| `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, which is at most the app's `token_ttl`; clamped by global MaxTTL and never later than `session_exp`) |
+| `exp` | Unix timestamp | When this token becomes invalid (set by launch token's max_ttl, which is at most the app's `token_ttl`; clamped by global MaxTTL and never later than `session_exp`). On renewal and delegation the app's `token_ttl` as it is then is the limit |
 | `sid` | `"9f2c4e7a..."` | The agent's session, started at registration. The same on every renewal, so one agent's renewals can be followed as one session |
 | `session_exp` | Unix timestamp | Hard end of the session: registration time + `AA_MAX_SESSION_TTL` (default 3600 s). Signed into the token, so a restart or a changed setting cannot move it |
 | `delegation_chain` | `[]` | Empty for directly-issued tokens. Populated when delegated |
@@ -292,7 +293,7 @@ stateDiagram-v2
     Active --> Revoked: POST /v1/revoke (admin)
     Active --> Expired: TTL passes
 
-    Renewed --> Active: Fresh timestamps,<br/>same scope + original TTL,<br/>never past session_exp
+    Renewed --> Active: Fresh timestamps,<br/>same scope + original TTL,<br/>within the app's current limit,<br/>never past session_exp
     Renewed --> Revoked: POST /v1/revoke
     Renewed --> Expired: TTL passes
 
@@ -317,9 +318,9 @@ stateDiagram-v2
 | Action | Endpoint | What happens |
 |--------|----------|-------------|
 | **Validate** | `POST /v1/token/validate` | External apps submit this token to check if it's valid before granting resource access. Public endpoint — no auth required on the endpoint itself |
-| **Renew** | `POST /v1/token/renew` (with key proof) | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid`, `session_exp`, `cnf`, `app_id` and the original TTL, shortened so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then). Needs a proof signed with the agent's key |
+| **Renew** | `POST /v1/token/renew` (with key proof) | Agent gets a fresh token within its session. Old token revoked first, new token issued with same scope, `sid`, `session_exp`, `cnf`, `app_id` and the original TTL, shortened to the app's current `token_ttl` and so it ends no later than `session_exp`. Prevents TTL escalation (SEC-A1). Refused with 403 when the scope is above the app's current ceiling (not revoked). Refused with 403 once the token already ends at `session_exp` (not revoked; it works until then). Needs a proof signed with the agent's key |
 | **Release** | `POST /v1/token/release` (with key proof) | Agent self-revokes. Task is done, surrender the credential. Idempotent. Needs a proof signed with the agent's key |
-| **Delegate** | `POST /v1/delegate` (with key proof) | Create a narrower-scope token for another registered agent (see Credential 6). Needs a proof signed with the agent's key |
+| **Delegate** | `POST /v1/delegate` (with key proof) | Create a token with the same or narrower scope, inside the app's current ceiling, for another registered agent (see Credential 6). Needs a proof signed with the agent's key |
 
 **How it dies:** Expiry, self-release, admin revocation (at 4 levels), removal of its app, or superseded by renewal (old token revoked before new one issued).
 
@@ -477,7 +478,7 @@ At every arrow, the scope can never expand — same or narrower, never wider. Ev
 
 | Endpoint | Purpose |
 |----------|---------|
-| `POST /v1/token/renew` | Fresh token within the session (same scope, same original TTL, never past `session_exp`); with key proof |
+| `POST /v1/token/renew` | Fresh token within the session (same scope, same original TTL, within the app's current limit, never past `session_exp`); with key proof |
 | `POST /v1/token/release` | Self-revoke when done; with key proof |
 | `POST /v1/delegate` | Create narrower-scope token for another agent; with key proof |
 

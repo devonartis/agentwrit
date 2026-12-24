@@ -102,7 +102,7 @@ Query the broker's audit trail. Events record all meaningful actions: token issu
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent, including access it handed to another agent. `app:<app-id>` shows an app's refused launch token requests and its agents' refused sign-ups. It does not show `launch_token_reused` or `app_auth_failed`, whose agent ID is empty: use `--event-type` for those. |
+| `--agent-id` | string | (empty) | Filter by agent SPIFFE ID. Shows all events for a specific agent, including access it handed to another agent. `app:<app-id>` shows an app's refused launch token requests, its agents' refused sign-ups, and their renewals and hand-offs refused because of the app's current limit. It does not show `launch_token_reused` or `app_auth_failed`, whose agent ID is empty: use `--event-type` for those. |
 | `--task-id` | string | (empty) | Filter by task ID. Shows all events for a specific task. If the task was cancelled, that includes later tries at the broker with access its agents had been handed or had handed on. |
 | `--event-type` | string | (empty) | Filter by event type (e.g., `token_issued`, `token_revoked`, `scope_narrowed`, `agent_denied`). |
 | `--since` | string | (empty) | Events after this time in RFC3339 format (e.g., `2026-02-27T10:30:00Z`). |
@@ -613,7 +613,9 @@ awrit app update --id <app-id> [--scopes <scope1>,<scope2>,...] [--token-ttl N]
 
 Update an app's scope ceiling and/or token TTL. At least one of `--scopes` or `--token-ttl` is required.
 
-Launch tokens already made are held to the new limits when an agent registers with them. If scopes are narrowed (removed), any tokens that exceed the new ceiling are not automatically revoked — they remain valid until expiration. Use `awrit revoke` separately if immediate revocation is needed.
+Launch tokens already made are held to the new limits when an agent registers with them. Agents already running are held to them the next time they renew or hand access on: a token that holds more than the new ceiling cannot be renewed, only access inside the ceiling can be handed on, and a longer lifetime is shortened to the new TTL. An agent that is refused registers again within the new ceiling.
+
+Tokens already issued are not revoked: each works until its own end. Use `awrit revoke` if an agent must stop at once. To see which agents were refused, run `awrit audit events --agent-id app:<app-id>`.
 
 **Flags:**
 
@@ -621,7 +623,7 @@ Launch tokens already made are held to the new limits when an agent registers wi
 |------|------|---------|-------------|
 | `--id` | string | (required) | App ID to update |
 | `--scopes` | string | (empty) | New comma-separated scope ceiling |
-| `--token-ttl` | int | (none) | New app token lifetime in seconds; also the longest agent token the app can create |
+| `--token-ttl` | int | (none) | New app token lifetime in seconds; also the longest lifetime of its agents' tokens, including the next token of agents already running |
 
 **Output (Table):**
 

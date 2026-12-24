@@ -461,9 +461,11 @@ The examples below use `dpop_proof`, or `$DPOP` for a proof built this way.
 
 #### POST /v1/token/renew
 
-Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL. The MaxTTL ceiling still applies. The predecessor token is revoked, and that revocation saved, before the replacement is issued. If the revocation cannot be saved, nothing changes: the broker answers 503, the presented token stays valid, and the caller can retry. If the revocation is saved but issuing the replacement then fails, the old token is no longer valid and the agent must register again.
+Renew an existing token with fresh timestamps and a new JTI. The original token's TTL is preserved — a token issued with 120s TTL renews to 120s, not the broker's DefaultTTL, unless the app's current `token_ttl` is lower. The MaxTTL ceiling still applies. The predecessor token is revoked, and that revocation saved, before the replacement is issued. If the revocation cannot be saved, nothing changes: the broker answers 503, the presented token stays valid, and the caller can retry. If the revocation is saved but issuing the replacement then fails, the old token is no longer valid and the agent must register again.
 
 Only agent tokens can be renewed. Operator (admin) and app tokens are refused with 403 and are not revoked; operators and apps sign in again when their token runs out.
+
+The app's limit is checked as it is now, not as it was at registration. If the operator has lowered the app's scope ceiling and the token holds more, renewal is refused with 403; the presented token is not revoked and works until its own end, and the agent registers again within the new limit. If the operator has lowered `token_ttl`, the renewed token is shortened to it. A lifetime shortened this way stays short until the agent registers again, even if the limit is raised.
 
 Renewal stops at the session end. Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (default 3600). The renewed token keeps the same `sid` and `session_exp` and never ends after `session_exp`: near the end, `expires_in` is shorter than the original lifetime. Once the presented token already ends at `session_exp`, renewal is refused with 403 and the token keeps working until then. To continue, the agent's app creates a new launch token and the agent registers again, which starts a new session.
 
@@ -476,18 +478,20 @@ Renewal stops at the session end. Registration starts a session that ends `AA_MA
 | Field | Type | Description |
 |---|---|---|
 | `access_token` | string | New JWT with fresh timestamps |
-| `expires_in` | int | TTL in seconds: the original lifetime, or less when the session end is closer |
+| `expires_in` | int | TTL in seconds: the original lifetime, or less when the app's current `token_ttl` is lower or the session end is closer |
 
 **Error responses:**
 
 | Status | Type | Condition |
 |---|---|---|
-| 401 | `unauthorized` | Missing, invalid, expired, or revoked token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again), or an agent token issued before key binding (it has no `cnf`; same: not revoked, the agent registers again). Error detail: `"token verification failed"` for an invalid, expired or revoked token, `"token renewal failed"` for the other cases (generic, no internal details leaked). If several copies of one renewal arrive together, one gets the new token and the others get this 401. |
+| 401 | `unauthorized` | Missing, invalid, expired, or revoked token, or an agent token issued before session ends existed (it has no `session_exp`; it is not revoked and works until its own end, then the agent registers again), or an agent token issued before key binding (it has no `cnf`; same: not revoked, the agent registers again), or the token's app has been removed. Error detail: `"token verification failed"` for an invalid, expired or revoked token, `"token renewal failed"` for the other cases (generic, no internal details leaked). If several copies of one renewal arrive together, one gets the new token and the others get this 401. |
 | 401 | `unauthorized`, `error_code` `invalid_key_proof` | The key proof is missing or invalid. Detail: `"proof of the agent's key is missing or invalid"`, header `WWW-Authenticate: DPoP error="invalid_dpop_proof"`. Not revoked; the agent sends a correct proof. |
 | 403 | `forbidden` | The agent's session has reached its end: the presented token already ends at `session_exp`. Detail: `"session limit reached; register again"`. No new token is issued and the presented token is not revoked; it works until `session_exp`. Get a new launch token from the app and register again. |
 | 403 | `forbidden` | The token is not an agent token (operator or app token). Detail: `"only agent tokens can be renewed"`. No new token is issued and the presented token is not revoked. |
 | 403 | `forbidden` | The agent token holds an `admin:` or `app:` scope (only possible for a token issued before that was refused). Detail: `"admin and app permissions cannot be renewed"`. Not revoked; it expires on its own. |
 | 403 | `forbidden` | The token was delegated (it has a delegation chain). Detail: `"delegated tokens cannot be renewed"`. Not revoked; it works until its own end. For longer work the delegating agent delegates again. |
+| 403 | `scope_violation` | The token's scope is above the app's current limit. Detail: `"the token's scope exceeds the app's current limit; register again"`. Not revoked; it works until its own end. Audited as `token_renewal_failed`, outcome `denied`. |
+| 503 | `service_unavailable` | The app's current limit could not be read. Detail: `"the app's current limit could not be checked; retry"`. No new token is issued and the current token is still valid; send the request again with a fresh key proof. |
 | 503 | `service_unavailable` | The revocation of the old token could not be saved. Detail: `"cancellation was not saved; retry"`. No new token is issued and the current token is still valid; retry. |
 
 ```bash
@@ -525,6 +529,7 @@ sequenceDiagram
     BR->>BR: ScopeIsSubset(requested, delegator)
     BR->>BR: Verify delegate agent exists
     BR->>BR: Check the new token would not be revoked at once
+    BR->>BR: ScopeIsSubset(requested, app's current limit)
     BR->>BR: Sign DelegRecord, compute chain_hash
     BR->>BR: Issue JWT (sub=agentB, attenuated scope, cnf=B's key)
     BR-->>A: {"access_token", "delegation_chain"}
@@ -536,15 +541,15 @@ sequenceDiagram
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `delegate_to` | string | Yes | SPIFFE ID of the delegate agent |
-| `scope` | string[] | Yes | Scopes to grant (must be subset of delegator's scope) |
-| `ttl` | int | No | TTL in seconds (default 60). Never more than the delegating token has left: a longer request is shortened. |
+| `scope` | string[] | Yes | Scopes to grant (must be a subset of the delegator's scope and inside the app's current scope ceiling) |
+| `ttl` | int | No | TTL in seconds (default 60). Never more than the delegating token has left, or than the app's current `token_ttl`: a longer request is shortened. |
 
 **Response 200:**
 
 | Field | Type | Description |
 |---|---|---|
 | `access_token` | string | JWT for the delegate agent |
-| `expires_in` | int | The real lifetime in seconds: the requested (or default) `ttl`, shortened if the delegating token ends sooner. A delegated token never ends later than the token that made it, at any depth. |
+| `expires_in` | int | The real lifetime in seconds: the requested (or default) `ttl`, shortened if the delegating token ends sooner or the app's current `token_ttl` is lower. A delegated token never ends later than the token that made it, at any depth. |
 | `delegation_chain` | DelegRecord[] | Complete chain including new entry |
 
 Each `DelegRecord`:
@@ -568,8 +573,10 @@ Each `DelegRecord`:
 | 403 | `forbidden` | The receiving agent, or its task, has been revoked, so the new token would never work. The caller's side can be the cause only if the caller, its task, its app, or an agent earlier in its delegation chain or that agent's task was revoked while this request was running; before that it gets 401. Detail: `"the receiving agent, its task or the access being handed on has been revoked"`. Only for an agent of the caller's app. No token is issued. Audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. Audited as `token_auth_failed` under the giver, outcome `denied`. |
 | 403 | `scope_violation` | Requested scope exceeds delegator's scope, includes an `admin:` or `app:` scope, or depth limit (5) exceeded |
+| 403 | `scope_violation` | Requested scope is above the app's current limit, although the delegator's token holds it: the operator lowered the limit after that token was issued. Scope inside the limit can still be delegated. Detail: `"delegated scope exceeds the app's current limit"`. Audited as `delegation_attenuation_violation`, outcome `denied`. |
 | 404 | `not_found` | Delegate agent not registered, or not an agent of the caller's app (also a caller registered before a broker restart). Audited as `scope_violation`, outcome `denied`, with the real reason. |
 | 500 | `internal_error` | Delegation failed (including a receiving agent whose stored key is not a usable Ed25519 key) |
+| 503 | `service_unavailable` | The app's current limit could not be read. Detail: `"the app's current limit could not be checked; retry"`. No token is issued; send the request again with a fresh key proof. Audited as `scope_violation`, outcome `denied`. |
 
 ```bash
 # DPOP: a proof for POST http://localhost:8080/v1/delegate, signed with the delegator's key
@@ -772,7 +779,7 @@ Query the hash-chained audit trail with filters and pagination.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `agent_id` | string | -- | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app. An agent's ID also finds the `delegation_created` events in which it is the giver |
+| `agent_id` | string | -- | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app, including renewals and delegations of its agents refused because of the app's current limit. An agent's ID also finds the `delegation_created` events in which it is the giver |
 | `task_id` | string | -- | Filter by task ID. Also finds the `token_revoked_access` events that name this task in `canceled_tasks` |
 | `event_type` | string | -- | Filter by event type |
 | `outcome` | string | -- | Filter by outcome (e.g. `success`, `denied`) |
@@ -821,14 +828,14 @@ The event types span the lifecycle events (`admin_auth`, `agent_registered`, `to
 | `delegation_created` | An agent handed access to another. One event per hand-off, filed under the receiver (`agent_id`) and the task that started the chain (`task_id`); a search by the giver finds it too. Detail: `delegation from <giver> to <receiver> scope=[…] depth=N requested_ttl=S ttl=S giver_task=T receiver_task=T jti=J giver_jti=J`. `requested_ttl` is the number of seconds asked for (0: none was asked for, so the default applied), `ttl` the number given. `ttl` is lower when the giver's token ended sooner or the broker's limit is lower. `jti` is the ID of the new token: revoke at level `token` with it to stop just that token. `giver_jti` is the ID of the token it was made from. Events saved by earlier versions end at `depth=N` and are found by the giver as well |
 | `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator, and the token itself (`jti=…`). When a cancelled task covers the token, the detail ends with `canceled_tasks=[…]`, every such task. For access that was handed on, that can be another task than `task_id`; a search for either finds the event. Events saved by earlier versions have neither the token's ID nor this list. The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
 | `scope_violation` | Token lacks required scope for endpoint |
-| `delegation_attenuation_violation` | Delegation attempted to widen scope |
+| `delegation_attenuation_violation` | Delegation attempted to widen scope, or asked for scope above the app's current limit. In the second case the detail is `delegation refused \| caller=<giver> \| target=<receiver> \| scope exceeds the app's current limit \| requested=[…] \| app_limit=[…] \| app_id=<app> \| jti=<giver's token ID>` |
 | `token_released` | Agent voluntarily surrendered its credential |
 | `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
 | `launch_token_denied` | `POST /v1/app/launch-tokens` was refused. `agent_id` is `app:<app_id>`. A request beyond the app's scope ceiling is `scope_ceiling_exceeded` instead |
 | `app_registration_denied` | `POST /v1/admin/apps` was refused with 400. The detail holds the app name as sent, the operator and the reason (`app=… created_by=… reason=…`), and the scopes when they are the reason |
 | `app_update_denied` | `PUT /v1/admin/apps/{id}` was refused with 400 or 404 (`app_id=… updated_by=… reason=…`). `scopes` and `token_ttl` are saved one after the other, so one request can leave `app_updated` for the scopes and `app_update_denied` for the lifetime |
 | `token_renewed` | An agent's token was replaced. Detail: `token renewed for agent=<id> new_jti=<new token ID> sid=<session ID> old_jti=<replaced token ID>` |
-| `token_renewal_failed` | A renewal was refused; the detail gives the owner, the reason and the token that was tried (`jti=…`), outcome `denied`. A renewal can also be refused as `token_auth_failed`, `token_revoked_access` or `key_proof_failed` |
+| `token_renewal_failed` | A renewal was refused; the detail gives the owner, the reason and the token that was tried (`jti=…`), outcome `denied`. When the app was removed, its record could not be read, or the token's scope is above its current limit, the detail also gives the app (`app_id=…`). Only for scope above the limit does it give what the token holds (`requested=[…]`) and the limit (`app_limit=[…]`). A renewal can also be refused as `token_auth_failed`, `token_revoked_access` or `key_proof_failed` |
 | `key_proof_failed` | Renew, release or delegate of a token that names a key, or a check of one at `POST /v1/token/validate`, was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word> \| jti=<token ID>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
 | `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
 
@@ -987,9 +994,11 @@ Update an application's scope ceiling or token TTL.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `scopes` | string[] | No | New scope ceiling |
-| `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value also shortens agent tokens from launch tokens already made |
+| `token_ttl` | int | No | New lifetime in seconds, 60 to 86400, for the app's own token and as the ceiling for its agent tokens. A lower value also shortens agent tokens from launch tokens already made, and the next token of every running agent |
 
-A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused. Agents already registered keep their scope.
+A narrowed limit also binds launch tokens the app already made: `/v1/register` refuses a request outside the current limit with 403 `scope_violation`, leaving the launch token unused.
+
+Agents already registered are held to the new limit the next time they renew or delegate. A token that holds more than the new scope ceiling cannot be renewed, and only scope inside the ceiling can be delegated, both 403 `scope_violation`. A longer lifetime is shortened to the new `token_ttl`. Tokens already issued are not revoked: each works until its own end. To stop an agent sooner, [revoke](#post-v1revoke) it. A raised limit does not widen tokens already issued; the agent registers again. Agent tokens issued before the `app_id` claim existed name no app, so their renewal is not checked; they end at their session end at the latest.
 
 **Response 200:** Updated application object.
 

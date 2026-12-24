@@ -87,11 +87,13 @@ Token Verification (called on every authenticated request):
 Token Renewal:
   → internal/handler/renew_hdl.go: owner checks, then the key proof
     (no cnf → 401 "token renewal failed"; bad proof → 401 invalid_key_proof)
+  → internal/app/current_limit.go:CurrentLimit() — the app's limit as it is now, before anything is revoked
+    (scope above it → 403; app not readable → 503; gives Renew the app's token_ttl)
   → internal/token/tkn_svc.go:Renew()
     1. Verify(tokenStr) — full verification pipeline
     2. revoker.RevokeByJTI(claims.Jti) — revoke predecessor BEFORE issuing new token
     3. Compute originalTTL = claims.Exp - claims.Iat (preserve launch-time TTL)
-    4. Issue(TTL: originalTTL) — new token with same sub, scope, task, orch, delegation chain, cnf, TTL
+    4. Issue(TTL: originalTTL, or the app's token_ttl when lower) — new token with same sub, scope, task, orch, delegation chain, cnf, TTL
        MaxTTL clamp still applies in Issue()
     ← Returns new IssueResp
 ```
@@ -102,7 +104,7 @@ Token Renewal:
 |------|-------------|
 | `internal/token/tkn_svc.go:200` | `Issue()` — token creation with TTL clamping |
 | `internal/token/tkn_svc.go:282` | `Verify()` — 6-step verification pipeline |
-| `internal/token/tkn_svc.go:378` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
+| `internal/token/tkn_svc.go:391` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
 | `internal/token/tkn_svc.go:137` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
 | `internal/token/tkn_claims.go:61` | `Validate()` — claim-level checks (exp, nbf, iss, sub, jti) |
 | `internal/token/revoker.go` | `Revoker` interface — breaks circular dependency |
@@ -365,7 +367,9 @@ POST /v1/delegate
       6. Refuse if the new token would be revoked at once: the receiver, its task or the
          access being handed on is revoked (internal/token/tkn_svc.go:WouldBeRevoked)
       7. Compute chain_hash: SHA-256 of JSON-serialized chain
-      8. Issue new token with narrowed scope + updated chain + chain_hash,
+      8. Refuse scope above the app's limit as it is now, and shorten the lifetime to its
+         token_ttl (internal/app/current_limit.go:CurrentLimit)
+      9. Issue new token with narrowed scope + updated chain + chain_hash,
          and cnf.jkt = thumbprint of the receiving agent's registered key
       ← Returns {access_token, expires_in, delegation_chain}
 ```
@@ -374,7 +378,7 @@ POST /v1/delegate
 
 | File | What it does |
 |------|-------------|
-| `internal/deleg/deleg_svc.go:175` | `Delegate()` — scope attenuation + chain building |
+| `internal/deleg/deleg_svc.go:207` | `Delegate()` — scope attenuation + chain building |
 | `internal/token/tkn_claims.go:47` | `DelegRecord` struct — chain entry |
 | `internal/handler/deleg_hdl.go` | `POST /v1/delegate` — HTTP handler; checks the key proof before the body |
 | `internal/authz/key_proof.go` | `KeyProofChecker` — checks the `DPoP` key proof on renew, release, delegate and validate |

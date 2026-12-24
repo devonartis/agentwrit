@@ -394,6 +394,8 @@ Renew a token before it expires. The renewed token has fresh timestamps but main
 
 **Renewal stops at the session end.** Registration starts a session that ends `AA_MAX_SESSION_TTL` seconds later (1 hour by default); the token's `session_exp` claim says when. Near the end a renewed token is shorter than usual (`expires_in` tells you how long). Once your token already ends at `session_exp`, renewal answers 403 `"session limit reached; register again"`; your current token keeps working until then. To carry on, ask your app for a new launch token and register again, which starts a new session.
 
+**Renewal follows the app's current limit.** If the operator has lowered the app's permissions below what your token holds, renewal answers 403 `"the token's scope exceeds the app's current limit; register again"`. Your current token keeps working until its own end. Ask your app for a new launch token within the new limit and register again. If the operator has lowered the app's `token_ttl`, renewal works but `expires_in` is shorter, so always plan the next renewal from `expires_in`.
+
 **Renewal needs a key proof** signed with the agent's registered key (see [Build a Key Proof](#build-a-key-proof)). The renewed token names the same key. A missing or invalid proof answers 401 `invalid_key_proof` and leaves the token as it was.
 
 **Python example (simple renewal):**
@@ -754,7 +756,7 @@ else:
 
 ### Delegate a Token to Another Agent
 
-Delegation lets your agent issue a token to another registered agent with the same scope or less. Scopes can never expand — the delegate can receive your full scope, but never exceed it.
+Delegation lets your agent issue a token to another registered agent with the same scope or less. Scopes can never expand — the delegate can receive your full scope, but never exceed it. It must also be inside the app's limit as it is now: if the operator has lowered it, delegating more answers 403 even though your token still holds it.
 
 The delegated token also never outlives yours: if you ask for a longer `ttl` than your token has left, you get what is left, and `expires_in` tells you how long it really is. You cannot delegate to yourself or back to an agent that handed this access to you, and a delegated token cannot be renewed — when the work needs more time, delegate again from your own (renewed) token.
 
@@ -2028,6 +2030,8 @@ awrit app get my-app-id
 
 # Update an app's scopes
 awrit app update --id my-app-id --scopes "read:data:reports"
+# Agents already running are held to the new scopes at their next renewal or hand-off;
+# to stop one at once, use awrit revoke
 
 # Deregister an app: also stops its agents and everything they handed on
 awrit app remove --id my-app-id
