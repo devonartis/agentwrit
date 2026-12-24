@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Releases — a docs-only change no longer publishes a container image (2026-12-24)
+
+- A push to `main` that changes only `*.md` files and `docs/` publishes nothing to Docker Hub. Code changes and `v*` release tags publish as before.
+
 ### Docs — the Python SDK and demos are back (2026-12-24)
 
 - The README and `docs/` point to the Python SDK again (`agentwrit` 0.4.0, built for key-bound tokens) and to its two demos, and no longer call them on hold.
