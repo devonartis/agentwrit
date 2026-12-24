@@ -8,19 +8,19 @@
 
 | Run | Result | File |
 |---|---|---|
-| Container, 2026-12-24, commit ecf5323 | 67 of 67 passed | [container.md](container.md) |
+| Container, 2026-12-24, commit c02f14f | 73 of 73 passed | [container.md](container.md) |
 | Binary | Not run yet on the final code | |
 
 | Story | What it shows | Persona | Verdict (container) |
 |---|---|---|---|
 | E1 | Export and script work on a new log | Operator, app, agents, auditor | PASS |
 | E2 | A log three versions wrote, with odd text and an old gap, has no problems, and the last line is the one in the broker's log | Operator, auditor | PASS |
-| E3 | The words in the docs alone give the right fingerprints for a new entry, an old one and the seal | Auditor | PASS |
-| E4 | Eleven changes to the file are each found from the export alone; two ids stored as bytes that read the same are no change; text in the log cannot fake a result | Operator, auditor | PASS |
+| E3 | The words in the docs alone give the right fingerprints for a new entry, an old one and the seal; a program that follows all the written steps gives the script's answer on every file | Auditor | PASS |
+| E4 | Twelve changes to the file are each found from the export alone; two ids stored as bytes that read the same are no change; text in the log cannot fake a result | Operator, auditor | PASS |
 | E5 | A complete rewrite and a cut end are found with the line kept from the last check, and only with it | Auditor | PASS |
 | E6 | An export of more than 2,000 entries while agents work is complete, with one sign-in | Operator, app, agents, auditor | PASS |
 | E7 | An export that breaks in the middle says so, and what is left is refused | Operator, auditor | PASS |
-| E8 | A filtered search, one page and a table are refused, not judged | Operator, auditor | PASS |
-| E9 | A file changed after the export is found or refused, also when removed entries were written into another entry's fingerprint; missing entries at the end are found with the kept line | Auditor | PASS |
+| E8 | A filtered search (also one that finds nothing), one page and a table are refused, not judged | Operator, auditor | PASS |
+| E9 | A file changed after the export is found or refused, also when removed entries were written into another entry's fingerprint; missing entries at the end are found with the kept line; when the kept entry itself was changed, the script says that the file was changed | Auditor | PASS |
 
 **Not shown live:** an export that takes longer than the operator's token lasts. A unit test covers it.
