@@ -269,9 +269,13 @@ def odd_text(with_bad_byte=False):
         call(f"/v1/admin/apps/{path}", method="GET", headers={"Authorization": "Bearer nobody"})
 
 
-def agents_work(app):
-    """The app signs in, two agents sign up, one hands access to the other. Returns what the broker answered."""
-    s1, auth = call("/v1/app/auth", {"client_id": app["client_id"], "client_secret": app["client_secret"]})
+def sign_in(app):
+    return call("/v1/app/auth", {"client_id": app["client_id"], "client_secret": app["client_secret"]})
+
+
+def agents_work(app, signed_in=None):
+    """The app signs in unless it has, two agents sign up, one hands access to the other. Returns what the broker answered."""
+    s1, auth = signed_in or sign_in(app)
     people, answers = [], [s1]
     for _ in range(2):
         _, lt = call("/v1/app/launch-tokens", {"agent_name": "a | b", "allowed_scope": ["read:data:*"], "max_ttl": 300,
@@ -457,8 +461,9 @@ def stories():
     answers = []
 
     def traffic():
+        signed_in = sign_in(app)
         while not done.is_set():
-            answers.append(agents_work(app))
+            answers.append(agents_work(app, signed_in))
             knock(20)
 
     worker = threading.Thread(target=traffic)
@@ -474,7 +479,7 @@ def stories():
     during, after = events("during.json"), events("after.json")
     check("operator: the export exits with", 0, code)
     check("more than 2,000 entries, and more were written afterwards", [True, True], [len(during) > 2000, len(after) > len(during)])
-    check("the agents worked the whole time", True, len(answers) > 1 and all(a == WORKS for a in answers))
+    check("rounds of work by agents meanwhile: more than 1; of those, refused", [True, 0], [len(answers) > 1, sum(a != WORKS for a in answers)])
     check("the export is the beginning of the later one, entry for entry", True, after[:len(during)] == during)
     sign_ins = [sum(e["event_type"] == "admin_auth" for e in x) for x in (events("before.json"), after)]
     check("sign-ins by the two exports since the first", 2, sign_ins[1] - sign_ins[0])

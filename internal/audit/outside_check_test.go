@@ -142,6 +142,11 @@ func TestOutsideCheck_SameVerdictAsTheBroker(t *testing.T) {
 		{"new entry removed", without(log, newer), true},
 		{"new entry edited, hash of the old kind", edit(newer, func(e *AuditEvent) { e.AgentID = "x"; e.Hash = oldHash(*e) }), true},
 		{"new entry edited to hold an unreadable byte", edit(newer, func(e *AuditEvent) { e.Detail = "\xff" }), true},
+		// After the last seal, so that only the entry itself can show it.
+		{"one of the last entries removed", without(log, len(log)-2), true},
+		{"last entry edited", edit(len(log)-1, func(e *AuditEvent) { e.Detail = "x" }), true},
+		{"last entry edited to hold an unreadable byte", edit(len(log)-1, func(e *AuditEvent) { e.Detail = "\xff" }), true},
+		{"last entry given a prev_hash no release wrote and an old hash", edit(len(log)-1, func(e *AuditEvent) { e.PrevHash = "x"; e.Hash = oldHash(*e) }), true},
 		{"old entry removed", without(log, 2), true},
 		{"old entry divided differently", edit(2, func(e *AuditEvent) { e.OrchID, e.Detail = "orch|a", "b | c" }), true},
 		{"old entry with an unreadable byte: the byte changed", edit(badByteEntry, func(e *AuditEvent) { e.Detail = "bad\xfebyte" }), true},
@@ -188,6 +193,26 @@ func TestOutsideCheck_SameVerdictAsTheBroker(t *testing.T) {
 					t.Errorf("the last line does not name the last entry:\n%s", stdout)
 				}
 				saved = g.saved
+			}
+		})
+	}
+}
+
+// The entry the broker writes when its check fails also counts as a sign, so it
+// would hide a rule missing from the script. These logs do not have it.
+func TestOutsideCheck_FindsAChangeWithoutTheBrokersReport(t *testing.T) {
+	for name, change := range map[string]func(*AuditEvent){
+		"edited":                              func(e *AuditEvent) { e.Detail = "x" },
+		"edited to hold an unreadable byte":   func(e *AuditEvent) { e.Detail = "\xff" },
+		"old hash, prev_hash no release made": func(e *AuditEvent) { e.PrevHash = "x"; e.Hash = oldHash(*e) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			log := mixedLog(t)
+			last := &log[len(log)-1]
+			change(last)
+			exit, stdout, stderr := runScript(t, exported(t, log))
+			if exit != 1 || !strings.Contains(stdout, "PROBLEM: "+last.ID+": changed after it was written\n") {
+				t.Errorf("exit %d\n%s%s", exit, stdout, stderr)
 			}
 		})
 	}
@@ -304,7 +329,7 @@ func TestOutsideCheck_CannotBeChecked(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			exit, stdout, stderr := runScript(t, tt.content)
-			if exit != 2 || !strings.HasPrefix(stderr, "CANNOT CHECK: ") {
+			if exit != 2 || !strings.HasPrefix(stderr, "CANNOT CHECK: ") || strings.Contains(stderr, "script itself failed") {
 				t.Errorf("exit %d, want 2 and a reason\nstdout: %s\nstderr: %s", exit, stdout, stderr)
 			}
 			if strings.Contains(stdout, "last: ") {

@@ -170,8 +170,9 @@ def check_seen(entries, seen, r):
     """seen is an id and a hash from an earlier check, kept where nobody could change them."""
     hashes = [e["hash"] for e in entries if e["id"] == seen[0]]
     if seen[1] not in hashes:
-        what = "has another hash now. The log was rewritten" if hashes else "is not in the log any more. The log was cut off or rewritten"
-        r.problems.append(f"{show(seen[0])}: you saw this entry before, and it {what}")
+        # After a cut, new entries get the old ids, so another hash can mean either.
+        what = "has another hash now" if hashes else "is not in the log any more"
+        r.problems.append(f"{show(seen[0])}: you saw this entry before, and it {what}. The log was rewritten or cut off")
 
 
 def id_and_hash(text):
