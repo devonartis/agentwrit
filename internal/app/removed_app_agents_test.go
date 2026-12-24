@@ -157,6 +157,22 @@ func (b *broker) agentOn(t *testing.T, appID, task string) agent {
 // agentWith registers an agent that holds scope for maxTTL seconds.
 func (b *broker) agentWith(t *testing.T, appID, task string, maxTTL int, scope ...string) agent {
 	t.Helper()
+	a, err := b.signUpWith(t, appID, task, maxTTL, scope...)
+	if err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	return a
+}
+
+// signUp is agentOn for a registration that may be refused.
+func (b *broker) signUp(t *testing.T, appID, task string) (agent, error) {
+	t.Helper()
+	return b.signUpWith(t, appID, task, 300, "read:data:*")
+}
+
+// signUpWith is agentWith for a registration that may be refused.
+func (b *broker) signUpWith(t *testing.T, appID, task string, maxTTL int, scope ...string) (agent, error) {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -179,9 +195,9 @@ func (b *broker) agentWith(t *testing.T, appID, task string, maxTTL int, scope .
 		Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed)),
 	})
 	if err != nil {
-		t.Fatalf("register agent: %v", err)
+		return agent{}, err
 	}
-	return agent{id: resp.AgentID, priv: priv, tok: resp.AccessToken}
+	return agent{id: resp.AgentID, priv: priv, tok: resp.AccessToken}, nil
 }
 
 func (b *broker) post(path, body, auth, proof string) *httptest.ResponseRecorder {

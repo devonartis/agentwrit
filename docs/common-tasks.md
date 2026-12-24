@@ -121,6 +121,7 @@ except requests.exceptions.HTTPError as e:
 | 401 | Launch token invalid or expired | Create a fresh launch token from your app |
 | 403 | Requested scope exceeds launch token policy | Ask your operator to widen the app's ceiling and have the app create a wider launch token, or narrow `requested_scope` |
 | 403 | `name_mismatch`: `orch_id` or `task_id` differs from the launch token | Leave both out of the request. The launch token is not used up |
+| 403 | `forbidden`, "the launch token's task or the app that created it has been revoked": the operator stopped this task or this app | Do not retry. If the work should go on, ask your operator, then have the app create a launch token with a new `task_id` |
 
 ---
 
@@ -1443,6 +1444,8 @@ awrit revoke --level agent --target spiffe://agentwrit.local/agent/orch/task/ins
 
 # Task-level: revoke all tokens for one app's task, and all access handed to or by its agents
 # (awrit app list shows the app IDs; another app's task-001 keeps working)
+# No new agent of that app can register on the task afterwards. It cannot be undone:
+# give new work a new task name
 awrit revoke --level task --app app-my-pipeline-a1b2c3 --target task-001
 
 # Chain-level: revoke a root agent's own token and every token handed down from it

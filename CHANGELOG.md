@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security — no sign-up on a cancelled task (2026-12-23)
+
+- **An agent can no longer register on a task the operator has revoked.** `POST /v1/register` answers 403 `forbidden` with `the launch token's task or the app that created it has been revoked`. Before this it answered 200, used the launch token up, and gave out a token that was refused at every use without saying why.
+- The refusal does not use up the launch token, unless the revocation arrived while the registration was running. The refusal is in the audit log as `registration_policy_violation`, with the app and the revoked task, so `awrit audit events --task-id <task>` finds it.
+- Only the revoked app's agents are refused. Another app's task of the same name still works. Task revocations saved before they named the app stop the name in every app, at registration too.
+- The same answer is given when the operator revoked the whole app with `--level agent --target app:<app-id>`. A removed app keeps its own answer (401).
+- If the revocation arrives while an agent is registering, the agent is either refused or counts as registered just before it. So a registration already in progress can still answer 200 just after the revocation has answered; its token is refused from its first use.
+- **For apps:** treat this 403 as final. A revocation is not undone, so give new work a new `task_id`. `POST /v1/app/launch-tokens` is unchanged and still accepts a revoked task's name.
+
 ### Security — a refused sign-up leaves no success behind (2026-12-23)
 
 - When an app was removed or narrowed while one of its agents was signing up, the agent was refused, but the audit log also said `agent_registered` and `token_issued` with outcome `success`. The broker also kept a record of the agent and counted the token in `agentwrit_tokens_issued_total`. No token was handed out.

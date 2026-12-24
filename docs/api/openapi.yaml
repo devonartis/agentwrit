@@ -67,6 +67,12 @@ paths:
         token is not used up. The agent's ID, token and audit entries carry the
         launch token's orch_id and task_id; sending a different value for either
         is refused with 403 name_mismatch, and the launch token is not used up.
+        If the operator revoked the launch token's task, or the app that created
+        it, the answer is 403 forbidden ("the launch token's task or the app that
+        created it has been revoked") and no token is issued. The launch token is
+        not used up, unless the revocation arrived during the registration. A
+        registration already in progress can still answer 200 just after the
+        revocation has answered; its token is refused from its first use.
       operationId: registerAgent
       requestBody:
         required: true
@@ -268,7 +274,7 @@ paths:
         - level=task: revoke all tokens of one app's agents on a task, and every token whose
           access passed through one of them, as giver or receiver, at any depth. app_id names
           the app and is required. An app the broker does not know answers 404; a removed app is
-          accepted
+          accepted. No new agent of that app can register on the task
         - level=chain: revoke the root agent's own token and every token handed down from it
 
         A mistyped target also answers 200: the cancel is saved for any target, and only

@@ -43,6 +43,10 @@ var (
 	ErrMissingField     = errors.New("missing required field")
 	ErrNameMismatch     = errors.New("orch_id or task_id differs from the launch token")
 	ErrAppRemoved       = errors.New("launch token: the app that created it was removed")
+	// ErrLaunchRevoked: the token about to be issued would be refused as revoked
+	// at once, because the operator canceled the task or the app (ADR 035). The
+	// text has to be true for both. RegHdl answers 403 forbidden with it.
+	ErrLaunchRevoked = errors.New("the launch token's task or the app that created it has been revoked")
 )
 
 // RegisterReq contains the fields submitted by an agent in the
@@ -122,7 +126,8 @@ func (s *IdSvc) audienceSlice() []string {
 //  6. Verify the nonce signature against the public key.
 //  7. Consume the launch token (always, P3-2).
 //  8. Generate a SPIFFE ID for the agent.
-//  9. Check once more that the app still exists and allows the scope.
+//  9. Check once more that the app still exists and allows the scope, and that
+//     neither it nor the task is canceled.
 //  10. Issue a JWT token with the granted scope.
 //  11. Persist the agent record.
 //
@@ -197,8 +202,9 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 
 	// After the launch token's own limits, so the audit reason is the true one.
 	// The creating app as it is now: removal voids its unused launch tokens,
-	// and a narrowed limit binds them. Checked here so a refusal uses up
-	// neither the nonce nor the launch token.
+	// a narrowed limit binds them, and a cancel of the task or the app stops
+	// them. Checked here so a refusal uses up neither the nonce nor the launch
+	// token.
 	if _, err := s.checkApp(ltRec, req.RequestedScope); err != nil {
 		return nil, err
 	}
@@ -272,14 +278,15 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 		return nil, fmt.Errorf("generate SPIFFE ID: %w", err)
 	}
 
-	// Checked again: the operator may have removed or narrowed the app while this
-	// registration ran. This is the last refusal, and it comes before anything
-	// is made, saved, counted or logged as a success, because a log entry cannot
-	// be taken back.
+	// Checked again: the operator may have removed or narrowed the app, or
+	// canceled it or the task, while this registration ran. This is the last
+	// refusal, and it comes before anything is made, saved, counted or logged as
+	// a success, because a log entry cannot be taken back.
 	//
 	// A change that comes later than this counts as made after the registration.
 	// A removal still stops the token: it names the app, and
 	// app.AppSvc.DeregisterApp revokes app:<id> after marking the app inactive.
+	// So does a cancel, because the token names the task and the app.
 	// A narrowed app's agent keeps its token until that ends, like the app's
 	// other running agents; app.CurrentLimit holds it to the new limit when it
 	// renews or delegates. No lock closes that gap: a removal would then have to
@@ -372,16 +379,27 @@ func (s *IdSvc) Register(req RegisterReq) (*RegisterResp, error) {
 	}, nil
 }
 
-// checkApp holds a registration to the current record of the app that created
-// the launch token. A launch token was checked against the app's limit when it
-// was made; the operator may have removed or narrowed the app since. It returns
-// [ErrAppRemoved] or [ErrScopeViolation] and records the refusal. A launch token
-// with no app returns (nil, nil). An app that cannot be looked up fails closed.
+// checkApp holds a registration to what the operator decided since the launch
+// token was made: the app may be removed or narrowed, and the app or the task
+// canceled. It returns [ErrAppRemoved], [ErrLaunchRevoked] or
+// [ErrScopeViolation] and records the refusal. A launch token with no app has
+// only the cancels to pass and returns no app. An app that cannot be looked up
+// fails closed.
 func (s *IdSvc) checkApp(ltRec *store.LaunchTokenRecord, requested []string) (*store.AppRecord, error) {
-	if ltRec.AppID == "" {
-		return nil, nil
+	// The question is about the token to be issued, so sign-up and every later
+	// use of the token follow the same rules (ADR 035). Its agent ID and token ID
+	// do not exist yet, so only a cancel of the task or the app can match.
+	//
+	// Asked before the app is read, because a removal marks the app inactive
+	// first and cancels it second: whoever sees that cancel then also sees the
+	// removal, and a removed app always gets its own answer.
+	revoked := s.tknSvc.WouldBeRevoked(&token.TknClaims{TaskId: ltRec.TaskID, AppId: ltRec.AppID})
+
+	var app *store.AppRecord
+	var err error
+	if ltRec.AppID != "" {
+		app, err = s.store.GetAppByID(ltRec.AppID)
 	}
-	app, err := s.store.GetAppByID(ltRec.AppID)
 	if err != nil && !errors.Is(err, store.ErrAppNotFound) {
 		obs.RegistrationsTotal.WithLabelValues("failure").Inc()
 		return nil, fmt.Errorf("look up app: %w", err)
@@ -390,9 +408,11 @@ func (s *IdSvc) checkApp(ltRec *store.LaunchTokenRecord, requested []string) (*s
 	var refusal error
 	var detail string
 	switch {
-	case err != nil || app.Status != "active":
+	case err != nil || (app != nil && app.Status != "active"):
 		refusal, detail = ErrAppRemoved, "launch token of a removed app"
-	case !authz.ScopeIsSubset(requested, app.ScopeCeiling):
+	case revoked: // before the limit: asking again for less would not help
+		refusal, detail = ErrLaunchRevoked, ErrLaunchRevoked.Error()
+	case app != nil && !authz.ScopeIsSubset(requested, app.ScopeCeiling):
 		refusal = ErrScopeViolation
 		detail = fmt.Sprintf("scope violation: requested %s exceeds the app's current limit %s",
 			audit.Values(requested, " "), audit.Values(app.ScopeCeiling, " "))
@@ -401,7 +421,7 @@ func (s *IdSvc) checkApp(ltRec *store.LaunchTokenRecord, requested []string) (*s
 	}
 	s.auditRefusal(ltRec, detail)
 	obs.RegistrationsTotal.WithLabelValues("failure").Inc()
-	obs.Warn("IDENTITY", "Register", "refused by the app's current record", "app_id="+ltRec.AppID, "err="+refusal.Error())
+	obs.Warn("IDENTITY", "Register", "refused by what the operator decided since", "app_id="+ltRec.AppID, "err="+refusal.Error())
 	return nil, refusal
 }
 
