@@ -9,8 +9,9 @@
 | Run | Result | File |
 |---|---|---|
 | Container | 47 of 47 passed | [container.md](container.md) |
+| Bare binary | 47 of 47 passed, before the broker checked the log itself: two rows of H6 now expect its report too | [binary.md](binary.md) |
 
-| Story | What it shows | Persona | Verdict (container) |
+| Story | What it shows | Persona | Verdict (both runs) |
 |---|---|---|---|
 | H1 | A new database works and gets no seal | Operator, app, agents, auditor | PASS |
 | H2 | An upgrade changes no older entry and adds one seal, once | Operator, auditor | PASS |
@@ -19,4 +20,4 @@
 | H5 | An older entry changed in the file is found, although its own fingerprint still fits, and the new seal written after it does not hide that | Auditor | PASS |
 | H6 | Going back to v1.0.0 on a log with gaps makes the seal stop fitting. The next upgrade adds one that fits, once | Operator, auditor | PASS |
 
-**Not shown live:** a seal that cannot be saved, and a broker that stops before it is saved. Unit tests cover both. The broker itself does not report a changed log yet; in H5 the auditor's program finds it.
+**Not shown live:** a seal that cannot be saved, and a broker that stops before it is saved. Unit tests cover both. How the broker itself reports a changed log is shown in `tests/audit-check-at-start/`.

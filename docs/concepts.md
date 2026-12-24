@@ -330,7 +330,7 @@ Some early events hold bytes that are not valid UTF-8, for example from a reques
 
 **The seal.** An earlier event's own hash is not enough to check it. So at the first start after an upgrade the broker writes one event, `audit_log_sealed`, with the detail `old_entries=<n> old_gaps=<n> sha256=<hash>`. That hash is the SHA-256 of one line for each event before the seal, in order: the event's hash under the new rule, a space, the `hash` it was saved with, and a line feed. A change to any of those events, or a removed one, no longer fits the seal. `old_gaps` counts earlier events that do not link to the one before them. Early versions left an event out when it could not be saved, so a gap that was there before the upgrade is not proof that someone removed one. The seal says nothing about changes made before it was written. If you go back to an earlier version and upgrade again, the next start adds another seal.
 
-A seal that does not fit protects nothing. The next start then adds a new one, and the one that does not fit stays in the log. There are two possible reasons: someone changed the log, or you went back to v1.0.0 on a log with gaps. v1.0.0 can give new events free numbers in front of the seal. In that case the log holds events with numbers below the seal's and times after it. That is a sign of it, not proof that nobody changed the log.
+A seal that does not fit protects nothing. The next start then adds a new one, and the one that does not fit stays in the log. There are two possible reasons: someone changed the log, or you went back to v1.0.0 on a log with gaps. v1.0.0 numbers new events by counting the saved ones, so some can get free numbers in front of the seal. To tell the two apart, compute the seal's hash again without the events in front of it that use the old rule and have a `timestamp` later than the seal's. If it fits then, the events that were sealed are unchanged and all there, and only the events you left out were added. If it still does not fit, treat the log as changed.
 
 **The broker checks the log at every start**, before it serves. It goes through all saved events in order of their number and counts three kinds of problem:
 
@@ -342,26 +342,28 @@ A seal that does not fit protects nothing. The next start then adds a new one, a
 
 If it finds any, it keeps serving, because otherwise anyone able to change one row could turn off every credential. It says so in four places until the log is replaced: `GET /v1/health` answers `degraded` with the number in `audit_integrity_problems`, the gauge `agentwrit_audit_integrity_problems` has the same number, the broker log names the first events it found, and each start adds one `audit_log_check_failed` event. [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out) says what to do. Gaps between events under the old rule are logged as a warning and not counted, for the reason above.
 
-An event whose `id` is not one the broker writes comes first in the log. A time that cannot be read is shown as `0001-01-01T00:00:00Z`. Both are counted as `changed`.
+An event whose `id` is not one the broker writes comes first in the log. So does one whose number is more than 1,000,000,000 above the number before it, so that no single row can use up the numbers for new events. A time that cannot be read is shown as `0001-01-01T00:00:00Z`. All of these are reported as problems.
 
 #### What the chain does not show
 
 The hashes need no key, so anyone can check them, and anyone can compute them:
 
-- Someone who can write to the database file, changes an event and recomputes every hash after it, while the broker is stopped, leaves a log that checks out. The same goes for the seal.
-- Events cut off the end of the log while the broker is stopped leave no trace in it.
+- Someone who can write to the database file, changes an event and recomputes every hash after it, while the broker is stopped or just before it stops, leaves a log that checks out. The same goes for the seal.
+- Events cut off the end of the log while the broker is stopped, or just before it stops, leave no trace in it.
+- Someone who can write to the database file can also add an event at the end.
+- They can also change the table itself, for example with a trigger that alters or deletes events as they are saved. If the database does not add an event, the broker counts it in `audit_unsaved_events`. Anything else shows at the next start at the earliest, within the limits above.
 - Events the broker held and could not save before it stopped are lost ([details](api.md#audit-events-that-cannot-be-saved)).
 - Changes made before the log was sealed cannot be proven.
 - A broker that is itself taken over can write or answer what it likes.
 
-To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash; the script below does it with `--seen`. At the log level `quiet` this line is not written.
+To detect the first two, keep the `id` and `hash` of the last event somewhere the broker's server cannot write to. The broker writes both to its log at every start and every clean stop, as `saved audit log | entries=<n>, last_id=<id>, last_hash=<hash>`, so sending the broker log to another machine is enough. Later, check that the audit log still has that event with that hash; the script below does it with `--seen`. The same lines show an event added at the end while the broker was stopped: after a clean stop, the next start must name the same event as the stop did. At the log level `quiet` this line is not written.
 
 **Checking the log from outside.** Somebody who does not trust the broker can check an exported log with a short script, or with a program of their own that follows the rules above. [Common Tasks](common-tasks.md#check-the-audit-log-from-outside) has the steps.
 
 **What AgentWrit implements:**
 - `AuditLog` provides append-only storage with automatic hash chaining using SHA-256
 - Audit events persist to SQLite (configured via `AA_DB_PATH`); if no database path is set, events are stored in memory only
-- Event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_deregistered`, `app_rate_limited`, `audit_log_sealed`, `audit_log_check_failed`
+- Event types covering the full lifecycle: `admin_auth`, `admin_auth_failed`, `launch_token_issued`, `launch_token_denied`, `launch_token_reused`, `agent_registered`, `registration_policy_violation`, `token_issued`, `token_revoked`, `token_renewed`, `token_released`, `token_renewal_failed`, `key_proof_failed`, `delegation_created`, `resource_accessed`, `token_auth_failed`, `token_revoked_access`, `scope_violation`, `scope_ceiling_exceeded`, `delegation_attenuation_violation`, `scopes_ceiling_updated`, `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited`, `audit_log_sealed`, `audit_log_check_failed`
 - Structured audit fields include: `resource` (resource being accessed), `outcome` (`success` or `denied`), `deleg_depth` (delegation chain depth), `deleg_chain_hash` (chain integrity hash), `bytes_transferred` (data size)
 - PII sanitization automatically redacts values associated with `secret`, `password`, `token_value`, and `private_key`; a list made only of well-formed permissions (`action:resource:identifier`) is stored as written, whatever a permission is named; inside any other value the caller chose it masks to the end of that value or list and keeps the rest of the entry, elsewhere a sensitive word before the first `=` or `: ` masks everything after it
 - Text a caller chose is quoted in `detail` unless it is plain, and unprintable characters are escaped (see [API Reference](api.md))

@@ -8,7 +8,7 @@
 
 | Run | Result | File |
 |---|---|---|
-| Container | 116 of 116 passed | [container.md](container.md) |
+| Container | 143 of 143 passed | [container.md](container.md) |
 
 | Story | What it shows | Persona | Verdict (container) |
 |---|---|---|---|
@@ -16,7 +16,8 @@
 | K2 | A restart on an untouched log raises no alarm and adds nothing | Operator, auditor | PASS |
 | K3 | Gaps v1.0.0 left are explained and do not raise an alarm | Operator, monitoring | PASS |
 | K4 | Eight different changes to the file are each reported, at every start, while agents keep working | Operator, monitoring, app, agents | PASS |
-| K5 | The one harmless cause is named, and the steps in the troubleshooting guide work | Operator | PASS |
+| K7 | An id stored as bytes, or a number far too high, does not stop new entries from being saved, over three starts | Operator, app, agents, monitoring | PASS |
+| K5 | The one harmless cause is named, and the steps in the troubleshooting guide work: they tell it from a sealed entry that was changed or removed | Operator | PASS |
 | K6 | What the broker cannot find, and that a log line kept elsewhere shows it | Auditor | PASS |
 
 **Not shown live:** a start at which the new entry cannot be saved. It is held and retried like any other entry, which `tests/audit-save-failure/` shows.

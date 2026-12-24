@@ -19,13 +19,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security — the broker checks its audit log at every start (2026-12-23)
 
-- At every start, before it serves, the broker goes through the whole saved audit log and checks that no event was changed or removed. Before this, it showed whatever was in the database file as true.
+- At every start, before it serves, the broker goes through the whole saved audit log and looks for events that were changed or removed. Before this, it showed whatever was in the database file as true.
 - **If something is wrong, it keeps serving and says so** until the log is replaced: `GET /v1/health` answers `degraded` (HTTP 200) with the number in the new field `audit_integrity_problems`, the new gauge `agentwrit_audit_integrity_problems` has the same number, the broker log says what it found and where first, and each start adds one `audit_log_check_failed` event.
-- **A monitor may alert after the upgrade** if the log was changed before. `docs/troubleshooting.md` says what to do, and names the one harmless cause: a seal that no longer fits after going back to v1.0.0 on a log with gaps.
+- **A monitor may alert after the upgrade** if the log was changed before. `docs/troubleshooting.md` says what to do, and how to recognize the one harmless cause: a seal that no longer fits after going back to v1.0.0 on a log with gaps.
 - `degraded` now has two reasons. `audit_unsaved_events` above 0 still means that events cannot be saved.
 - Gaps that early versions left when a save failed are logged as a warning and not counted. Health stays `ok`.
 - The broker log now holds the number of saved events and the last one's `id` and `hash` at every start and clean stop. Send it to another machine: it shows changes that no check of the log alone can find.
-- An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events. It is reported like any other changed event.
+- An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events, and neither does a missing value or a number far too high. The broker reports the event if it no longer says what was written.
+- An event the database accepts without adding it, for example because of a trigger, now counts in `audit_unsaved_events` and is tried again.
 - The start takes about a second longer for a million events.
 - SECURITY.md and the docs no longer call the audit log immutable or tamper-proof. It is tamper-evident, and `docs/concepts.md` lists what cannot be detected.
 
@@ -37,9 +38,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
 - Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
 - **Not changed:** the fields the API returns, the database tables, and `awrit`.
-- **Going back to an older broker works.** It writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
-- **Going back to v1.0.0 can make a seal stop fitting on a log nobody touched.** On a log with gaps, v1.0.0 can give new events numbers in front of the seal. The next upgrade adds a new seal that fits. The one that does not fit stays in the log. `docs/concepts.md` says how to recognize this.
+- **Going back to an older broker works, except to v1.0.0 on a log with gaps.** The older broker writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
+- **v1.0.0 on a log with gaps:** it numbers new events by counting the saved ones. Some then get numbers in front of the seal, so the seal stops fitting on a log nobody touched, and events whose number is already taken are not saved. The next upgrade adds a new seal that fits, and the one that does not fit stays in the log. `docs/concepts.md` says how to tell this from a change.
 - `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.
+
+### Security — the audit log shows the whole hand-off (2026-12-23)
+
+- A `delegation_created` event now also says how long access was asked for (`requested_ttl=`), how long was given (`ttl=`), and the task of the giver and of the receiver (`giver_task=`, `receiver_task=`). Before this, only the caller saw that a request had been shortened.
+- It also has the ID of the new token (`jti=`) and of the token it was made from (`giver_jti=`), so a handed-on token can be traced and cancelled by its ID (`awrit revoke --level token`). The tokens themselves are never in the log.
+- Searching the log by agent (`awrit audit events --agent-id`, `agent_id=`) now finds the hand-offs that agent gave as well as those it received. This also works for hand-offs already in the log.
+- When a revoked token is used and a cancelled task covers it, the `token_revoked_access` event names every such task (`canceled_tasks=[…]`), and searching by that task (`--task-id`, `task_id=`) finds it. Before this, a try with handed-on access was found only under the task that started the chain. Tries already in the log do not have the list.
+- A hand-off refused because the giver's token had run out is recorded as `token_auth_failed`, like any other expired token, no longer as `scope_violation`. The caller still gets the same 403.
+- The new text is added at the end of `detail`. There is still one event per hand-off and per try, filed under the same agent and task as before, and callers of the broker see no change. A script that compares a whole `detail` text, or that counts events by agent or task, needs to expect the additions.
+
+### Security — refusals are recorded, with a name (2026-12-23)
+
+- **App registrations and changes that the broker refuses are now in the audit log.** `awrit app register` leaves `app_registration_denied` and `awrit app update` leaves `app_update_denied`, with the operator, the app and the reason. Before this, a refused try, such as giving an app an operator permission, left no trace.
+- **A refused agent sign-up names the app that invited the agent.** `registration_policy_violation` now has `agent_id` `app:<app_id>`, and its detail always ends with `app_id=`. `agent_id` was empty before, and two of the refusals did not name the app anywhere.
+- More sign-up refusals are recorded the same way when the launch token is good: a missing field, and a nonce, key or signature that is not accepted. A used launch token sent with a field missing is now recorded as `launch_token_reused`.
+- `POST /v1/app/launch-tokens` now also records `launch_token_denied` for a malformed body and for an app that has no record or cannot be looked up.
+- `awrit audit events --agent-id app:<app-id>` shows these refusals for one app.
+- **Not recorded, on purpose:** sign-ups that are malformed JSON, or whose launch token the broker does not know or expired unused.
+- What callers send and the answers they get are unchanged. **Alerts:** rules that match an empty `agent_id`, or the full text of `registration_policy_violation`, need updating. There are now 29 event types.
 
 ### Security — a renewal names the token it replaced (2026-12-23)
 

@@ -2,7 +2,9 @@
 
 // hash.go holds the two rules for an entry's hash. New entries use only
 // computeHash. An auditor recomputes both from the API's JSON, so any change
-// here makes saved logs stop checking; docs/concepts.md describes them.
+// here makes saved logs stop checking; docs/concepts.md describes them. The
+// exception is the old hash of an entry with bytes that are not text: the JSON
+// does not show those bytes, so only the seal covers it (see AuditLog.seal).
 
 package audit
 
@@ -27,9 +29,10 @@ var hexHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // name. The length is in bytes and says where the value ends, so text inside a
 // value can never be read as another field.
 //
-// An empty or zero field is left out, as in the JSON. That also lets a field be
-// added later without changing the hash of entries that do not have it. A new
-// field must be text or a whole number, and must be added here;
+// An empty or zero field is left out, also detail, which the JSON shows even when
+// it is empty. That lets a field be added later without changing the hash of
+// entries that do not have it. A new field must be text or a whole number, and
+// must be added here;
 // TestComputeHash_CoversEveryFieldTheAPIReturns fails if it is not.
 func computeHash(e AuditEvent) string {
 	h := hexSum(appendNewRule(nil, &e))

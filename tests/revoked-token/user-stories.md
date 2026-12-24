@@ -55,7 +55,7 @@ Operator and App. Cancel by token, by agent, by task (two agents) and by chain (
 B through the client, operator cancels the chain at A, B's pass is used).
 **Expected:** each use is refused and adds exactly one `token_revoked_access` and no
 `token_auth_failed`, with agent, task, orchestrator, `outcome=denied`, the path as resource and
-detail `revoked token used | path=<path> | jti=<token ID>`. For the chain: agent is B; task and orchestrator are A's.
+detail `revoked token used | path=<path> | jti=<token ID>`, for a task cancel followed by ` | canceled_tasks=[<task>]`. For the chain: agent is B; task and orchestrator are A's.
 
 ### RT-S4: every protected door records itself [ACCEPTANCE]
 Security reviewer. One cancelled agent tries `/v1/token/renew`, `/v1/delegate`, `/v1/token/release`.

@@ -82,8 +82,9 @@ func TestRenew_NamesOldAndNewToken(t *testing.T) {
 // notSaved is a revoker whose database does not take the cancel.
 type notSaved struct{}
 
-func (notSaved) IsRevoked(*token.TknClaims) bool { return false }
-func (notSaved) RevokeByJTI(string) error        { return revoke.ErrNotSaved }
+func (notSaved) IsRevoked(*token.TknClaims) bool         { return false }
+func (notSaved) RevokeByJTI(string) error                { return revoke.ErrNotSaved }
+func (notSaved) CanceledTasks(*token.TknClaims) []string { return nil }
 
 func TestRenew_RefusalNamesTheToken(t *testing.T) {
 	const path = "/v1/token/renew"
@@ -207,8 +208,9 @@ func TestRenew_SaveFailureNamesTheToken(t *testing.T) {
 // the token is good, the cancel says it is already gone.
 type lateCancel struct{}
 
-func (lateCancel) IsRevoked(*token.TknClaims) bool { return false }
-func (lateCancel) RevokeByJTI(string) error        { return token.ErrTokenRevoked }
+func (lateCancel) IsRevoked(*token.TknClaims) bool         { return false }
+func (lateCancel) RevokeByJTI(string) error                { return token.ErrTokenRevoked }
+func (lateCancel) CanceledTasks(*token.TknClaims) []string { return nil }
 
 func TestRenew_LostRaceNamesTheToken(t *testing.T) {
 	b := newKPBroker(t, true)

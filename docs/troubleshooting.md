@@ -228,7 +228,7 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 ### 403 at /v1/register: "orch_id or task_id differs from the launch token"
 
-**Cause:** The error code is `name_mismatch`. The agent sent an `orch_id` or `task_id` that is not the one in its launch token. The audit trail records `registration_policy_violation`.
+**Cause:** The error code is `name_mismatch`. The agent sent an `orch_id` or `task_id` that is not the one in its launch token. The audit trail records `registration_policy_violation` with the app that made the launch token (`agent_id` is `app:<app_id>`).
 
 **Fix:** Leave `orch_id` and `task_id` out of the register request. The launch token is not used up, so you can retry with it while it is still valid (get a fresh nonce first). If the names themselves are wrong, have the app create a new launch token with the right ones.
 
@@ -751,11 +751,11 @@ sqlite3 audit-evidence.db "SELECT e.id, e.timestamp, s.id AS seal FROM audit_eve
   WHERE s.event_type = 'audit_log_sealed' ORDER BY length(e.id), e.id"
 ```
 
-If it lists events from the time you ran v1.0.0, that is the likely cause. It is not proof: somebody who can change the file can add such events too. If it lists nothing, or you never went back, treat the log as changed.
+If it lists nothing, or you never went back, treat the log as changed. If it lists events from the time you ran v1.0.0, compute the seal's hash again without the listed events that use the old rule. [Concepts](concepts.md#component-5-tamper-evident-audit-logging) has the rules for both hashes. If the result is the `sha256` in the seal's `detail`, no event that was sealed has been changed or removed. That does not show who added the events you left out: v1.0.0, or somebody who can change the file. If it is a different hash, treat the log as changed.
 
 **What to do:**
 
-1. **Keep the file as evidence.** Stop the broker, copy the database file, and store the copy where nobody can change it. With Docker Compose:
+1. **Keep the file as evidence.** If health also shows `audit_unsaved_events` above 0, [fix saving first](api.md#audit-events-that-cannot-be-saved): stopping the broker loses the events it holds. Then stop the broker, copy the database file, and store the copy where nobody can change it. With Docker Compose:
 
    ```bash
    docker compose stop broker

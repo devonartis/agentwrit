@@ -361,8 +361,10 @@ The app names the orchestrator and task when it creates the launch token. The ag
 | 400 | `invalid_request` | Malformed JSON or missing required fields |
 | 401 | `unauthorized` | Invalid/expired/consumed launch token, invalid nonce, bad signature, bad public key. A launch token that was already used, presented again before or after it expired, is also recorded in the audit trail as `launch_token_reused` |
 | 403 | `scope_violation` | Requested scope exceeds launch token's allowed scope, or includes an `admin:` or `app:` scope (the launch token is not used up) |
-| 403 | `name_mismatch` | `orch_id` or `task_id` was sent and differs from the launch token's. Detail: `"orch_id or task_id differs from the launch token"`. The launch token is not used up; audited as `registration_policy_violation`, outcome `denied` |
+| 403 | `name_mismatch` | `orch_id` or `task_id` was sent and differs from the launch token's. Detail: `"orch_id or task_id differs from the launch token"`. The launch token is not used up |
 | 500 | `internal_error` | Unexpected failure |
+
+A refusal of a good launch token is recorded as `registration_policy_violation`, outcome `denied`, naming the app that made the launch token. Two of the above are not: malformed JSON, because the broker does not read a launch token from it, and 500.
 
 ```bash
 curl -X POST http://localhost:8080/v1/register \
@@ -564,7 +566,7 @@ Each `DelegRecord`:
 | 403 | `forbidden` | The caller is not an agent (operator or app token). Detail: `"only agents can delegate"`. No token is issued; the attempt is audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | `delegate_to` is the caller itself or an agent already in the caller's delegation chain. Detail: `"an agent cannot delegate to itself or back along its chain"`. Audited as `scope_violation`, outcome `denied`. |
 | 403 | `forbidden` | The receiving agent, or its task, has been revoked, so the new token would never work. The caller's side can be the cause only if the caller, its task, its app, or an agent earlier in its delegation chain or that agent's task was revoked while this request was running; before that it gets 401. Detail: `"the receiving agent, its task or the access being handed on has been revoked"`. Only for an agent of the caller's app. No token is issued. Audited as `scope_violation`, outcome `denied`. |
-| 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. |
+| 403 | `forbidden` | The delegating token has no time left. Detail: `"the delegating token has expired"`. Audited as `token_auth_failed` under the giver, outcome `denied`. |
 | 403 | `scope_violation` | Requested scope exceeds delegator's scope, includes an `admin:` or `app:` scope, or depth limit (5) exceeded |
 | 404 | `not_found` | Delegate agent not registered, or not an agent of the caller's app (also a caller registered before a broker restart). Audited as `scope_violation`, outcome `denied`, with the real reason. |
 | 500 | `internal_error` | Delegation failed (including a receiving agent whose stored key is not a usable Ed25519 key) |
@@ -645,8 +647,11 @@ Create a launch token for an agent. This is the **app/runtime path** — used du
 | 401 | `unauthorized` | Missing or invalid Bearer token |
 | 403 | `insufficient_scope` | Token lacks `app:launch-tokens:*` scope, or the caller is not an app |
 | 403 | `forbidden` | Requested scopes exceed app's scope ceiling |
+| 403 | `forbidden` | The app has no record, or it could not be looked up. Detail: `"app not found"`. The audit entry says which |
 | 403 | `forbidden` | `allowed_scope` includes an `admin:` or `app:` scope, even if the app's stored ceiling holds it. Detail: `"admin and app permissions cannot be given to agents"` |
 | 500 | `internal_error` | Token creation failed |
+
+When the request itself is refused, the entry has `agent_id` `app:<app_id>`: `scope_ceiling_exceeded` when it is beyond the ceiling, otherwise `launch_token_denied`. A token that is invalid, revoked or lacks the permission is recorded as on every other route (`token_auth_failed`, `token_revoked_access`, `scope_violation`). A body over 1 MB is not recorded.
 
 ```bash
 curl -X POST http://localhost:8080/v1/app/launch-tokens \
@@ -767,8 +772,8 @@ Query the hash-chained audit trail with filters and pagination.
 
 | Parameter | Type | Default | Description |
 |---|---|---|---|
-| `agent_id` | string | -- | Filter by agent SPIFFE ID |
-| `task_id` | string | -- | Filter by task ID |
+| `agent_id` | string | -- | Filter by agent SPIFFE ID, or `app:<app_id>` for the refusals recorded against one app. An agent's ID also finds the `delegation_created` events in which it is the giver |
+| `task_id` | string | -- | Filter by task ID. Also finds the `token_revoked_access` events that name this task in `canceled_tasks` |
 | `event_type` | string | -- | Filter by event type |
 | `outcome` | string | -- | Filter by outcome (e.g. `success`, `denied`) |
 | `since` | string | -- | RFC3339 timestamp lower bound |
@@ -792,7 +797,7 @@ Each `AuditEvent`:
 | `id` | string | Sequential ID (`evt-000001`) |
 | `timestamp` | string | RFC3339 timestamp |
 | `event_type` | string | What happened. All event types are listed in [Concepts](concepts.md#component-5-tamper-evident-audit-logging) |
-| `agent_id` | string | Agent SPIFFE ID (if applicable) |
+| `agent_id` | string | Agent SPIFFE ID. For a refusal before an agent has one: `app:<app_id>`, or `admin` for the operator. `launch_token_reused` and `app_auth_failed` leave it empty and name the app or client in the detail |
 | `task_id` | string | Task ID (if applicable) |
 | `orch_id` | string | Orchestration ID (if applicable) |
 | `detail` | string | Human-readable description (PII-sanitized). Values the caller chose may appear in quotes, see below |
@@ -812,11 +817,16 @@ The event types span the lifecycle events (`admin_auth`, `agent_registered`, `to
 
 | Event Type | Description |
 |---|---|
-| `token_auth_failed` | Bad signature, expired, or malformed JWT presented. A valid token sent with the wrong authorization scheme or for the wrong audience is recorded here too, and only then does the detail name the token (`jti=…`) |
-| `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator, and the token itself (`jti=…`). The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
+| `token_auth_failed` | Bad signature, expired, or malformed JWT presented, or a delegation whose giver's token ran out during the request. A valid token sent with the wrong authorization scheme or for the wrong audience is recorded here too, and only then does the detail name the token (`jti=…`) |
+| `delegation_created` | An agent handed access to another. One event per hand-off, filed under the receiver (`agent_id`) and the task that started the chain (`task_id`); a search by the giver finds it too. Detail: `delegation from <giver> to <receiver> scope=[…] depth=N requested_ttl=S ttl=S giver_task=T receiver_task=T jti=J giver_jti=J`. `requested_ttl` is the number of seconds asked for (0: none was asked for, so the default applied), `ttl` the number given. `ttl` is lower when the giver's token ended sooner or the broker's limit is lower. `jti` is the ID of the new token: revoke at level `token` with it to stop just that token. `giver_jti` is the ID of the token it was made from. Events saved by earlier versions end at `depth=N` and are found by the giver as well |
+| `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator, and the token itself (`jti=…`). When a cancelled task covers the token, the detail ends with `canceled_tasks=[…]`, every such task. For access that was handed on, that can be another task than `task_id`; a search for either finds the event. Events saved by earlier versions have neither the token's ID nor this list. The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
+| `registration_policy_violation` | `POST /v1/register` was refused although the launch token was good: too much scope, an `admin:` or `app:` scope, another task's name, a removed or narrowed app, a missing field, or a nonce, key or signature that was not accepted. `agent_id` is `app:<app_id>`, the app that made the launch token, and the detail ends with `app_id=…`. Malformed JSON, and a launch token the broker does not know or that expired unused, are not recorded |
+| `launch_token_denied` | `POST /v1/app/launch-tokens` was refused. `agent_id` is `app:<app_id>`. A request beyond the app's scope ceiling is `scope_ceiling_exceeded` instead |
+| `app_registration_denied` | `POST /v1/admin/apps` was refused with 400. The detail holds the app name as sent, the operator and the reason (`app=… created_by=… reason=…`), and the scopes when they are the reason |
+| `app_update_denied` | `PUT /v1/admin/apps/{id}` was refused with 400 or 404 (`app_id=… updated_by=… reason=…`). `scopes` and `token_ttl` are saved one after the other, so one request can leave `app_updated` for the scopes and `app_update_denied` for the lifetime |
 | `token_renewed` | An agent's token was replaced. Detail: `token renewed for agent=<id> new_jti=<new token ID> sid=<session ID> old_jti=<replaced token ID>` |
 | `token_renewal_failed` | A renewal was refused; the detail gives the owner, the reason and the token that was tried (`jti=…`), outcome `denied`. A renewal can also be refused as `token_auth_failed`, `token_revoked_access` or `key_proof_failed` |
 | `key_proof_failed` | Renew, release or delegate of a token that names a key, or a check of one at `POST /v1/token/validate`, was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word> \| jti=<token ID>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
@@ -912,6 +922,8 @@ curl -X POST http://localhost:8080/v1/admin/apps \
   -d '{"name": "my-app", "scopes": ["read:data:*"], "token_ttl": 1800}'
 ```
 
+Every 400 is recorded as `app_registration_denied`.
+
 ---
 
 #### GET /v1/admin/apps
@@ -998,6 +1010,8 @@ curl -X PUT http://localhost:8080/v1/admin/apps/{id} \
   -H "Content-Type: application/json" \
   -d '{"scopes": ["read:data:*", "write:data:reports"], "token_ttl": 3600}'
 ```
+
+Every 400 and 404 is recorded as `app_update_denied`.
 
 ---
 

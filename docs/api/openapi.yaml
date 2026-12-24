@@ -307,12 +307,17 @@ paths:
           in: query
           schema:
             type: string
-          description: Filter by agent ID
+          description: >
+            Filter by agent ID, or app:{app_id} for the refusals recorded against
+            one app. An agent's ID also finds delegation_created events in which it
+            is the giver.
         - name: task_id
           in: query
           schema:
             type: string
-          description: Filter by task ID
+          description: >
+            Filter by task ID. Also finds token_revoked_access events that name
+            this task in canceled_tasks.
         - name: event_type
           in: query
           schema:
@@ -1063,6 +1068,9 @@ components:
                 type: string
               agent_id:
                 type: string
+                description: >
+                  Agent SPIFFE ID. For a refusal before an agent has one,
+                  app:{app_id}, or admin for the operator.
               task_id:
                 type: string
               orch_id:

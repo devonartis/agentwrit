@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/audit-hash-fields/live.py container`  
 **Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. A seal that no longer fits is replaced by a new one and stays visible. Every row PASS.  
 In the tables, 200 is the broker's code for yes. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 20:21 at commit afd2428. Earlier versions: v1.0.0, last release (739eae6).
+Run 2026-12-23 21:03 at commit 687060f. Earlier versions: v1.0.0, last release (739eae6).
 
 ## H1 [PRECONDITION]: a new database
 
@@ -44,7 +44,7 @@ Run 2026-12-23 20:21 at commit afd2428. Earlier versions: v1.0.0, last release (
 The seal as it was saved:
 
 ```
-evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=d19f6b119ba72dc0c92918cfdb4dec639eac0b9783df25939cbff5311b3e5a9f
+evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=3489675b4c98967e82c44c95827fb57dd5d6a93ba72d92b32bbef5c726a0d077
 ```
 
 ## H3 [ACCEPTANCE]: work after the upgrade
@@ -83,7 +83,7 @@ evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=d19f6b119
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | the broker starts | True | True | PASS |
-| the entry now reads differently | False | False | PASS |
+| the entry now reads differently | True | True | PASS |
 | its own old fingerprint still fits | True | True | PASS |
 | auditor: problems | ['seal 1 does not fit', 'seal 2 does not fit'] | ['seal 1 does not fit', 'seal 2 does not fit'] | PASS |
 | the app and its agents still work | [200, 200, 200, 200] | [200, 200, 200, 200] | PASS |
@@ -104,9 +104,9 @@ evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=d19f6b119
 | v1.0.0 starts again | True | True | PASS |
 | its two new entries, 13 and 14, stand in front of the seal, 17 | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 16, 17] | [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 16, 17] | PASS |
 | this version starts | True | True | PASS |
-| entries added by the start | ['audit_log_sealed'] | ['audit_log_sealed'] | PASS |
+| entries added by the start: the broker's own check reports the seal, then a new seal | ['audit_log_check_failed', 'audit_log_sealed'] | ['audit_log_check_failed', 'audit_log_sealed'] | PASS |
 | this version starts once more | True | True | PASS |
-| entries added by that start | 0 | 0 | PASS |
+| entries added by that start: the report, and no seal | ['audit_log_check_failed'] | ['audit_log_check_failed'] | PASS |
 | auditor: the first seal does not fit, the second one does | [['seal 1 does not fit'], 2] | [['seal 1 does not fit'], 2] | PASS |
 
 **Result: 47 of 47 passed.**

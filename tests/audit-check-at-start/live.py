@@ -212,6 +212,15 @@ def old_fingerprint(e):
     return hashlib.sha256("|".join(str(e[k] or (0 if k in counts else "")) for k in OLD_ORDER).encode()).hexdigest()
 
 
+def seal_fits(log):
+    """The check docs/troubleshooting.md describes: the first seal, without the late entries under the old rule."""
+    at = next(i for i, r in enumerate(log) if r["event_type"] == "audit_log_sealed")
+    late = [r["id"] for r in sql(WRITTEN_LATER)]
+    text = "".join(f"{fingerprint(r)} {r['hash']}\n" for r in log[:at]
+                   if not (r["id"] in late and old_fingerprint(r) == r["hash"]))
+    return log[at]["detail"].endswith(" sha256=" + hashlib.sha256(text.encode()).hexdigest())
+
+
 # ---- the people -----------------------------------------------------------
 
 def awrit(*args):
@@ -317,6 +326,23 @@ def changed_file(app, name, statement):
     check("entries added by the second start", ["audit_log_check_failed"], [r["event_type"] for r in rows() if r not in before])
 
 
+def renumbered(app, name, statement, says):
+    table(f"K7 [ACCEPTANCE]: {name}", OPERATOR,
+          "If new entries get numbers that are taken, the broker can save none of them, and they are gone when it stops.")
+    put_back("good.db")
+    signed_up = sum(r["event_type"] == "agent_registered" for r in rows())
+    sql(statement)
+    for n in ("first", "second", "third"):
+        start(THIS)
+        check(f"{n} start: health", says, health()[1])
+        check(f"{n} start: the app and its agents work", WORKS, agents_work(app))
+        check(f"{n} start: entries waiting to be saved", 0, call("/v1/health", method="GET")[1]["audit_unsaved_events"])
+        stop()
+    log = rows()
+    check("sign-ups in the file after three starts", signed_up + 6, sum(r["event_type"] == "agent_registered" for r in log))
+    check("numbers used twice", 0, len(log) - len({r["id"] for r in log}))
+
+
 # The statement docs/troubleshooting.md gives for the one harmless cause.
 WRITTEN_LATER = """SELECT e.id, e.timestamp, s.id AS seal FROM audit_events s JOIN audit_events e
   ON (length(e.id), e.id) < (length(s.id), s.id) AND julianday(e.timestamp) > julianday(s.timestamp)
@@ -372,6 +398,11 @@ def stories():
     for name, statement in changes(log):
         changed_file(app, name, statement)
 
+    last = log[-1]["id"]
+    renumbered(app, "the last entry's id is stored as bytes, and still says the same",
+               f"UPDATE audit_events SET id = CAST(id AS BLOB) WHERE id = '{last}'", "ok")
+    renumbered(app, "the last entry gets a number far too high", update(last, id="evt-999999999999999999"), "degraded")
+
     table("K5 [ACCEPTANCE]: back to v1.0.0 on a log with gaps, then forward", "Operator following docs/troubleshooting.md",
           "Nobody touched this log, yet its seal no longer fits. The operator needs to know that this can happen, and what to do.")
     put_back("good.db")
@@ -394,6 +425,10 @@ def stories():
     SHOWN.append(f"back to v1.0.0: {found[0]}")
     stop()
     check("the statement in the docs finds the entry v1.0.0 wrote after the seal", ["evt-000013"], [r["id"] for r in sql(WRITTEN_LATER)])
+    log = rows()
+    check("without that entry the seal fits: no sealed entry was changed or removed", True, seal_fits(log))
+    check("the same check when a sealed entry was changed", False, seal_fits([log[0] | {"agent_id": "somebody else"}, *log[1:]]))
+    check("the same check when a sealed entry was removed", False, seal_fits(log[1:]))
     keep("evidence.db")
     sql("DELETE FROM audit_events")  # the last step in the docs: a new log, after keeping the file
     check("after starting a new log as the docs say, the broker starts", True, start(THIS))
@@ -426,6 +461,16 @@ def stories():
     stop()
     now = {r["id"]: r["hash"] for r in rows()}
     check("auditor: the kept entry still has the kept fingerprint", False, now.get(kept_id) == kept_hash)
+
+    put_back("good.db")
+    added = log[-1] | {"id": f"evt-{int(kept_id[4:]) + 1:06d}", "agent_id": "somebody else", "prev_hash": kept_hash}
+    added["hash"] = fingerprint(added)
+    values = ", ".join("NULL" if v is None else "'{}'".format(str(v).replace("'", "''")) for v in added.values())
+    sql(f"INSERT INTO audit_events ({', '.join(added)}) VALUES ({values})")
+    start(THIS)
+    check("an entry added at the end: health", "ok", health()[1])
+    check("auditor: the line at this start names the entry the line at the last stop named", False,
+          last_named(lines("start | saved audit log"))[1:] == (kept_id, kept_hash))
 
     say("\n## What the broker log said\n\n```")
     for line in SHOWN:

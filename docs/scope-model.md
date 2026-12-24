@@ -217,7 +217,7 @@ ScopeIsSubset check:          ✓ exact match → ALLOWED
 Launch token allowed_scope:   [read:data:customers]
 Agent requested_scope:        [read:data:customers, write:logs:*]
 ScopeIsSubset check:          write:logs:* not covered → ✗ DENIED
-Audit event:                  registration_policy_violation
+Audit event:                  registration_policy_violation, agent_id app:<app_id>
 ```
 
 **Critical ordering:** The scope check happens BEFORE the launch token is consumed. This way, a scope violation doesn't waste a single-use launch token — the app can fix the scope and try again with the same token.

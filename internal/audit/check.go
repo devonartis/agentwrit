@@ -34,8 +34,9 @@ type walkResult struct {
 
 // problems counts what no release leaves behind by itself, with one exception:
 // a seal can also stop fitting after going back to v1.0.0, see seal. It is
-// counted all the same, because whoever changes an old entry can make the log
-// look like that case.
+// counted all the same. Leaving out the late entries shows whether a sealed entry
+// was changed or removed, but not who added the late ones. The broker leaves that
+// check to the operator, see docs/troubleshooting.md.
 func (r *walkResult) problems() int { return r.changed + r.missing + r.badSeals }
 
 // maxFirst bounds walkResult.first.
@@ -146,10 +147,10 @@ func (a *AuditLog) reportProblems(r *walkResult) {
 	msg := "the saved audit log does not check out: entries were changed or removed. " +
 		"The broker keeps serving. Keep the database file as evidence and see docs/troubleshooting.md"
 	if r.badSeals == r.problems() {
-		msg = "the saved audit log does not check out: a seal does not fit the entries before it. Either they were " +
-			"changed, or this broker went back to v1.0.0 for a while on a log with gaps: then there are entries with " +
-			"ids below the seal's and later times. The broker keeps serving. Keep the database file as evidence and " +
-			"see docs/troubleshooting.md"
+		msg = "the saved audit log does not check out: a seal does not fit the entries before it. Either entries " +
+			"were changed, removed or added, or this broker went back to v1.0.0 for a while on a log with gaps and " +
+			"wrote in front of the seal. The broker keeps serving. Keep the database file as evidence; " +
+			"docs/troubleshooting.md says how to check the sealed entries"
 	}
 	obs.Fail("audit", "check", msg, append(counts, "first="+strings.Join(first, " "))...)
 
@@ -206,8 +207,10 @@ func fromFile(s string) string {
 // Why: the old rule does not mark where a field ends, so an old entry's own hash
 // cannot show every change to it. The seal holds a SHA-256 over one line for
 // each entry before it, "<hash under the new rule> <saved hash>\n". From then on
-// any change to those entries, or a removal, can be found. It says nothing about
-// changes made before it was written.
+// a change to those entries, or a removal, no longer fits the seal. Somebody who
+// can write to the database file and also recomputes the seal and every later
+// hash is not found: the hashes need no key. The seal says nothing about changes
+// made before it was written.
 //
 // It covers every entry, not only the old ones, so that removing a new entry in
 // front of an old one is not taken for a gap an earlier release left.
