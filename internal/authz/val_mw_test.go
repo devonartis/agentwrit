@@ -92,7 +92,7 @@ func TestWrap_VerificationFailed_AuditsEvent(t *testing.T) {
 
 func TestWrap_RevokedToken_AuditsEvent(t *testing.T) {
 	al := audit.NewAuditLog(nil)
-	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/t/a1", TaskId: "task-1", OrchId: "orch-1"}
+	revoked := &token.RevokedError{Sub: "spiffe://test/agent/o/t/a1", TaskId: "task-1", OrchId: "orch-1", Jti: "0a1b"}
 	mw := NewValMw(&mockVerifier{err: revoked}, al, "")
 
 	req := httptest.NewRequest("GET", "/test/path", nil)
@@ -113,7 +113,7 @@ func TestWrap_RevokedToken_AuditsEvent(t *testing.T) {
 	e := events[0]
 	if e.EventType != audit.EventTokenRevokedAccess || e.AgentID != revoked.Sub || e.TaskID != "task-1" ||
 		e.OrchID != "orch-1" || e.Outcome != "denied" || e.Resource != "/test/path" ||
-		e.Detail != "revoked token used | path=/test/path" {
+		e.Detail != "revoked token used | path=/test/path | jti=0a1b" {
 		t.Errorf("event = %+v", e)
 	}
 }
@@ -221,7 +221,8 @@ func TestWrap_AudienceRejectsWrongAud(t *testing.T) {
 		Scope: []string{"read:data:*"},
 		Aud:   []string{"other-service"},
 	}
-	mw := NewValMw(&mockVerifier{claims: claims}, nil, "my-broker")
+	al := audit.NewAuditLog(nil)
+	mw := NewValMw(&mockVerifier{claims: claims}, al, "my-broker")
 	handler := mw.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Fatal("handler should not be called")
 	}))
@@ -233,6 +234,9 @@ func TestWrap_AudienceRejectsWrongAud(t *testing.T) {
 
 	if rec.Code != 401 {
 		t.Fatalf("expected 401, got %d", rec.Code)
+	}
+	if e := al.Events(); len(e) != 1 || !strings.HasSuffix(e[0].Detail, " | path=/test | jti=jti-1") {
+		t.Errorf("entries %+v, want one that names the token", e)
 	}
 }
 

@@ -506,7 +506,7 @@ curl -X POST http://localhost:8080/v1/token/renew \
 
 #### POST /v1/delegate
 
-Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated. The new token names the receiving agent's registered key (`cnf.jkt`), not the giver's: only the receiver can renew, release or hand it on.
+Create a scope-attenuated delegation token for another registered agent. Only agents can delegate: operator and app tokens are refused with 403. Admin and app scopes are never delegated. The new token names the receiving agent's registered key (`cnf.jkt`), not the giver's: only the receiver can release it or hand it on. Nobody can renew it: [renewal](#post-v1tokenrenew) always answers 403 for a delegated token.
 
 **Auth:** `Authorization: DPoP <token>` (validated by `ValMw`) and a [key proof](#key-proof-dpop-header) in the `DPoP` header, checked before the body is read.
 
@@ -688,6 +688,8 @@ If the database was replaced, or restored from before the app was registered, wh
 
 A `chain` cancel stops the tree that starts at the target agent's own access: that agent's own token and every token whose delegation chain starts with it. Other agents' own registration tokens keep working, and so does a token the target was handed by another agent. If the target is in the middle of a chain A → B → C (cancel B), only B's own registration token and what B handed on from it are stopped; what A handed to B, and what B passed to C from that, keep working. To stop those, use `agent`, which covers everything `chain` covers and more.
 
+**A mistyped name also answers 200.** The broker saves a cancel for any `target` and does not check that such a token, agent or task exists. The only name it checks is `app_id`. After a cancel with a wrong name the real agent keeps working, so copy the name from the audit trail and [check that the cancel hit the right agent](common-tasks.md#check-that-a-cancel-hit-the-right-agent). Cancelling something twice also answers 200.
+
 **Auth:** Bearer token with `admin:revoke:*` scope
 
 **Request body:**
@@ -702,11 +704,11 @@ A `chain` cancel stops the tree that starts at the target agent's own access: th
 
 | Field | Type | Description |
 |---|---|---|
-| `revoked` | bool | Always `true` on success |
+| `revoked` | bool | Always `true`: the cancel was saved. It does not say that the target exists |
 | `level` | string | The revocation level applied |
 | `target` | string | The revocation target |
 | `app_id` | string | The app whose task was cancelled (level `task` only) |
-| `count` | int | Number of entries affected |
+| `count` | int | Always `1`: one cancel was saved. It is not a number of tokens |
 
 **Error responses:**
 
@@ -813,8 +815,8 @@ The 29 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 
 | Event Type | Description |
 |---|---|
-| `token_auth_failed` | Bad signature, expired, or malformed JWT presented |
-| `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator. The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
+| `token_auth_failed` | Bad signature, expired, or malformed JWT presented. A valid token sent with the wrong authorization scheme or for the wrong audience is recorded here too, and only then does the detail name the token (`jti=…`) |
+| `token_revoked_access` | Revoked token used on an authenticated endpoint; names the token's subject, task and orchestrator, and the token itself (`jti=…`). The caller only sees 401. A retried release produces the same event, so check the path and timing before treating it as theft |
 | `scope_violation` | Token lacks required scope for endpoint |
 | `delegation_attenuation_violation` | Delegation attempted to widen scope |
 | `token_released` | Agent voluntarily surrendered its credential |
@@ -822,8 +824,12 @@ The 29 event types span the lifecycle events (`admin_auth`, `agent_registered`, 
 | `launch_token_denied` | `POST /v1/app/launch-tokens` was refused. `agent_id` is `app:<app_id>`. A request beyond the app's scope ceiling is `scope_ceiling_exceeded` instead |
 | `app_registration_denied` | `POST /v1/admin/apps` was refused with 400. The detail holds the app name as sent, the operator and the reason (`app=… created_by=… reason=…`), and the scopes when they are the reason |
 | `app_update_denied` | `PUT /v1/admin/apps/{id}` was refused with 400 or 404 (`app_id=… updated_by=… reason=…`). `scopes` and `token_ttl` are saved one after the other, so one request can leave `app_updated` for the scopes and `app_update_denied` for the lifetime |
-| `key_proof_failed` | Renew, release or delegate of a token that names a key was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
+| `token_renewed` | An agent's token was replaced. Detail: `token renewed for agent=<id> new_jti=<new token ID> sid=<session ID> old_jti=<replaced token ID>` |
+| `token_renewal_failed` | A renewal was refused; the detail gives the owner, the reason and the token that was tried (`jti=…`), outcome `denied`. A renewal can also be refused as `token_auth_failed`, `token_revoked_access` or `key_proof_failed` |
+| `key_proof_failed` | Renew, release or delegate of a token that names a key was refused because the key proof was missing or invalid (outcome `denied`, `resource` = the route). Detail: `key proof refused \| route=<path> \| reason=<word> \| jti=<token ID>`, the word one of `missing`, `malformed`, `wrong_key`, `bad_signature`, `wrong_route`, `stale`, `wrong_token`, `replayed`. It never holds the token, the proof, the key or its thumbprint |
 | `launch_token_reused` | A launch token that was already used was presented again at `POST /v1/register` (outcome `denied`). The detail names the app the launch token belonged to and when it was first used (`app_id=… first_used_at=… suppressed=…`); it never holds the launch token or text sent by the caller. The first reuse of a launch token is always recorded; after that, at most one entry per launch token per 60 seconds, and `suppressed` counts the reuses not recorded since the previous entry. Reuses in the last minute appear only if another reuse of that launch token follows, so every attempt, recorded or not, is also counted in the metric `agentwrit_launch_token_reuse_attempts_total`: alert on that. A launch token that was never valid, or that expired unused, is not recorded. Launch tokens are kept in memory only, so after a broker restart an old launch token is unknown and its reuse is not recorded |
+
+**Following an agent through its renewals.** A `jti` is a token's ID. It is not the token and cannot be used as one. `token_issued` gives the first token's `jti=`. Each `token_renewed` gives the replaced token as `old_jti=` and the new one as `new_jti=`, so every `old_jti` is the `jti` or `new_jti` of an earlier event. `sid=` is the same in all of them. A token handed on by another agent starts at `delegation_created` instead and is never renewed. Renewals saved by versions before this had no `old_jti`. See [the awrit reference](awrit-reference.md#follow-one-agent-through-its-renewals) for the command.
 
 **Error responses:**
 
