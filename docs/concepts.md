@@ -337,7 +337,7 @@ A seal that does not fit protects nothing. The next start then adds a new one, a
 | Name | Meaning |
 |---|---|
 | `changed` | The event's hash fits neither rule |
-| `missing` | An event under the new rule does not link to the one before it |
+| `missing` | An event that is not under the old rule does not link to the one before it |
 | `bad_seals` | A seal does not fit the events before it |
 
 If it finds any, it keeps serving, because otherwise anyone able to change one row could turn off every credential. It says so in four places until the log is replaced: `GET /v1/health` answers `degraded` with the number in `audit_integrity_problems`, the gauge `agentwrit_audit_integrity_problems` has the same number, the broker log names the first events it found, and each start adds one `audit_log_check_failed` event. [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out) says what to do. Gaps between events under the old rule are logged as a warning and not counted, for the reason above.

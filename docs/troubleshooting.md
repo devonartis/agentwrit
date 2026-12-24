@@ -751,7 +751,7 @@ There are two reasons, each with its own number: `audit_unsaved_events` (this se
 | `missing` | At this many places an event does not link to the one before it: one was removed or replaced |
 | `bad_seals` | This many `audit_log_sealed` events do not fit the events before them |
 
-One change can count more than once. `first` lists up to five event ids. For `missing` and `bad_seals` it is the event after the change.
+One change can count more than once. `first` lists up to five event ids, in the order of the log: the events at which a problem shows. For `changed` that is the event itself. For `missing` it is the event that does not link: the next one after a removed event, or an event that was itself moved, for example by changing its `id`. For `bad_seals` it is the seal, which can come long after the change.
 
 **One harmless cause, only for `bad_seals`:** you went back to v1.0.0 for a while, on a log with gaps. v1.0.0 can give new events free numbers in front of a seal, which then no longer fits. To look for this, make the copy in step 1 below and list the events that are numbered before a seal but written after it:
 
@@ -898,7 +898,7 @@ The broker exposes metrics at `GET /v1/metrics` in Prometheus format. Use these 
 | `agentwrit_active_agents` | Current number of registered agents |
 | `agentwrit_audit_events_loaded` | Audit events loaded from SQLite at startup (set once) |
 | `agentwrit_audit_unsaved_events` | Audit events that could not be saved yet. Above 0 means the trail is not being saved |
-| `agentwrit_audit_integrity_problems` | Problems found in the saved audit log at startup. Above 0 means events were changed or are missing |
+| `agentwrit_audit_integrity_problems` | Problems found in the saved audit log at startup. Above 0 means events were changed, removed or added, or a seal no longer fits after going back to v1.0.0. See [The Saved Audit Log Does Not Check Out](#the-saved-audit-log-does-not-check-out) |
 
 ### Histograms
 

@@ -150,7 +150,7 @@ Broker health check.
 | `db_connected` | bool | Whether the broker has its SQLite database open. It does not test that writes work; see `audit_unsaved_events`. |
 | `audit_events_count` | int | Total number of audit events in the in-memory log. Useful for verifying persistence — this count should survive broker restarts when `AA_DB_PATH` is configured. |
 | `audit_unsaved_events` | int | Audit events held in memory because saving them failed. `0` when all are saved. See [Audit events that cannot be saved](#audit-events-that-cannot-be-saved). |
-| `audit_integrity_problems` | int | Problems the broker found in the saved audit log when it started: events that were changed or are missing. `0` when it checks out. It does not change until the next start. This route is public, so it does not say which events. See [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out). |
+| `audit_integrity_problems` | int | Problems the broker found in the saved audit log when it started: events that were changed, removed or added, or a seal that no longer fits after going back to v1.0.0. `0` when it checks out. It does not change until the next start. This route is public, so it does not say which events. See [Troubleshooting](troubleshooting.md#the-saved-audit-log-does-not-check-out). |
 
 ```bash
 curl http://localhost:8080/v1/health

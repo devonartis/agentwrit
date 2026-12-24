@@ -149,7 +149,8 @@ def check(entries):
                             for i in unreadable]
                 unreadable = []
             else:
-                r.problems.append(f"{where}: this seal does not fit the entries before it. One was changed, removed or added")
+                r.problems.append(f"{where}: this seal does not fit the entries before it. One was changed, removed or added, "
+                                  "or the broker went back to v1.0.0 for a while: see docs/troubleshooting.md")
         if is_new and e["event_type"] == "audit_log_check_failed" and any_unreadable:
             # The broker reads the bytes that this file cannot show.
             counted = re.match("changed=([0-9]{1,18}) ", e["detail"])

@@ -27,7 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The broker log now holds the number of saved events and the last one's `id` and `hash` at every start and clean stop. Send it to another machine: it shows changes that no check of the log alone can find.
 - An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events, and neither does a missing value or a number far too high. The broker reports the event if it no longer says what was written.
 - An event the database accepts without adding it, for example because of a trigger, now counts in `audit_unsaved_events` and is tried again.
-- The start takes about a second longer for a million events.
+- The start takes about 0.6 seconds longer for a million events.
 - SECURITY.md and the docs no longer call the audit log immutable or tamper-proof. It is tamper-evident, and `docs/concepts.md` lists what cannot be detected.
 
 ### Security — a lowered app limit also binds agents already running (2026-12-23)
