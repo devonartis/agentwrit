@@ -8,9 +8,9 @@ One app has three agents, each on its own task: "lead", "helper" and "clerk". Th
 
 | Prerequisite | Purpose | Smoke test story | Status |
 |---|---|---|---|
-| Docker with compose | Container mode | L1 | NOT VERIFIED |
-| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | L1 | NOT VERIFIED |
-| `uv` with Python 3 | Runs the test and the outside service | L1 | NOT VERIFIED |
+| Docker with compose | Container mode | L1 | VERIFIED 2026-12-23 (container run) |
+| Compiled `./bin/awrit`, `./bin/edsign` (and `./bin/broker` for binary mode) | Operator tool, agent signatures, broker | L1 | VERIFIED 2026-12-23 (container run); `./bin/broker` NOT VERIFIED, binary mode not run yet |
+| `uv` with Python 3 | Runs the test and the outside service | L1 | VERIFIED 2026-12-23 (container run) |
 
 **Mode, every story:** container first, then compiled binary.
 

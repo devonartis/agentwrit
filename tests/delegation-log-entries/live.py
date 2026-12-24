@@ -49,6 +49,7 @@ def say(line=""):
 def check(label, want, got):
     ok = want == got
     RESULTS.append(ok)
+    want, got = (str(v).replace("|", "\\|") for v in (want, got))  # a bar would end the table cell
     say(f"| {label} | {want} | {got} | {'PASS' if ok else 'FAIL'} |")
 
 

@@ -118,13 +118,15 @@ func TestRevokedUse_IsFoundUnderTheCanceledTask(t *testing.T) {
 		cancel  []string // level and target in turn
 		found   []string
 		missing []string
+		list    string // how the detail ends
 	}{
-		{"the receiver's task", []string{"task", "task-b"}, []string{"task-a", "task-b"}, []string{"secret-c"}},
-		{"the last holder's task", []string{"task", "secret-c"}, []string{"task-a", "secret-c"}, []string{"task-b"}},
-		{"the task that started it", []string{"task", "task-a"}, []string{"task-a"}, []string{"task-b", "secret-c"}},
-		{"two tasks", []string{"task", "secret-c", "task", "task-b"}, []string{"task-a", "task-b", "secret-c"}, nil},
-		{"an agent first, then its task", []string{"agent", logHelper, "task", "task-b"}, []string{"task-a", "task-b"}, []string{"secret-c"}},
-		{"only an agent", []string{"agent", logHelper}, []string{"task-a"}, []string{"task-b", "secret-c"}},
+		{"the receiver's task", []string{"task", "task-b"}, []string{"task-a", "task-b"}, []string{"secret-c"}, " | canceled_tasks=[task-b]"},
+		{"the last holder's task", []string{"task", "secret-c"}, []string{"task-a", "secret-c"}, []string{"task-b"}, " | canceled_tasks=[secret-c]"},
+		// Named by the token and by the first holder, listed once.
+		{"the task that started it", []string{"task", "task-a"}, []string{"task-a"}, []string{"task-b", "secret-c"}, " | canceled_tasks=[task-a]"},
+		{"two tasks", []string{"task", "secret-c", "task", "task-b"}, []string{"task-a", "task-b", "secret-c"}, nil, " | canceled_tasks=[task-b secret-c]"},
+		{"an agent first, then its task", []string{"agent", logHelper, "task", "task-b"}, []string{"task-a", "task-b"}, []string{"secret-c"}, " | canceled_tasks=[task-b]"},
+		{"only an agent", []string{"agent", logHelper}, []string{"task-a"}, []string{"task-b", "secret-c"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svc, tkns, revs, al, lead := logSetup(t, 300)
@@ -159,6 +161,10 @@ func TestRevokedUse_IsFoundUnderTheCanceledTask(t *testing.T) {
 				t.Errorf("answer = %d %s, want a 401 that says nothing about tasks", rec.Code, rec.Body)
 			}
 
+			ev := al.Events()
+			if d, want := ev[len(ev)-1].Detail, "revoked token used | path=/v1/delegate"+tc.list; d != want {
+				t.Errorf("detail = %q, want %q", d, want)
+			}
 			count := func(f audit.QueryFilters) int {
 				f.EventType = audit.EventTokenRevokedAccess
 				_, total := al.Query(f)
