@@ -550,6 +550,13 @@ def stories():
     e[f"agent_id:{len(agent.encode())}:{agent}\ndetail"], e["detail"] = detail, ""
     handed_over("the agent's name moved into the name of another field", hidden, 2)
 
+    unread = next(i for i, e in enumerate(log) if e["hash"] not in (step1(e), step2(e)))
+    gone, rest = log[unread + 1:unread + 3], [dict(e) for e in log[unread + 3:]]
+    check("the two entries to remove and the one after them are early ones", True, all(step2(e) == e["hash"] for e in [*gone, rest[0]]))
+    packed = [dict(e) for e in log[:unread + 1]] + rest
+    packed[unread]["hash"] += "".join("\n" + step1(e) + " " + e["hash"] for e in gone)
+    handed_over("two early entries removed, and what the seal holds about them moved into another entry's fingerprint", packed, 1)
+
     handed_over("the last three entries left out, as in a search with `--until`", log[:-3], 0)
     handed_over("the same, checked with `--seen` and the kept line", log[:-3], 1, "--seen", seen)
     handed_over("nothing changed, checked with `--seen` and the kept line", log, 0, "--seen", seen)
