@@ -6,7 +6,7 @@
 **How to run:** `uv run --no-project tests/audit-hash-fields/live.py container`  
 **Expected:** the upgrade leaves the older entries as they are and adds one seal. The auditor finds no problem until the file is changed, and then finds it. A seal that no longer fits is replaced by a new one and stays visible. Every row PASS.  
 In the tables, 200 is the broker's code for yes. A fingerprint is the entry's `hash`.  
-Run 2026-12-23 20:21 at commit afd2428. Earlier versions: v1.0.0, last release (739eae6).
+Run 2026-12-23 20:29 at commit a718587. Earlier versions: v1.0.0, last release (739eae6).
 
 ## H1 [PRECONDITION]: a new database
 
@@ -44,7 +44,7 @@ Run 2026-12-23 20:21 at commit afd2428. Earlier versions: v1.0.0, last release (
 The seal as it was saved:
 
 ```
-evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=d19f6b119ba72dc0c92918cfdb4dec639eac0b9783df25939cbff5311b3e5a9f
+evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=6ce1e18c3d0b0d15c0c948b51dfb4695bdeb38d35a6fedabb88bdf9eb7bc8695
 ```
 
 ## H3 [ACCEPTANCE]: work after the upgrade
@@ -83,7 +83,7 @@ evt-000023 audit_log_sealed [success] old_entries=22 old_gaps=0 sha256=d19f6b119
 | Step | Expected | Got | Verdict |
 |---|---|---|---|
 | the broker starts | True | True | PASS |
-| the entry now reads differently | False | False | PASS |
+| the entry now reads differently | True | True | PASS |
 | its own old fingerprint still fits | True | True | PASS |
 | auditor: problems | ['seal 1 does not fit', 'seal 2 does not fit'] | ['seal 1 does not fit', 'seal 2 does not fit'] | PASS |
 | the app and its agents still work | [200, 200, 200, 200] | [200, 200, 200, 200] | PASS |
