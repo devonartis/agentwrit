@@ -59,10 +59,12 @@ flowchart TD
     F1 --> F1SV["scope_violation"]
     F1 --> F1IS["insufficient_scope"]
     F1 --> F1NM["name_mismatch"]
+    F1 --> F1RV["forbidden at register:<br/>task or app revoked"]
 
     F1SV --> F1SVF["Fix: Request narrower<br/>scope within ceiling"]
     F1IS --> F1ISF["Fix: Token does not have<br/>required scope"]
     F1NM --> F1NMF["Fix: Leave orch_id and<br/>task_id out of register"]
+    F1RV --> F1RVF["Fix: Ask your operator,<br/>then use a new task_id"]
 
     S429 --> R1["Rate limited"]
     R1 --> R1F["Fix: Wait Retry-After<br/>seconds, use backoff"]
@@ -79,8 +81,8 @@ flowchart TD
     class Start,A1,A2,A3,A4,F1 question
     class S400,S401,S403,S500 status
     class S429,R1 rate
-    class B1,A1R,A1N,A1A,A2LT,A2NC,A2SIG,A2KEY,A3EXP,A3REV,A3CLAMP,A3KP,A4CREDS,A4WEAK,F1SV,F1IS,F1NM,F1REV,G1 error
-    class B1F,A2LTF,A2NCF,A2SIGF,A2KEYF,A3EXPF,A3REVF,A3CLAMPF,A3KPF,A4CREDSF,A4WEAKF,F1SVF,F1ISF,F1NMF,F1REVF,R1F,G1F fix
+    class B1,A1R,A1N,A1A,A2LT,A2NC,A2SIG,A2KEY,A3EXP,A3REV,A3CLAMP,A3KP,A4CREDS,A4WEAK,F1SV,F1IS,F1NM,F1RV,F1REV,G1 error
+    class B1F,A2LTF,A2NCF,A2SIGF,A2KEYF,A3EXPF,A3REVF,A3CLAMPF,A3KPF,A4CREDSF,A4WEAKF,F1SVF,F1ISF,F1NMF,F1RVF,F1REVF,R1F,G1F fix
 ```
 
 ---
@@ -234,6 +236,14 @@ If you need broader permissions, ask your operator to widen the app's scope ceil
 
 ---
 
+### 403 at /v1/register: "the launch token's task or the app that created it has been revoked"
+
+**Cause:** The operator revoked the task that the launch token names, or the whole app. An agent that registered now would get a token that is refused everywhere, so the broker does not register it. Another app's task of the same name is not affected. The audit trail records `registration_policy_violation` with the task and the app (`agent_id` is `app:<app_id>`), so the operator can find it with `awrit audit events --task-id <task>`.
+
+**Fix:** Do not retry: a revocation is not undone. Ask your operator why the task was stopped. If the work should go on, have the app create a launch token with a new `task_id`. If the whole app was revoked, a new task name does not help either.
+
+---
+
 ### 401 at /v1/token/renew after a revocation: "token verification failed"
 
 **Cause:** The answer does not say why a token was refused. If the operator's audit log shows `token_revoked_access` for your agent, your app was removed or your token was revoked at one of four levels:
@@ -264,7 +274,7 @@ reg = requests.post(f"{BROKER}/v1/register", json={
 new_token = reg.json()["access_token"]
 ```
 
-If the task or agent lineage was revoked, have the app create a fresh launch token with the appropriate `orch_id` / `task_id` values for the new run.
+If the task was revoked, no agent can register on it again (403), so have the app create a fresh launch token with a new `task_id`. If only the agent or its delegation chain was revoked, the same `task_id` still works.
 
 ---
 

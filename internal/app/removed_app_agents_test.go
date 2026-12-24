@@ -144,6 +144,16 @@ func (b *broker) agent(t *testing.T, appID string) agent {
 // agentOn registers an agent of the app on the named task.
 func (b *broker) agentOn(t *testing.T, appID, task string) agent {
 	t.Helper()
+	a, err := b.signUp(t, appID, task)
+	if err != nil {
+		t.Fatalf("register agent: %v", err)
+	}
+	return a
+}
+
+// signUp is agentOn for a registration that may be refused.
+func (b *broker) signUp(t *testing.T, appID, task string) (agent, error) {
+	t.Helper()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -166,9 +176,9 @@ func (b *broker) agentOn(t *testing.T, appID, task string) agent {
 		Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, signed)),
 	})
 	if err != nil {
-		t.Fatalf("register agent: %v", err)
+		return agent{}, err
 	}
-	return agent{id: resp.AgentID, priv: priv, tok: resp.AccessToken}
+	return agent{id: resp.AgentID, priv: priv, tok: resp.AccessToken}, nil
 }
 
 func (b *broker) post(path, body, auth, proof string) *httptest.ResponseRecorder {

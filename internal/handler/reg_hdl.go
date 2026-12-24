@@ -46,6 +46,10 @@ func (h *RegHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "name_mismatch", err.Error(), r.URL.Path)
 		case errors.Is(err, identity.ErrScopeViolation), errors.Is(err, identity.ErrReservedScope):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "scope_violation", err.Error(), r.URL.Path)
+		case errors.Is(err, identity.ErrLaunchRevoked):
+			// The task or the app is canceled (ADR 035), said the way POST
+			// /v1/delegate says it. Only a caller with a good launch token gets here.
+			problemdetails.WriteProblem(r.Context(), w, http.StatusForbidden, "forbidden", err.Error(), r.URL.Path)
 		case errors.Is(err, identity.ErrAppRemoved), errors.Is(err, store.ErrTokenNotFound), errors.Is(err, store.ErrTokenExpired), errors.Is(err, store.ErrTokenConsumed):
 			problemdetails.WriteProblem(r.Context(), w, http.StatusUnauthorized, "unauthorized", err.Error(), r.URL.Path)
 		case errors.Is(err, store.ErrNonceNotFound), errors.Is(err, store.ErrNonceConsumed):

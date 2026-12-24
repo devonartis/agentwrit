@@ -25,12 +25,15 @@ POST /v1/register
                orch_id and task_id are taken from the record; a different value in the
                request is refused (403 name_mismatch) before nonce or token are used
       Step 3:  authz.ScopeIsSubset(requested, allowed) — enforce ceiling BEFORE consuming token
+               checkApp(): refuse if the app was removed or narrowed, or if the new token would be
+               revoked at once because the task or the app is (tknSvc.WouldBeRevoked). Nothing is used up
       Step 4:  store.ConsumeNonce(nonce) — single-use enforcement
       Step 5:  base64.StdEncoding.DecodeString(req.PublicKey) — decode Ed25519 public key
       Step 6:  ed25519.Verify(pubKey, nonceBytes, sigBytes) — cryptographic proof of key ownership
       Step 7:  store.ConsumeLaunchToken(token) — always (every launch token works once, P3-2)
       Step 8:  identity.NewSpiffeId(trustDomain, orchID, taskID, instanceID)
               Format: spiffe://{trustDomain}/agent/{orchID}/{taskID}/{instanceID}
+              checkApp() once more, before anything is made, saved or logged as a success
       Step 9:  token.TknSvc.Issue() — EdDSA JWT with sub=SPIFFE_ID, scope, exp, jti
       Step 10: store.SaveAgent() — persist agent record
     ← Returns {agent_id, access_token, expires_in}
@@ -40,7 +43,7 @@ POST /v1/register
 
 | File | What it does |
 |------|-------------|
-| `internal/identity/id_svc.go:130` | `Register()` — 10-step registration flow |
+| `internal/identity/id_svc.go:136` | `Register()` — 10-step registration flow |
 | `internal/identity/spiffe.go:19` | `NewSpiffeId()` — SPIFFE URI generation |
 | `internal/handler/challenge_hdl.go` | HTTP handler for `GET /v1/challenge` |
 | `internal/handler/reg_hdl.go` | HTTP handler for `POST /v1/register` |
@@ -102,7 +105,7 @@ Token Renewal:
 |------|-------------|
 | `internal/token/tkn_svc.go:200` | `Issue()` — token creation with TTL clamping |
 | `internal/token/tkn_svc.go:282` | `Verify()` — 6-step verification pipeline |
-| `internal/token/tkn_svc.go:378` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
+| `internal/token/tkn_svc.go:379` | `Renew()` — predecessor revocation + reissuance (returns generic `"token renewal failed"` on error) |
 | `internal/token/tkn_svc.go:137` | `Thumbprint()` — RFC 7638 JWK Thumbprint, used for the broker's `kid` and the agent token's `cnf.jkt` |
 | `internal/token/tkn_claims.go:61` | `Validate()` — claim-level checks (exp, nbf, iss, sub, jti) |
 | `internal/token/revoker.go` | `Revoker` interface — breaks circular dependency |
