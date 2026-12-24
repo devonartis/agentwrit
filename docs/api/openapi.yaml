@@ -148,7 +148,9 @@ paths:
         401 with error_code invalid_key_proof and the header
         WWW-Authenticate: DPoP error="invalid_dpop_proof", and the token is
         not revoked. An agent token without cnf (issued before key binding)
-        gets 401 "token renewal failed". The renewed token keeps cnf.
+        gets 401 "token renewal failed". The renewed token keeps cnf. The audit
+        event token_renewed names the replaced token (old_jti) and the new one
+        (new_jti).
       operationId: renewToken
       security:
         - dpopAuth: []

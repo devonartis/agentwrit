@@ -28,15 +28,16 @@ var (
 )
 
 // RevokedError is what Verify and Renew return for a revoked token. ValMw reads it so
-// the audit log can name whose token was presented (ADR 023); the caller of
-// the API is told nothing more than for any bad token. It carries only these
-// owner fields, never the claims, so a failed check grants nothing. Verify
-// returns it only after the signature and lifetime checks pass, so a forged
+// the audit log can name whose token was presented (ADR 023) and which one
+// (P2-6); the caller of the API is told nothing more than for any bad token. It
+// carries only these fields, never the claims, so a failed check grants nothing.
+// Verify returns it only after the signature and lifetime checks pass, so a forged
 // token cannot put another agent's name in the log.
 type RevokedError struct {
 	Sub    string
 	TaskId string
 	OrchId string
+	Jti    string
 }
 
 func (e *RevokedError) Error() string { return ErrTokenRevoked.Error() }
@@ -335,7 +336,7 @@ func (s *TknSvc) Verify(tokenStr string) (*TknClaims, error) {
 	}
 
 	if s.revoker != nil && s.revoker.IsRevoked(&claims) {
-		return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId}
+		return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId, Jti: claims.Jti}
 	}
 
 	return &claims, nil
@@ -400,7 +401,7 @@ func (s *TknSvc) Renew(tokenStr string) (*IssueResp, error) {
 		// Another copy of this renewal, a release or the operator got there
 		// after Verify above. Same error as if Verify had seen it.
 		if errors.Is(err, ErrTokenRevoked) {
-			return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId}
+			return nil, &RevokedError{Sub: claims.Sub, TaskId: claims.TaskId, OrchId: claims.OrchId, Jti: claims.Jti}
 		}
 		if err != nil {
 			return nil, fmt.Errorf("revoke predecessor: %w", err)

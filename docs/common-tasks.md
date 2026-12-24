@@ -1698,7 +1698,7 @@ awrit audit events --event-type token_renewed --since 2026-12-23T19:40:00Z --age
 
 The exact name is what counts: the broker matches it letter for letter. For an agent's own token, it must be the newest JTI, because renewing replaces the older ones. For a handed-on token, it is that token's own JTI. A renewal dated more than a moment after the cancel means that the cancel missed. Seeing no renewal is not proof by itself, because the agent may not have tried yet, and a handed-on token is never renewed.
 
-Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. Refusals at outside services are not recorded at all.
+Do not take a `token_revoked_access` event as proof. It says that some revoked token of that agent was used, and a token the agent had already renewed or released gives the same event, even when the cancel missed. If the event's detail holds a `jti=`, that is the token that was refused. When an outside service has a token checked and it is refused because it was cancelled, nothing is recorded.
 
 If the name was wrong, cancel again with the right one.
 
@@ -1951,14 +1951,14 @@ except Exception as e:
 | Type | Meaning |
 |------|---------|
 | `token_issued` | Token issued to agent |
-| `token_renewed` | Token renewed by agent |
+| `token_renewed` | Token renewed by agent (detail names the replaced token, `old_jti`, and the new one, `new_jti`) |
 | `token_revoked` | Token revoked by operator |
 | `token_validated` | Token validated (may be frequent; filter carefully) |
 | `delegation_created` | Token delegated from one agent to another |
 | `agent_registered` | New agent registered with broker |
 | `launch_token_issued` | Launch token created by operator |
 | `launch_token_reused` | A used launch token was presented again (outcome `denied`; detail names the app); a likely leaked launch token |
-| `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route and the reason). Repeated entries for one agent can mean its token was copied |
+| `key_proof_failed` | Renew, release or delegate refused because the key proof was missing or invalid (outcome `denied`; detail names the route, the reason and the token's ID). Repeated entries for one agent can mean its token was copied |
 | `admin_auth` | Admin authentication occurred |
 
 **Hash chain verification:** Each event has a `hash` and `prev_hash` field. To verify integrity, recompute `SHA256(prev_hash | id | timestamp | event_type | agent_id | task_id | orch_id | detail)` for each event and confirm it matches the recorded `hash`. The first event's `prev_hash` is all zeros.

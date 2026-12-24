@@ -52,9 +52,9 @@ release_by_awrit() {
   ./bin/awrit token release --token "$1" > "$RT_WORK/awrit" 2>&1; AWRIT_EXIT=$?
   cat "$RT_WORK/awrit"; echo "[exit $AWRIT_EXIT]"
 }
-# named TASK PATH - the log names the owner of the cancelled pass, once, at that door.
+# named TASK PATH - the log names the owner of the cancelled pass and the pass itself, once, at that door.
 named() {
-  check "the log names the owner, once" "token_revoked_access agent=$ID task=$1 orch=rt-orch outcome=denied resource=$2 detail=revoked token used | path=$2" "$(events "$ID")"
+  check "the log names the owner and the pass, once" "token_revoked_access agent=$ID task=$1 orch=rt-orch outcome=denied resource=$2 detail=revoked token used | path=$2 | jti=$(jtiof "$TOKEN")" "$(events "$ID")"
 }
 CANCELLED="refused: token is invalid or expired"
 agent() { rt_agent "$@"; keep "$TOKEN"; }
