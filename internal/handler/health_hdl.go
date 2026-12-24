@@ -21,9 +21,11 @@ type DBChecker interface {
 // version, uptime, database connectivity, and audit event counts.
 // No authentication is required.
 //
-// While audit entries cannot be saved the status is "degraded". The HTTP status
-// stays 200 on purpose: a health check that restarted the broker would discard
-// the entries it is holding.
+// The status is "degraded" while audit entries cannot be saved, and while the
+// saved audit log does not check out ([audit.AuditLog.Check]); each has its own
+// number. The HTTP status stays 200 on purpose: a health check that restarted
+// the broker would discard the entries it is holding, and would not repair the
+// log. Anyone can call this route, so it never says which entries are wrong.
 type HealthHdl struct {
 	startTime time.Time
 	version   string
@@ -51,6 +53,7 @@ type healthResp struct {
 	DBConnected      bool   `json:"db_connected"`
 	AuditEventsCount int    `json:"audit_events_count"`
 	AuditUnsaved     int    `json:"audit_unsaved_events"`
+	AuditProblems    int    `json:"audit_integrity_problems"`
 }
 
 func (h *HealthHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -62,12 +65,13 @@ func (h *HealthHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	status := "ok"
-	auditCount, unsaved := 0, 0
+	auditCount, unsaved, problems := 0, 0, 0
 	if h.auditLog != nil {
 		auditCount = len(h.auditLog.Events())
 		unsaved = h.auditLog.Unsaved()
+		problems = h.auditLog.IntegrityProblems()
 	}
-	if unsaved > 0 {
+	if unsaved > 0 || problems > 0 {
 		status = "degraded"
 	}
 
@@ -80,6 +84,7 @@ func (h *HealthHdl) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		DBConnected:      dbConnected,
 		AuditEventsCount: auditCount,
 		AuditUnsaved:     unsaved,
+		AuditProblems:    problems,
 	}); err != nil {
 		obs.Warn("HEALTH", "hdl", "failed to encode response", "err="+err.Error())
 	}

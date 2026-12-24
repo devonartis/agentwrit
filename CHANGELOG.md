@@ -14,6 +14,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A sign-up that the broker has already accepted when the change arrives counts as made just before it, and is logged as a success. Its `agent_registered` and `token_issued` events can then come shortly after `app_deregistered` or `app_updated` in the log. If the app was removed, the removal stops that agent like all its others. If the app was narrowed, the agent is held to the new limit at its next renewal or hand-off, like the app's other running agents; to stop it at once, revoke it by its ID.
 - What callers send, the answers to refused sign-ups, and the events of a successful one are unchanged. Events saved before upgrading are not changed.
 
+### Security — the broker checks its audit log at every start (2026-12-23)
+
+- At every start, before it serves, the broker goes through the whole saved audit log and looks for events that were changed or removed. Before this, it showed whatever was in the database file as true.
+- **If something is wrong, it keeps serving and says so** until the log is replaced: `GET /v1/health` answers `degraded` (HTTP 200) with the number in the new field `audit_integrity_problems`, the new gauge `agentwrit_audit_integrity_problems` has the same number, the broker log says what it found and where first, and each start adds one `audit_log_check_failed` event.
+- **A monitor may alert after the upgrade** if the log was changed before. `docs/troubleshooting.md` says what to do, and how to recognize the one harmless cause: a seal that no longer fits after going back to v1.0.0 on a log with gaps.
+- `degraded` now has two reasons. `audit_unsaved_events` above 0 still means that events cannot be saved.
+- Gaps that early versions left when a save failed are logged as a warning and not counted. Health stays `ok`.
+- The broker log now holds the number of saved events and the last one's `id` and `hash` at every start and clean stop. Send it to another machine: it shows changes that no check of the log alone can find.
+- An event with a time, number or `id` that cannot be read no longer stops the broker from starting or from saving new events, and neither does a missing value or a number far too high. The broker reports the event if it no longer says what was written.
+- An event the database accepts without adding it, for example because of a trigger, now counts in `audit_unsaved_events` and is tried again.
+- The start takes about a second longer for a million events.
+- SECURITY.md and the docs no longer call the audit log immutable or tamper-proof. It is tamper-evident, and `docs/concepts.md` lists what cannot be detected.
+
 ### Security — a lowered app limit also binds agents already running (2026-12-23)
 
 - **When an agent renews its token or hands access on, the broker now checks the app's limit as it is at that moment.** Before this, only new agents were held to a limit lowered with `awrit app update`.
@@ -31,7 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **One new event after upgrading.** At its first start on a log from an earlier version the broker writes `audit_log_sealed`, which holds a hash over everything before it. Check it along with the older events: their own hashes are not enough. A new database gets no such event, and a second start adds none.
 - The seal says nothing about changes made before the upgrade. Upgrade soon, and keep a copy of the log from before it if you need one.
 - Unprintable characters and invalid UTF-8 are now written as escapes in every text field of an event.
-- **Not changed:** the fields the API returns, the database tables, and `awrit`. The broker does not report on the state of the log yet; checking it is still up to you.
+- **Not changed:** the fields the API returns, the database tables, and `awrit`.
 - **Going back to an older broker works, except to v1.0.0 on a log with gaps.** The older broker writes events under the old rule again, and the next upgrade adds another `audit_log_sealed`.
 - **v1.0.0 on a log with gaps:** it numbers new events by counting the saved ones. Some then get numbers in front of the seal, so the seal stops fitting on a log nobody touched, and events whose number is already taken are not saved. The next upgrade adds a new seal that fits, and the one that does not fit stays in the log. `docs/concepts.md` says how to tell this from a change.
 - `docs/concepts.md` now also says what the hashes cannot show, and to keep the last event's `id` and `hash` somewhere else.

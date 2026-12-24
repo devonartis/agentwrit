@@ -4,7 +4,7 @@
 // computeHash. An auditor recomputes both from the API's JSON, so any change
 // here makes saved logs stop checking; docs/concepts.md describes them. The
 // exception is the old hash of an entry with bytes that are not text: the JSON
-// does not show those bytes, so only the seal covers it (see SealOldEntries).
+// does not show those bytes, so only the seal covers it (see AuditLog.seal).
 
 package audit
 

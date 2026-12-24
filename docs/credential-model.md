@@ -369,7 +369,7 @@ graph TD
 | `agent` | Delegator's SPIFFE ID |
 | `scope` | Scope the delegator held at time of delegation |
 | `delegated_at` | UTC timestamp |
-| `signature` | Ed25519 signature by the broker's key (tamper-proof) |
+| `signature` | Ed25519 signature by the broker's key over the three fields above |
 
 The complete chain is hashed (SHA-256) into the `chain_hash` claim. If anyone tampers with the chain, the hash won't match.
 

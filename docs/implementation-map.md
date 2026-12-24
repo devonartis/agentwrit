@@ -237,7 +237,7 @@ JTI pruning (background):
 
 ---
 
-## Component 5: Immutable Audit Logging
+## Component 5: Tamper-Evident Audit Logging
 
 **Pattern requirement:** Every security-relevant action is recorded in a tamper-evident, append-only audit trail.
 
@@ -253,9 +253,12 @@ Recording an event:
     4. Compute SHA-256 over every field, each with its name and length: internal/audit/hash.go:computeHash()
     5. Persist to SQLite via store.SaveAuditEvent()
 
-Sealing events saved by an earlier version (at startup, before serving):
-  → internal/audit/check.go:SealOldEntries()
-    Records one audit_log_sealed event if old events are not covered by one yet
+Checking the saved log (at every start, before serving):
+  → internal/audit/check.go:Check()
+    1. Log the number of saved events and the last one's id and hash (also at a clean stop: LogLastSaved())
+    2. Walk every event: its hash, its link to the one before, the seals
+    3. On problems: one log line, one audit_log_check_failed event, the count for GET /v1/health and the gauge
+    4. Records one audit_log_sealed event if events of an earlier version are not covered by one that fits
 
 Querying events:
   → internal/handler/audit_hdl.go:ServeHTTP()
@@ -277,7 +280,7 @@ Querying events:
 | Resource access | `resource_accessed` |
 | App lifecycle | `app_registered`, `app_registration_denied`, `app_authenticated`, `app_auth_failed`, `app_updated`, `app_update_denied`, `app_deregistered`, `app_rate_limited` |
 | Config | `scopes_ceiling_updated` |
-| The log itself | `audit_log_sealed` |
+| The log itself | `audit_log_sealed`, `audit_log_check_failed` |
 
 ### Key Files
 
@@ -286,12 +289,12 @@ Querying events:
 | `internal/audit/audit_log.go` | `Record()` — append event with hash chain |
 | `internal/audit/audit_log.go` | Event type constants and the `AuditEvent` struct |
 | `internal/audit/hash.go` | The hash rule for new events, and the old one for checking saved events |
-| `internal/audit/check.go` | Walk of the saved log and the seal over older events |
+| `internal/audit/check.go` | The check of the saved log at startup, and the seal over older events |
 | `internal/handler/audit_hdl.go` | `GET /v1/audit/events` — query with filters |
 
 ### Tamper Evidence
 
-Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). Breaking any event in the chain is detectable by recomputing hashes from the beginning. Not detectable from the log alone: someone with write access to the database file who recomputes every later hash, or who cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-immutable-audit-logging).
+Each event contains `hash` (SHA-256 of current event) and `prev_hash` (hash of previous event). The broker recomputes them from the beginning at every start and reports an event that was changed or removed. Not detectable from the log alone: someone with write access to the database file who, while the broker is stopped, recomputes every later hash or cuts events off the end. Keep the last `id` and `hash` somewhere else to detect that. The exact rules and limits are in [Concepts](concepts.md#component-5-tamper-evident-audit-logging).
 
 ---
 
@@ -400,7 +403,7 @@ POST /v1/delegate
 Health check:
   GET /v1/health
   → internal/handler/health_hdl.go:ServeHTTP()
-    ← Returns {status:"ok", version:"2.0.0", uptime:N, db_connected:bool, audit_events_count:N, audit_unsaved_events:N}
+    ← Returns {status:"ok", version:"2.0.0", uptime:N, db_connected:bool, audit_events_count:N, audit_unsaved_events:N, audit_integrity_problems:N}
 
 Prometheus metrics:
   GET /v1/metrics
@@ -437,6 +440,7 @@ Error responses:
 | `agentwrit_db_errors_total` | Counter | — | Database error rate |
 | `agentwrit_audit_events_loaded` | Gauge | — | Events loaded from SQLite on startup |
 | `agentwrit_audit_unsaved_events` | Gauge | — | Audit events that could not be saved yet |
+| `agentwrit_audit_integrity_problems` | Gauge | — | Problems found in the saved audit log at startup |
 
 ### Key Files
 
