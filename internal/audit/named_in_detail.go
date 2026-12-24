@@ -2,9 +2,10 @@
 
 // named_in_detail.go holds the parts of a detail text that [AuditLog.Query]
 // searches. An entry is filed under one agent and one task, but a hand-off has
-// two agents, and a canceled task can stop a token that names another task. The
-// second name is in the detail, so one event stays one entry and the stored
-// format does not change. Changing this wording makes saved entries unfindable.
+// two agents, a canceled task can stop a token that names another task, and a
+// running agent can be refused because of its app's limit. The second name is in
+// the detail, so one event stays one entry and the stored format does not
+// change. Changing this wording makes saved entries unfindable.
 
 package audit
 
@@ -36,11 +37,38 @@ func CanceledTasks(tasks []string) string {
 	return canceledTasksLabel + Values(tasks, " ")
 }
 
-// aboutAgent takes asGiver, handOffFrom(agentID), from the caller, so a search
-// builds it once and not for every entry.
-func aboutAgent(evt AuditEvent, agentID, asGiver string) bool {
-	return evt.AgentID == agentID ||
-		(evt.EventType == EventDelegationCreated && strings.HasPrefix(evt.Detail, asGiver))
+// OfApp is the end of the detail when a running agent is refused because of its
+// app's current record (ADR 034): the app, then the token that was tried. The
+// entry is filed under the agent; a search for app:<id>, the name an app has
+// everywhere else in the log, finds it too. It must stay last in the detail, so
+// that only the broker's own words are read: see namesApp.
+func OfApp(appID, jti string) string { return ofApp(appID) + jti }
+
+func ofApp(appID string) string { return " | app_id=" + Value(appID) + " | jti=" }
+
+// agentSearch is what a search for one agent looks for, built once and not for
+// every entry. asApp is empty unless the search is for an app.
+type agentSearch struct{ agentID, asGiver, asApp string }
+
+func searchFor(agentID string) agentSearch {
+	s := agentSearch{agentID: agentID, asGiver: handOffFrom(agentID)}
+	if appID, ok := strings.CutPrefix(agentID, "app:"); ok {
+		s.asApp = ofApp(appID)
+	}
+	return s
+}
+
+func (s agentSearch) matches(evt AuditEvent) bool {
+	return evt.AgentID == s.agentID ||
+		(evt.EventType == EventDelegationCreated && strings.HasPrefix(evt.Detail, s.asGiver)) ||
+		(s.asApp != "" && evt.Outcome == "denied" && namesApp(evt.Detail, s.asApp))
+}
+
+// namesApp reads only the end of the detail: asApp and then the token's ID, which
+// is hexadecimal. A caller's value that spells out the same words is in quotes,
+// so the detail then ends in a quote, or has one before " | jti=".
+func namesApp(detail, asApp string) bool {
+	return strings.HasSuffix(strings.TrimRight(detail, "0123456789abcdef"), asApp)
 }
 
 func aboutTask(evt AuditEvent, taskID string) bool {

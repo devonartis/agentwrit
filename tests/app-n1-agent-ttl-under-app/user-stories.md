@@ -9,7 +9,7 @@ Kept private while the fix was open, then published here with it for regression.
 
 The operator sets, for each app, how long the app's tokens last (`token_ttl`, between 60 seconds and one day). When the app invites an agent (a **launch token**), it also says how long the agent's token may last (`max_ttl`). Until now the broker never compared the two: on 16 Dec an app limited to 60-second tokens asked for 86,400 seconds and its agent got a token that lasted a whole day. After this fix the broker refuses (HTTP 400) any invitation whose `max_ttl` is above the app's `token_ttl`, and when the app leaves `max_ttl` out, the default (300 seconds) is cut down to the app's `token_ttl`. Invitations within the limit work exactly as before.
 
-**What this fix does not change** (so no story over-claims): how long one agent may keep renewing (the session end, `AA_MAX_SESSION_TTL`, fix #3; it is not tied to the app's `token_ttl`), the global cap `AA_MAX_TTL`, the 30-second life of the invitation itself (P3-2), and agents already running when the operator lowers an app's `token_ttl` (their tokens and renewals keep the length they were issued with, up to the session end; see plan D-D). A stored `token_ttl` of 0 or less (plan D-E) can only come from a bad `AA_APP_TOKEN_TTL` setting and is proven by a unit test only.
+**What this fix does not change** (so no story over-claims): how long one agent may keep renewing (the session end, `AA_MAX_SESSION_TTL`, fix #3; it is not tied to the app's `token_ttl`), the global cap `AA_MAX_TTL`, the 30-second life of the invitation itself (P3-2), and agents already running when the operator lowers an app's `token_ttl` (when these stories were written their renewals kept the length they were issued with; they are now shortened, see `tests/lowered-app-limit/`). A stored `token_ttl` of 0 or less (plan D-E) can only come from a bad `AA_APP_TOKEN_TTL` setting and is proven by a unit test only.
 
 ## Infrastructure Prerequisites
 
@@ -148,7 +148,7 @@ One shell command per call: no `&&`, `;` or pipes in the story steps. State betw
   5. `an1_launch an1-std '{"agent_name":"an1-after","allowed_scope":["read:data:*"],"max_ttl":900}'`
   6. `an1_launch an1-std '{"agent_name":"an1-after-ok","allowed_scope":["read:data:*"],"max_ttl":120}'`
   7. `an1_app_login an1-std`
-- **Expected:** Step 2 **HTTP 201** (`policy.max_ttl` 900). Steps 3-4: the app now shows `token_ttl` 120. Step 5 **HTTP 400** `invalid_request`, "max_ttl must be between 1 and 120 seconds (the app's token_ttl)", no `launch_token`, even though the app token was issued under the old limit. Step 6 **HTTP 201** (`policy.max_ttl` 120). Step 7 `expires_in=120`. The invitation from step 2 is not used; agents already running are out of scope (plan D-D).
+- **Expected:** Step 2 **HTTP 201** (`policy.max_ttl` 900). Steps 3-4: the app now shows `token_ttl` 120. Step 5 **HTTP 400** `invalid_request`, "max_ttl must be between 1 and 120 seconds (the app's token_ttl)", no `launch_token`, even though the app token was issued under the old limit. Step 6 **HTTP 201** (`policy.max_ttl` 120). Step 7 `expires_in=120`. The invitation from step 2 is not used; agents already running are covered by `tests/lowered-app-limit/`.
 
 ### AN1-S6: Software outside the broker: the published Python SDK, and a separate service that checks its tokens [ACCEPTANCE]
 
